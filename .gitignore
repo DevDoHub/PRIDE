@@ -1,11 +1,15 @@
 # Custom
 data/market1501
+data/cuhk03
+data/msmt17
+logs/
 data/dukemtmc-reid
 log/
 saved-models/
 train_imagenet.py
 .idea/
 
+*.pth
 # OS X
 .DS_Store
 .Spotlight-V100
