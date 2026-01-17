@@ -43,8 +43,8 @@ def create_supervised_trainer(model, optimizer, loss_fn,
         img, target = batch
         img = img.to(device) if torch.cuda.device_count() >= 1 else img
         target = target.to(device) if torch.cuda.device_count() >= 1 else target
-        score, feat = model(img)
-        loss = loss_fn(score, feat, target)
+        score, Finv_domain_score,Fspe_domain_score, feat, ws_4  = model(img, domain_label)
+        loss = loss_fn(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target)
         loss.backward()
         optimizer.step()
         # compute acc
@@ -78,12 +78,11 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         model.train()
         optimizer.zero_grad()
         optimizer_center.zero_grad()
-        img, target = batch
+        img, target, domain_label = batch
         img = img.to(device) if torch.cuda.device_count() >= 1 else img
         target = target.to(device) if torch.cuda.device_count() >= 1 else target
-        score, feat = model(img)
-        loss = loss_fn(score, feat, target)
-        # print("Total loss is {}, center loss is {}".format(loss, center_criterion(feat, target)))
+        score, Finv_domain_score,Fspe_domain_score, feat, ws_4  = model(img, domain_label)
+        loss = loss_fn(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target, domain_label)
         loss.backward()
         optimizer.step()
         for param in center_criterion.parameters():
@@ -120,7 +119,10 @@ def create_supervised_evaluator(model, metrics,
         with torch.no_grad():
             data, pids, camids = batch
             data = data.to(device) if torch.cuda.device_count() >= 1 else data
-            feat = model(data)
+            B = data.size(0)
+            domain = torch.zeros(B, dtype=torch.long, device=data.device)
+            feat = model(data, domain, is_train = False)
+             # dummy domain
             return feat, pids, camids
 
     engine = Engine(_inference)

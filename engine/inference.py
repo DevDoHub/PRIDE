@@ -35,7 +35,10 @@ def create_supervised_evaluator(model, metrics,
         with torch.no_grad():
             data, pids, camids = batch
             data = data.to(device) if torch.cuda.device_count() >= 1 else data
-            feat = model(data)
+            B = data.size(0)
+            domain = torch.zeros(B, dtype=torch.long, device=data.device)
+            feat = model(data, domain, is_train = False)
+             # dummy domain
             return feat, pids, camids
 
     engine = Engine(_inference)

@@ -8,7 +8,7 @@ import torch.nn.functional as F
 
 from .triplet_loss import TripletLoss, CrossEntropyLabelSmooth
 from .center_loss import CenterLoss
-
+import torch
 
 def make_loss(cfg, num_classes):    # modified by gu
     sampler = cfg.DATALOADER.SAMPLER
@@ -43,6 +43,14 @@ def make_loss(cfg, num_classes):    # modified by gu
               'but got {}'.format(cfg.DATALOADER.SAMPLER))
     return loss_func
 
+# def domain_confusion_loss(logits):
+#     """
+#     logits: Finv_domain_score, shape (N, D)
+#     """
+#     p = torch.softmax(logits, dim=1)
+#     log_p = torch.log(p + 1e-12)
+#     entropy = -torch.sum(p * log_p, dim=1)  # (N,)
+#     return entropy.mean()
 
 def make_loss_with_center(cfg, num_classes):    # modified by gu
     if cfg.MODEL.NAME == 'resnet18' or cfg.MODEL.NAME == 'resnet34':
@@ -65,7 +73,7 @@ def make_loss_with_center(cfg, num_classes):    # modified by gu
         xent = CrossEntropyLabelSmooth(num_classes=num_classes)     # new add by luo
         print("label smooth on, numclasses:", num_classes)
 
-    def loss_func(score, feat, target):
+    def loss_func(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target, domain_label):
         if cfg.MODEL.METRIC_LOSS_TYPE == 'center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
                 return xent(score, target) + \
@@ -76,9 +84,14 @@ def make_loss_with_center(cfg, num_classes):    # modified by gu
 
         elif cfg.MODEL.METRIC_LOSS_TYPE == 'triplet_center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
+                # - xent(Finv_domain_score, domain_label) 
+                # print('ws_4', ws_4)
+                # xent(Fspe_domain_score, domain_label) + \
                 return xent(score, target) + \
+                        F.softplus(-F.cross_entropy(Finv_domain_score.to('cuda'), domain_label.to('cuda'))) + \
                         triplet(feat, target)[0] + \
                         cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat, target)
+            
             else:
                 return F.cross_entropy(score, target) + \
                         triplet(feat, target)[0] + \

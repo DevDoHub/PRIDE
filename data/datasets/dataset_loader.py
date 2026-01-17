@@ -36,10 +36,21 @@ class ImageDataset(Dataset):
         return len(self.dataset)
 
     def __getitem__(self, index):
-        img_path, pid, camid = self.dataset[index]
+        item = self.dataset[index]
+        # Support entries of form (img_path, pid, camid) or (img_path, pid, camid, domain)
+        if len(item) == 3:
+            img_path, pid, camid = item
+            domain = None
+        else:
+            img_path, pid, camid, domain = item
         img = read_image(img_path)
 
         if self.transform is not None:
             img = self.transform(img)
 
-        return img, pid, camid, img_path
+        # Return tuple format compatible with existing collate functions.
+        # If domain is provided, return it as the last element.
+        if domain is None:
+            return img, pid, camid, img_path
+        else:
+            return img, pid, camid, img_path, domain
