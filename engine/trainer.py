@@ -40,12 +40,23 @@ def create_supervised_trainer(model, optimizer, loss_fn,
     def _update(engine, batch):
         model.train()
         optimizer.zero_grad()
-        img, target = batch
+        # 支持带domain_label的batch (img, target, domain_label)
+        if len(batch) == 3:
+            img, target, domain_label = batch
+        else:
+            img, target = batch
+            domain_label = None
         img = img.to(device) if torch.cuda.device_count() >= 1 else img
         target = target.to(device) if torch.cuda.device_count() >= 1 else target
+        if domain_label is not None:
+            domain_label = domain_label.to(device) if torch.cuda.device_count() >= 1 else domain_label
         score, Finv_domain_score,Fspe_domain_score, feat, ws_4  = model(img, domain_label)
-        loss = loss_fn(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target)
+        loss = loss_fn(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target, domain_label)
         loss.backward()
+        
+        # 🔧 更严格的梯度裁剪：防止梯度爆炸导致nan
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
+        
         optimizer.step()
         # compute acc
         acc = (score.max(1)[1] == target).float().mean()
@@ -81,6 +92,7 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         img, target, domain_label = batch
         img = img.to(device) if torch.cuda.device_count() >= 1 else img
         target = target.to(device) if torch.cuda.device_count() >= 1 else target
+        domain_label = domain_label.to(device) if torch.cuda.device_count() >= 1 else domain_label  # 修复：移动到GPU
         score, Finv_domain_score,Fspe_domain_score, feat, ws_4  = model(img, domain_label)
         loss = loss_fn(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target, domain_label)
         loss.backward()

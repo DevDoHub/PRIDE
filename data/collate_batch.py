@@ -35,8 +35,10 @@ def train_collate_fn_with_domain(batch):
             p = path.lower()
             if 'msmt17' in p:
                 domain_labels.append(0)
-            elif 'cuhk03' in p:
+            elif 'cuhk-sysu' in p or 'cuhksysu' in p:
                 domain_labels.append(1)
+            elif 'cuhk03' in p:
+                domain_labels.append(2)
             else:
                 domain_labels.append(0)
     else:

@@ -7,8 +7,17 @@
 from .baseline import Baseline
 
 
-def build_model(cfg, num_classes):
+def build_model(cfg, num_classes, num_domains=2):
     # if cfg.MODEL.NAME == 'resnet50':
     #     model = Baseline(num_classes, cfg.MODEL.LAST_STRIDE, cfg.MODEL.PRETRAIN_PATH, cfg.MODEL.NECK, cfg.TEST.NECK_FEAT)
-    model = Baseline(num_classes, cfg.MODEL.LAST_STRIDE, cfg.MODEL.PRETRAIN_PATH, cfg.MODEL.NECK, cfg.TEST.NECK_FEAT, cfg.MODEL.NAME, cfg.MODEL.PRETRAIN_CHOICE)
+    model = Baseline(
+        num_classes,
+        cfg.MODEL.LAST_STRIDE,
+        cfg.MODEL.PRETRAIN_PATH,
+        cfg.MODEL.NECK,
+        cfg.TEST.NECK_FEAT,
+        cfg.MODEL.NAME,
+        cfg.MODEL.PRETRAIN_CHOICE,
+        num_domains=num_domains,
+    )
     return model

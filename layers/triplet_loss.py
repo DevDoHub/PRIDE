@@ -57,34 +57,39 @@ def hard_example_mining(dist_mat, labels, return_inds=False):
     N = dist_mat.size(0)
 
     # shape [N, N]
-    is_pos = labels.expand(N, N).eq(labels.expand(N, N).t())
-    is_neg = labels.expand(N, N).ne(labels.expand(N, N).t())
+    labels = labels.view(N, 1)
+    is_pos = labels.eq(labels.t())
+    is_neg = ~is_pos
 
-    # `dist_ap` means distance(anchor, positive)
-    # both `dist_ap` and `relative_p_inds` with shape [N, 1]
-    dist_ap, relative_p_inds = torch.max(
-        dist_mat[is_pos].contiguous().view(N, -1), 1, keepdim=True)
-    # `dist_an` means distance(anchor, negative)
-    # both `dist_an` and `relative_n_inds` with shape [N, 1]
-    dist_an, relative_n_inds = torch.min(
-        dist_mat[is_neg].contiguous().view(N, -1), 1, keepdim=True)
-    # shape [N]
-    dist_ap = dist_ap.squeeze(1)
-    dist_an = dist_an.squeeze(1)
+    # Exclude self-comparisons from positives.
+    diag = torch.arange(N, device=dist_mat.device)
+    is_pos[diag, diag] = 0
+
+    # Use masked max/min so we don't assume each label has the same number of samples.
+    # This makes the function robust when a pid appears an uneven number of times in a batch.
+    very_small = dist_mat.new_full((), -1e9)
+    very_large = dist_mat.new_full((), 1e9)
+
+    dist_ap_mat = dist_mat.clone()
+    dist_ap_mat[~is_pos] = very_small
+    dist_ap, relative_p_inds = dist_ap_mat.max(dim=1)
+
+    dist_an_mat = dist_mat.clone()
+    dist_an_mat[~is_neg] = very_large
+    dist_an, relative_n_inds = dist_an_mat.min(dim=1)
+
+    # If an anchor has no positive (besides itself) or no negatives, replace sentinel values.
+    has_pos = is_pos.any(dim=1)
+    has_neg = is_neg.any(dim=1)
+    dist_ap = torch.where(has_pos, dist_ap, dist_ap.new_zeros(dist_ap.size()))
+    dist_an = torch.where(has_neg, dist_an, dist_an.new_zeros(dist_an.size()))
 
     if return_inds:
-        # shape [N, N]
-        ind = (labels.new().resize_as_(labels)
-               .copy_(torch.arange(0, N).long())
-               .unsqueeze(0).expand(N, N))
-        # shape [N, 1]
-        p_inds = torch.gather(
-            ind[is_pos].contiguous().view(N, -1), 1, relative_p_inds.data)
-        n_inds = torch.gather(
-            ind[is_neg].contiguous().view(N, -1), 1, relative_n_inds.data)
-        # shape [N]
-        p_inds = p_inds.squeeze(1)
-        n_inds = n_inds.squeeze(1)
+        # When there is no valid pos/neg, fall back to self index.
+        p_inds = relative_p_inds.clone()
+        n_inds = relative_n_inds.clone()
+        p_inds = torch.where(has_pos, p_inds, diag)
+        n_inds = torch.where(has_neg, n_inds, diag)
         return dist_ap, dist_an, p_inds, n_inds
 
     return dist_ap, dist_an

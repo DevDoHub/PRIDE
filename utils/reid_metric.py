@@ -44,7 +44,9 @@ class R1_mAP(Metric):
         g_pids = np.asarray(self.pids[self.num_query:])
         g_camids = np.asarray(self.camids[self.num_query:])
         # save features and metadata for later analysis
-        out_dir = os.path.join("logs", "msmt17_feats_16")
+        # out_dir = os.path.join("logs", "msmt17_feats_16-0119")
+        # out_dir = os.path.join("logs", "market_feats_16-0119")
+        out_dir = os.path.join("logs", "cuhk03_feats_16-0119")
         os.makedirs(out_dir, exist_ok=True)
         qf_np = qf.cpu().numpy()
         gf_np = gf.cpu().numpy()

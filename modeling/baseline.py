@@ -38,7 +38,7 @@ def weights_init_classifier(m):
 class Baseline(nn.Module):
     in_planes = 2048
 
-    def __init__(self, num_classes, last_stride, model_path, neck, neck_feat, model_name, pretrain_choice):
+    def __init__(self, num_classes, last_stride, model_path, neck, neck_feat, model_name, pretrain_choice, num_domains=2):
         super(Baseline, self).__init__()
         if model_name == 'resnet18':
             self.in_planes = 512
@@ -135,8 +135,12 @@ class Baseline(nn.Module):
         self.gap = nn.AdaptiveAvgPool2d(1)
         # self.gap = nn.AdaptiveMaxPool2d(1)
         self.num_classes = num_classes
+        self.num_domains = int(num_domains) if num_domains is not None else 2
         self.neck = neck
         self.neck_feat = neck_feat
+        
+        # 防止过度拟合的特征Dropout
+        self.feature_dropout = nn.Dropout(p=0.2)  # 适度dropout，增强泛化
 
         # 融合 invariant feature 和 style feature 的 FC
         # 输入为 cat(F_inv, F_sty)，维度是 2 * in_planes，输出保持 in_planes 维
@@ -151,7 +155,7 @@ class Baseline(nn.Module):
             self.bottleneck = nn.BatchNorm1d(self.in_planes)
             self.bottleneck.bias.requires_grad_(False)  # no shift
             self.classifier = nn.Linear(self.in_planes, self.num_classes, bias=False)
-            self.domain_classifier = nn.Linear(self.in_planes, 2, bias=False)  # domain classifier for MMC
+            self.domain_classifier = nn.Linear(self.in_planes, self.num_domains, bias=False)  # domain classifier for MMC
 
             self.bottleneck.apply(weights_init_kaiming)
             self.classifier.apply(weights_init_classifier)
@@ -159,118 +163,117 @@ class Baseline(nn.Module):
         # 融合 F_inv 和 F_spe_norm 的 1x1 Conv，输入 2048 通道，输出 1024 通道
         self.fuse_conv = nn.Conv2d(1024 * 2, 1024, kernel_size=1, bias=False)
         self.fuse_conv.apply(weights_init_kaiming)
+        
+        # 简化版风格增强：历史上只支持 2-domain，这里保留字段以兼容旧 checkpoint
+        self.style_bn_0 = nn.BatchNorm1d(self.in_planes, affine=False)  # domain 0 (legacy)
+        self.style_bn_1 = nn.BatchNorm1d(self.in_planes, affine=False)  # domain 1 (legacy)
+        
     def forward(self, x, domain_label=None, is_train=True):
-
-        # global_feat_map, F_inv_4_map, F_spe_4_map, ws_4 = self.base(x)  # feature maps (b, C, H, W)
-        global_feat_map = self.base(x)
-
-        # try:
-        #     unique_domains = torch.unique(domain_label)
-        # except:
-        #     print('2')
-        # # GAP 得到'向量 形式的特征
-        global_feat = self.gap(global_feat_map)  # (b, C, 1, 1)
-        # F_inv_4 = self.gap(F_inv_4_map).view(F_inv_4_map.shape[0], -1)  # (B, C)
-        # F_spe_4 = self.gap(F_spe_4_map).view(F_spe_4_map.shape[0], -1)  # (B, C)
-
-        # # ---------- Style 统计与重构 ----------
-        # eps = 1e-5
-        # B, C, H, W = F_spe_4_map.shape
-
-        # # 每个样本占位 mu, sigma — 现在按 (B, C, H, W) 保存，每个样本保留每个通道每个空间位置的统计
-        # mu = torch.zeros(B, C, H, W, device=F_spe_4_map.device, dtype=F_spe_4_map.dtype)
-        # sigma = torch.ones(B, C, H, W, device=F_spe_4_map.device, dtype=F_spe_4_map.dtype)
-
-        # # 确保 unique_domains 非空
-        # if domain_label is None:
-        #     unique_domains = [0]
-        # else:
-        #     unique_domains = torch.unique(domain_label).tolist()
-        #     if len(unique_domains) == 0:
-        #         unique_domains = [0]  # fallback
-
-        # # 收集每个 domain 的统计（按 channel+spatial）
-        # domain_stats = {}
-        # for d in unique_domains:
-        #     mask = (domain_label == d)
-        #     if mask.any():
-        #         feat_d = F_spe_4_map[mask]                       # (n, C, H, W)
-        #         mu_d = feat_d.mean(dim=0, keepdim=True)         # (1, C, H, W)
-        #         var_d = feat_d.var(dim=0, unbiased=False, keepdim=True)  # (1, C, H, W)
-        #         sigma_d = (var_d + eps).sqrt()                  # (1, C, H, W)
-        #         domain_stats[d] = (mu_d, sigma_d)
-
-        #         n_mask = mask.sum().item()
-        #         mu[mask] = mu_d.expand(n_mask, C, H, W)
-        #         sigma[mask] = sigma_d.expand(n_mask, C, H, W)
-
-        # # 域间多样性
-        # if len(domain_stats) > 1:
-        #     all_mu = torch.stack([v[0].squeeze(0) for v in domain_stats.values()], dim=0)      # (D, C, H, W)
-        #     all_sigma = torch.stack([v[1].squeeze(0) for v in domain_stats.values()], dim=0)   # (D, C, H, W)
-        #     delta_mu = all_mu.var(dim=0, unbiased=False)       # (C, H, W)
-        #     delta_sigma = all_sigma.var(dim=0, unbiased=False) # (C, H, W)
-        # else:
-        #     delta_mu = torch.zeros_like(mu[0])    # mu[0] is (C, H, W)
-        #     delta_sigma = torch.zeros_like(sigma[0])
-
-        # # 高斯扰动
-        # eps_mu = torch.randn_like(delta_mu)
-        # eps_sigma = torch.randn_like(delta_sigma)
-
-        # # 构造 hat_mu, hat_sigma
-        # hat_mu = torch.zeros_like(mu)
-        # hat_sigma = torch.zeros_like(sigma)
-
-        # for d in domain_stats:
-        #     mask = (domain_label == d)
-        #     if mask.any():
-        #         # 非当前域统计
-        #         other_domains = [v[0].squeeze(0) for v in domain_stats.values()]
-        #         other_sigmas  = [v[1].squeeze(0) for v in domain_stats.values()]
-
-
-        #         if len(other_domains) > 0:
-        #             other_mu = torch.stack(other_domains, dim=0).mean(dim=0)      # (C, H, W)
-        #             other_sigma = torch.stack(other_sigmas, dim=0).mean(dim=0)   # (C, H, W)
-        #             hat_mu_d = other_mu + eps_mu * delta_mu                        # (C, H, W)
-        #             hat_sigma_d = other_sigma + eps_sigma * delta_sigma            # (C, H, W)
-        #             n_mask = mask.sum().item()
-        #             hat_mu[mask] = hat_mu_d.unsqueeze(0).expand(n_mask, C, H, W)
-        #             hat_sigma[mask] = hat_sigma_d.unsqueeze(0).expand(n_mask, C, H, W)
-        #         else:
-        #             # 只有一个 domain，直接用自身（已经是 per-sample 形状）
-        #             hat_mu[mask] = mu[mask]
-        #             hat_sigma[mask] = sigma[mask]
-
-        # # 域级标准化 & 重建风格特征
-        # F_spe_norm = (F_spe_4_map - mu) / (sigma + eps)
-        # F_sty = hat_sigma * F_spe_norm + hat_mu  # (B, C, H, W)
-
-        # F_inv_4_map, F_spe_norm: (B, 1024, 16, 8)
-        # F_cat = torch.cat([F_inv_4_map, F_spe_4_map], dim=1)  # (B, 2048, 16, 8)
-        # F_fused = self.fuse_conv(F_cat)   
-
-        # global_feat = self.gap(self.base.layer4(global_feat_map))  # 继续往下走剩余的 layer4
+        # 提取基础特征
+        global_feat_map = self.base(x)  # (B, C, H, W)
+        
+        # === CDVM跨域风格增强 (论文Eq. 6-8) === 🔴 暂时禁用
+        # 在feature map上计算统计量，每个域有B*H*W个样本点，数值稳定
+        if False and self.training and domain_label is not None:
+            B, C, H, W = global_feat_map.shape
+            unique_domains = torch.unique(domain_label).tolist()
+            
+            if len(unique_domains) >= 2:
+                # Step 1: 计算每个域的统计量 (论文Eq.6)
+                domain_stats = {}
+                for d in unique_domains:
+                    mask = (domain_label == d)
+                    if mask.sum() > 0:
+                        feat_d = global_feat_map[mask]  # (N_d, C, H, W)
+                        mu_d = feat_d.mean(dim=(0, 2, 3))  # (C,)
+                        std_d = feat_d.view(feat_d.size(0), feat_d.size(1), -1).std(dim=(0, 2)) + 1e-5
+                        domain_stats[int(d)] = (mu_d, std_d)
+                
+                if len(domain_stats) >= 2:
+                    # Step 2: 计算跨域方差 δ(μ), δ(σ)
+                    all_mu = torch.stack([v[0] for v in domain_stats.values()])
+                    all_sigma = torch.stack([v[1] for v in domain_stats.values()])
+                    delta_mu = all_mu.var(dim=0, unbiased=False)
+                    delta_sigma = all_sigma.var(dim=0, unbiased=False)
+                    
+                    # 🔧 限制delta上界，防止极端方差导致数值爆炸
+                    delta_mu = torch.clamp(delta_mu, max=1.0)
+                    delta_sigma = torch.clamp(delta_sigma, max=0.5)
+                    
+                    # Step 3: 高斯采样（降低方差，更保守的增强）
+                    eps_mu = torch.randn_like(delta_mu) * 0.3  # 降低从1.0到0.3
+                    eps_sigma = torch.randn_like(delta_sigma) * 0.3
+                    
+                    # Step 4: 为每个域做风格替换
+                    feat_map_aug = global_feat_map.clone()
+                    donors = sorted(domain_stats.keys())
+                    
+                    for d in donors:
+                        mask = (domain_label == d)
+                        if not mask.any():
+                            continue
+                        
+                        # 其他域的平均统计量
+                        other_mu = torch.stack([domain_stats[i][0] for i in donors if i != d]).mean(dim=0)
+                        other_sigma = torch.stack([domain_stats[i][1] for i in donors if i != d]).mean(dim=0)
+                        
+                        # 弹性扩展 - 论文Eq.7
+                        hat_mu = other_mu + eps_mu * delta_mu.sqrt()
+                        hat_sigma = other_sigma + eps_sigma * delta_sigma.sqrt()
+                        # 🔧 严格限制hat_sigma范围，防止数值不稳定
+                        hat_sigma = torch.clamp(hat_sigma, min=1e-3, max=10.0)
+                        
+                        # 风格替换 - 论文Eq.8
+                        mu_d, std_d = domain_stats[d]
+                        # 🔧 同样限制std_d，防止除以过小的数
+                        std_d = torch.clamp(std_d, min=1e-3)
+                        
+                        feat_d = feat_map_aug[mask]
+                        
+                        # 广播到(1, C, 1, 1)
+                        mu_d = mu_d.view(1, -1, 1, 1)
+                        std_d = std_d.view(1, -1, 1, 1)
+                        hat_mu = hat_mu.view(1, -1, 1, 1)
+                        hat_sigma = hat_sigma.view(1, -1, 1, 1)
+                        
+                        # 标准化 + 重建
+                        feat_norm = (feat_d - mu_d) / std_d
+                        # 🔧 限制归一化后的范围，防止极端值
+                        feat_norm = torch.clamp(feat_norm, min=-5.0, max=5.0)
+                        feat_map_aug[mask] = feat_norm * hat_sigma + hat_mu
+                    
+                    # 融合原始和增强特征
+                    global_feat_map = 0.7 * global_feat_map + 0.3 * feat_map_aug
+        
+        # Global Average Pooling
+        global_feat = self.gap(global_feat_map)
         global_feat = global_feat.view(global_feat.shape[0], -1)
         
+        # F_inv用于ID分类，F_spe用于域分类
+        F_inv = global_feat
+        F_spe = global_feat.clone()
+        
+        # BN层处理
         if self.neck == 'no':
-            feat = global_feat
+            feat = F_inv
         elif self.neck == 'bnneck':
-            feat = self.bottleneck(global_feat)  # normalize for angular softmax
+            feat = self.bottleneck(F_inv)
+        
+        # Dropout
+        if self.training:
+            feat_for_cls = self.feature_dropout(feat)
+        else:
+            feat_for_cls = feat
 
         if self.training:
-            cls_score = self.classifier(feat)
-            Finv_domain_score = self.domain_classifier(feat)  # domain classifier for MMC 
-            Fspe_domain_score = self.domain_classifier(feat)
-
-            return cls_score, Finv_domain_score,Fspe_domain_score, global_feat, 0  # global feature for triplet loss
+            cls_score = self.classifier(feat_for_cls)
+            Finv_domain_score = self.domain_classifier(feat)
+            Fspe_domain_score = self.domain_classifier(F_spe)
+            return cls_score, Finv_domain_score, Fspe_domain_score, feat, 0
         else:
             if self.neck_feat == 'after':
-                # print("Test with feature after BN")
                 return feat
             else:
-                # print("Test with feature before BN")
                 return global_feat
 
     def load_param(self, trained_path):

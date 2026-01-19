@@ -99,11 +99,6 @@ class RandomIdentitySamplerWithDomain(Sampler):
             slots_needed = self.num_identities_per_batch - len(pid_per_batch)
             
             if slots_needed > 0:
-                # 再次检查并复活空的 Domain (防止刚才 STEP 1 把某个 Domain 取空了)
-                for d in list(domain_index_dic.keys()):
-                    if len(domain_index_dic[d]) == 0:
-                         domain_index_dic[d] = copy.deepcopy(self.domain_index_dic[d])
-
                 # 扁平化所有可用的 (pid, domain)
                 available_pids = [(pid, d) for d, p_dict in domain_index_dic.items() for pid in p_dict.keys()]
                 
