@@ -13,66 +13,135 @@ import numpy as np
 from torch.utils.data.sampler import Sampler
 
 
-class RandomIdentitySampler(Sampler):
+class RandomIdentitySamplerWithDomain(Sampler):
     """
-    Randomly sample N identities, then for each identity,
-    randomly sample K instances, therefore batch size is N*K.
-    Args:
-    - data_source (list): list of (img_path, pid, camid).
-    - num_instances (int): number of instances per identity in a batch.
-    - batch_size (int): number of examples in a batch.
+    每个 batch：
+      - 每个 identity 至少有 num_instances 张样本
+      - batch 内至少包含 min_domains 个不同 domain
+      - 不强制 domain 平均
     """
-
-    def __init__(self, data_source, batch_size, num_instances):
+    def __init__(self, data_source, batch_size, num_instances, min_domains=2):
+        """
+        data_source: list of (img_path, pid, camid, domain_label)
+        batch_size: 总 batch size = num_identities_per_batch * num_instances
+        num_instances: 每个 identity 的样本数
+        min_domains: batch 内最少的 domain 数
+        """
         self.data_source = data_source
         self.batch_size = batch_size
         self.num_instances = num_instances
-        self.num_pids_per_batch = self.batch_size // self.num_instances
-        self.index_dic = defaultdict(list)
-        for index, (_, pid, _) in enumerate(self.data_source):
-            self.index_dic[pid].append(index)
-        self.pids = list(self.index_dic.keys())
+        self.num_identities_per_batch = self.batch_size // self.num_instances
+        self.min_domains = min_domains
 
-        # estimate number of examples in an epoch
-        self.length = 0
-        for pid in self.pids:
-            idxs = self.index_dic[pid]
-            num = len(idxs)
-            if num < self.num_instances:
-                num = self.num_instances
-            self.length += num - num % self.num_instances
+        # domain -> pid -> list[idx]
+        self.domain_index_dic = defaultdict(lambda: defaultdict(list))
+        self.all_domains = set()
+        for idx, (_, pid, _, domain_label) in enumerate(self.data_source):
+            self.domain_index_dic[domain_label][pid].append(idx)
+            self.all_domains.add(domain_label)
+        self.all_domains = list(self.all_domains)
+
+        # 所有 pid
+        self.all_pids = []
+        for d in self.domain_index_dic:
+            self.all_pids.extend(list(self.domain_index_dic[d].keys()))
 
     def __iter__(self):
-        batch_idxs_dict = defaultdict(list)
-
-        for pid in self.pids:
-            idxs = copy.deepcopy(self.index_dic[pid])
-            if len(idxs) < self.num_instances:
-                idxs = np.random.choice(idxs, size=self.num_instances, replace=True)
-            random.shuffle(idxs)
-            batch_idxs = []
-            for idx in idxs:
-                batch_idxs.append(idx)
-                if len(batch_idxs) == self.num_instances:
-                    batch_idxs_dict[pid].append(batch_idxs)
-                    batch_idxs = []
-
-        avai_pids = copy.deepcopy(self.pids)
         final_idxs = []
+        length = len(self.data_source)
 
-        while len(avai_pids) >= self.num_pids_per_batch:
-            selected_pids = random.sample(avai_pids, self.num_pids_per_batch)
-            for pid in selected_pids:
-                batch_idxs = batch_idxs_dict[pid].pop(0)
+        # 初始填充池子
+        domain_index_dic = {d: copy.deepcopy(p_dict) for d, p_dict in self.domain_index_dic.items()}
+
+        while len(final_idxs) < length:
+            batch_idxs = []
+            pid_per_batch = []
+            domains_in_batch = set()
+
+            # -------------------------------------------------------------
+            #  STEP 1: 强制满足 min_domains (Cross-Domain 核心)
+            # -------------------------------------------------------------
+            # 我们需要从不同的 Domain 中采样。
+            # 如果某个 Domain 空了，必须立刻原地复活（重置），保证随时有货可取。
+            
+            # 首先检查并重置所有空的 Domain
+            for d in list(domain_index_dic.keys()):
+                if len(domain_index_dic[d]) == 0:
+                    # 单独重活这个 Domain
+                    domain_index_dic[d] = copy.deepcopy(self.domain_index_dic[d])
+
+            # 随机选取 min_domains 个 Domain
+            available_domains = list(domain_index_dic.keys())
+            if len(available_domains) >= self.min_domains:
+                selected_domains = random.sample(available_domains, self.min_domains)
+            else:
+                selected_domains = available_domains # 不够就全上
+
+            # 从这些 Domain 中各取 1 个 ID 放入 Batch
+            for d in selected_domains:
+                pids = list(domain_index_dic[d].keys())
+                pid = random.choice(pids)
+                
+                idxs = domain_index_dic[d].pop(pid)
+                if len(idxs) < self.num_instances:
+                    idxs = random.choices(idxs, k=self.num_instances)
+                else:
+                    idxs = random.sample(idxs, self.num_instances)
+                
+                batch_idxs.extend(idxs)
+                pid_per_batch.append((pid, d))
+                domains_in_batch.add(d)
+
+            # -------------------------------------------------------------
+            #  STEP 2: 填充剩余的 Batch 容量
+            # -------------------------------------------------------------
+            # 计算还剩多少空位 (IDs)
+            slots_needed = self.num_identities_per_batch - len(pid_per_batch)
+            
+            if slots_needed > 0:
+                # 扁平化所有可用的 (pid, domain)
+                available_pids = [(pid, d) for d, p_dict in domain_index_dic.items() for pid in p_dict.keys()]
+                
+                # 开始随机填充
+                random.shuffle(available_pids)
+                # 取前 slots_needed 个
+                # 注意：如果全场真的没那么多 ID (极罕见情况)，就取完为止
+                selected = available_pids[:slots_needed]
+
+                for pid, d in selected:
+                    idxs = domain_index_dic[d].pop(pid)
+                    if len(idxs) < self.num_instances:
+                        idxs = random.choices(idxs, k=self.num_instances)
+                    else:
+                        idxs = random.sample(idxs, self.num_instances)
+                    
+                    batch_idxs.extend(idxs)
+                    pid_per_batch.append((pid, d))
+            
+            # -------------------------------------------------------------
+            #  STEP 3: 提交 Batch
+            # -------------------------------------------------------------
+            # 只有当凑满了完美 Batch (即 64 张图) 才算数。
+            # 如果因为某种极端原因凑不满，就直接丢弃这一轮，进入下一轮循环继续凑。
+            if len(batch_idxs) == self.batch_size:
                 final_idxs.extend(batch_idxs)
-                if len(batch_idxs_dict[pid]) == 0:
-                    avai_pids.remove(pid)
+            else:
+                # 理论上 Step 1 和 Step 2 的复活机制保证了永远有货，
+                # 不会走到这个 else，除非 num_pids_per_batch 大于 总 ID 数
+                pass
 
-        self.length = len(final_idxs)
+        # 截断到预期的总长度 (避免无限循环导致的超量)
+        
+        # 强制截断到整数倍 batch_size，丢弃多余的部分
+        # 这是为了防止 TripletLoss 在最后一个不完整的 batch 上报错
+        total_size = len(final_idxs)
+        num_batches = total_size // self.batch_size
+        final_idxs = final_idxs[:num_batches * self.batch_size]
+
         return iter(final_idxs)
-
+   
     def __len__(self):
-        return self.length
+        return len(self.data_source)
 
 
 # New add by gu

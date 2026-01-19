@@ -1,9 +1,3 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
-# @Time    : 2019/1/17 15:00
-# @Author  : Hao Luo
-# @File    : msmt17.py
-
 import glob
 import re
 
@@ -28,19 +22,21 @@ class MSMT17(BaseImageDataset):
     """
     dataset_dir = 'msmt17'
 
-    def __init__(self,root='/home/haoluo/data', verbose=True, **kwargs):
+    def __init__(self, root='', verbose=True, pid_begin=0, **kwargs):
         super(MSMT17, self).__init__()
+        self.pid_begin = pid_begin
         self.dataset_dir = osp.join(root, self.dataset_dir)
-        self.train_dir = osp.join(self.dataset_dir, 'MSMT17_V2/mask_train_v2')
-        self.test_dir = osp.join(self.dataset_dir, 'MSMT17_V2/mask_test_v2')
-        self.list_train_path = osp.join(self.dataset_dir, 'MSMT17_V2/list_train.txt')
-        self.list_val_path = osp.join(self.dataset_dir, 'MSMT17_V2/list_val.txt')
-        self.list_query_path = osp.join(self.dataset_dir, 'MSMT17_V2/list_query.txt')
-        self.list_gallery_path = osp.join(self.dataset_dir, 'MSMT17_V2/list_gallery.txt')
+        self.train_dir = osp.join(self.dataset_dir, 'train')
+        self.test_dir = osp.join(self.dataset_dir, 'test')
+        self.list_train_path = osp.join(self.dataset_dir, 'list_train.txt')
+        self.list_val_path = osp.join(self.dataset_dir, 'list_val.txt')
+        self.list_query_path = osp.join(self.dataset_dir, 'list_query.txt')
+        self.list_gallery_path = osp.join(self.dataset_dir, 'list_gallery.txt')
 
         self._check_before_run()
         train = self._process_dir(self.train_dir, self.list_train_path)
-        #val, num_val_pids, num_val_imgs = self._process_dir(self.train_dir, self.list_val_path)
+        val = self._process_dir(self.train_dir, self.list_val_path)
+        train += val
         query = self._process_dir(self.test_dir, self.list_query_path)
         gallery = self._process_dir(self.test_dir, self.list_gallery_path)
         if verbose:
@@ -54,7 +50,6 @@ class MSMT17(BaseImageDataset):
         self.num_train_pids, self.num_train_imgs, self.num_train_cams = self.get_imagedata_info(self.train)
         self.num_query_pids, self.num_query_imgs, self.num_query_cams = self.get_imagedata_info(self.query)
         self.num_gallery_pids, self.num_gallery_imgs, self.num_gallery_cams = self.get_imagedata_info(self.gallery)
-
     def _check_before_run(self):
         """Check if all files are available before going deeper"""
         if not osp.exists(self.dataset_dir):
@@ -69,14 +64,16 @@ class MSMT17(BaseImageDataset):
             lines = txt.readlines()
         dataset = []
         pid_container = set()
+        cam_container = set()
         for img_idx, img_info in enumerate(lines):
             img_path, pid = img_info.split(' ')
             pid = int(pid)  # no need to relabel
             camid = int(img_path.split('_')[2])
             img_path = osp.join(dir_path, img_path)
-            dataset.append((img_path, pid, camid))
+            dataset.append((img_path,  self.pid_begin +pid, camid-1))
             pid_container.add(pid)
-
+            cam_container.add(camid)
+        print(cam_container, 'cam_container')
         # check if pid starts from 0 and increments with 1
         for idx, pid in enumerate(pid_container):
             assert idx == pid, "See code comment for explanation"
