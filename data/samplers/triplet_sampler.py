@@ -20,7 +20,7 @@ class RandomIdentitySamplerWithDomain(Sampler):
       - batch 内至少包含 min_domains 个不同 domain
       - 不强制 domain 平均
     """
-    def __init__(self, data_source, batch_size, num_instances, min_domains=2):
+    def __init__(self, data_source, batch_size, num_instances, min_domains=3):
         """
         data_source: list of (img_path, pid, camid, domain_label)
         batch_size: 总 batch size = num_identities_per_batch * num_instances
@@ -33,11 +33,11 @@ class RandomIdentitySamplerWithDomain(Sampler):
         self.num_identities_per_batch = self.batch_size // self.num_instances
         self.min_domains = min_domains
 
-        # domain -> pid -> list[idx]
+        # domain -> pid_agg -> list[{idx: pid}]  保留原始pid信息
         self.domain_index_dic = defaultdict(lambda: defaultdict(list))
         self.all_domains = set()
-        for idx, (_, pid, _, domain_label) in enumerate(self.data_source):
-            self.domain_index_dic[domain_label][pid].append(idx)
+        for idx, (_, pid, pid_agg, _, domain_label) in enumerate(self.data_source):
+            self.domain_index_dic[domain_label][pid_agg].append({'idx': idx, 'pid': pid})
             self.all_domains.add(domain_label)
         self.all_domains = list(self.all_domains)
 
@@ -82,11 +82,14 @@ class RandomIdentitySamplerWithDomain(Sampler):
                 pids = list(domain_index_dic[d].keys())
                 pid = random.choice(pids)
                 
-                idxs = domain_index_dic[d].pop(pid)
-                if len(idxs) < self.num_instances:
-                    idxs = random.choices(idxs, k=self.num_instances)
+                idx_pid_list = domain_index_dic[d].pop(pid)
+                # 提取实际的索引
+                actual_idxs = [item['idx'] for item in idx_pid_list]
+                
+                if len(actual_idxs) < self.num_instances:
+                    idxs = random.choices(actual_idxs, k=self.num_instances)
                 else:
-                    idxs = random.sample(idxs, self.num_instances)
+                    idxs = random.sample(actual_idxs, self.num_instances)
                 
                 batch_idxs.extend(idxs)
                 pid_per_batch.append((pid, d))
@@ -109,11 +112,14 @@ class RandomIdentitySamplerWithDomain(Sampler):
                 selected = available_pids[:slots_needed]
 
                 for pid, d in selected:
-                    idxs = domain_index_dic[d].pop(pid)
-                    if len(idxs) < self.num_instances:
-                        idxs = random.choices(idxs, k=self.num_instances)
+                    idx_pid_list = domain_index_dic[d].pop(pid)
+                    # 提取实际的索引
+                    actual_idxs = [item['idx'] for item in idx_pid_list]
+                    
+                    if len(actual_idxs) < self.num_instances:
+                        idxs = random.choices(actual_idxs, k=self.num_instances)
                     else:
-                        idxs = random.sample(idxs, self.num_instances)
+                        idxs = random.sample(actual_idxs, self.num_instances)
                     
                     batch_idxs.extend(idxs)
                     pid_per_batch.append((pid, d))

@@ -42,7 +42,7 @@ class ImageDataset(Dataset):
             img_path, pid, camid = item
             domain = None
         else:
-            img_path, pid, camid, domain = item
+            img_path, pid, pid_agg, camid, domain = item
         img = read_image(img_path)
 
         if self.transform is not None:
@@ -53,4 +53,4 @@ class ImageDataset(Dataset):
         if domain is None:
             return img, pid, camid, img_path
         else:
-            return img, pid, camid, img_path, domain
+            return img, pid, pid_agg, camid, domain

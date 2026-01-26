@@ -50,21 +50,21 @@ class MSMT17_CUHKSYSU_CUHK03_Market1501(BaseImageDataset):
         
         # MSMT17: domain=0, PIDs 0-4100
         for img_path, pid, camid in msmt17.train:
-            train.append((img_path, pid + pid_offset, camid, 0))  # domain=0
+            train.append((img_path, pid, pid + pid_offset, camid, 0))  # domain=0
         pid_offset += msmt17.num_train_pids
         if verbose:
             print(f"MSMT17:     {msmt17.num_train_pids} IDs, {msmt17.num_train_imgs} images (PID: 0-{pid_offset-1})")
         
         # CUHK-SYSU: domain=1, PIDs continue from MSMT17
         for img_path, pid, camid in cuhksysu.train:
-            train.append((img_path, pid + pid_offset, camid, 1))  # domain=1
+            train.append((img_path, pid, pid + pid_offset, camid, 1))  # domain=1
         pid_offset += cuhksysu.num_train_pids
         if verbose:
             print(f"CUHK-SYSU: {cuhksysu.num_train_pids} IDs, {cuhksysu.num_train_imgs} images (PID: {pid_offset-cuhksysu.num_train_pids}-{pid_offset-1})")
         
         # CUHK03: domain=2, PIDs continue
         for img_path, pid, camid in cuhk03.train:
-            train.append((img_path, pid + pid_offset, camid, 2))  # domain=2
+            train.append((img_path, pid, pid + pid_offset, camid, 2))  # domain=2
         pid_offset += cuhk03.num_train_pids
         if verbose:
             print(f"CUHK03:     {cuhk03.num_train_pids} IDs, {cuhk03.num_train_imgs} images (PID: {pid_offset-cuhk03.num_train_pids}-{pid_offset-1})")

@@ -51,7 +51,7 @@ def make_data_loader(cfg):
         # 根据数据集是否有 domain_label 选择采样器
         if num_domains > 1 and len(dataset.train) > 0 and len(dataset.train[0]) >= 4:
             # 多域数据集，使用 Domain-aware 采样器
-            sampler = RandomIdentitySamplerWithDomain(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
+            sampler = RandomIdentitySamplerWithDomain(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE, min_domains=3)
         else:
             # 单域数据集，使用普通采样器
             sampler = RandomIdentitySampler_alignedreid(dataset.train, cfg.DATALOADER.NUM_INSTANCE)

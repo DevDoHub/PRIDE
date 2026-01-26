@@ -7,7 +7,7 @@
 import torch
 from torch import nn
 
-from .backbones.resnet import ResNet, BasicBlock, Bottleneck
+from .backbones.resnet import ResNet, BasicBlock, Bottleneck, ResNet_agg, Bottleneck_agg
 from .backbones.senet import SENet, SEResNetBottleneck, SEBottleneck, SEResNeXtBottleneck
 from .backbones.resnet_ibn_a import resnet50_ibn_a
 
@@ -53,6 +53,9 @@ class Baseline(nn.Module):
         elif model_name == 'resnet50':
             self.base = ResNet(last_stride=last_stride,
                                block=Bottleneck,
+                               layers=[3, 4, 6, 3])
+            self.base_agg = ResNet_agg(last_stride=last_stride,
+                               block=Bottleneck_agg,
                                layers=[3, 4, 6, 3])
         elif model_name == 'resnet101':
             self.base = ResNet(last_stride=last_stride,
@@ -170,11 +173,13 @@ class Baseline(nn.Module):
         
     def forward(self, x, domain_label=None, is_train=True):
         # 提取基础特征
-        global_feat_map = self.base(x)  # (B, C, H, W)
+        global_feat_map = self.base(x, domain_label)  # (B, C, H, W)
+
+        global_feat_map_agg = self.base_agg(x)  # (B, C, H, W)
         
         # === CDVM跨域风格增强 (论文Eq. 6-8) === 🔴 暂时禁用
         # 在feature map上计算统计量，每个域有B*H*W个样本点，数值稳定
-        if False and self.training and domain_label is not None:
+        if self.training and domain_label is not None:
             B, C, H, W = global_feat_map.shape
             unique_domains = torch.unique(domain_label).tolist()
             

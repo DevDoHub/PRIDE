@@ -89,9 +89,10 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         model.train()
         optimizer.zero_grad()
         optimizer_center.zero_grad()
-        img, target, domain_label = batch
+        img, target, target_agg, domain_label = batch
         img = img.to(device) if torch.cuda.device_count() >= 1 else img
         target = target.to(device) if torch.cuda.device_count() >= 1 else target
+        target_agg = target_agg.to(device) if torch.cuda.device_count() >= 1 else target_agg
         domain_label = domain_label.to(device) if torch.cuda.device_count() >= 1 else domain_label  # 修复：移动到GPU
         score, Finv_domain_score,Fspe_domain_score, feat, ws_4  = model(img, domain_label)
         loss = loss_fn(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target, domain_label)

@@ -51,11 +51,113 @@ class BasicBlock(nn.Module):
         return out
 
 
+class IN_cal(nn.Module):
+    def __init__(self, num_features, eps=1e-5, momentum=0.9, using_moving_average=True, using_bn=True,
+                 last_gamma=False):
+        super().__init__()
+
+        self.register_buffer('mean_in', torch.zeros(64,num_features))
+        self.register_buffer('var_in', torch.zeros(64,num_features))
+
+    def forward(self, x):
+        N, C, H, W = x.size()
+        x_in = x.view(N, C, -1)
+
+        self.mean_in = x_in.mean(-1)
+        self.var_in = x_in.var(-1)
+        return x
+    
 class Bottleneck(nn.Module):
     expansion = 4
 
     def __init__(self, inplanes, planes, stride=1, downsample=None):
         super(Bottleneck, self).__init__()
+        self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
+        self.in1 = IN_cal(planes)
+        self.bn11 = nn.BatchNorm2d(planes)
+        self.bn12 = nn.BatchNorm2d(planes)
+        self.bn13 = nn.BatchNorm2d(planes)
+        self.bn14 = nn.BatchNorm2d(planes)
+        self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
+                               padding=1, bias=False)
+        self.in2 = IN_cal(planes)
+        self.bn21 = nn.BatchNorm2d(planes)
+        self.bn22 = nn.BatchNorm2d(planes)
+        self.bn23 = nn.BatchNorm2d(planes)
+        self.bn24 = nn.BatchNorm2d(planes)
+        self.conv3 = nn.Conv2d(planes, planes * self.expansion, kernel_size=1, bias=False)
+        self.in3 = IN_cal(planes * self.expansion)
+        self.bn31 = nn.BatchNorm2d(planes * self.expansion)
+        self.bn32 = nn.BatchNorm2d(planes * self.expansion)
+        self.bn33 = nn.BatchNorm2d(planes * self.expansion)
+        self.bn34 = nn.BatchNorm2d(planes * self.expansion)
+        self.relu = nn.ReLU(inplace=False)
+
+        self.se = nn.Identity()
+        self.downsample = downsample
+        self.stride = stride
+
+    def forward(self, x, ids=1):
+        residual = x
+
+        out = self.conv1(x)
+        out = self.in1(out)
+        if ids == 1:
+            out = self.bn11(out)
+        if ids == 2:
+            out = self.bn12(out)
+        if ids == 3:
+            out = self.bn13(out)
+        if ids == 4:
+            out = self.bn14(out)
+        out = self.relu(out)
+
+        out = self.conv2(out)
+        out = self.in2(out)
+        if ids == 1:
+            out = self.bn21(out)
+        if ids == 2:
+            out = self.bn22(out)
+        if ids == 3:
+            out = self.bn23(out)
+        if ids == 4:
+            out = self.bn24(out)
+        out = self.relu(out)
+
+        out = self.conv3(out)
+        out = self.in3(out)
+        if ids == 1:
+            out = self.bn31(out)
+        if ids == 2:
+            out = self.bn32(out)
+        if ids == 3:
+            out = self.bn33(out)
+        if ids == 4:
+            out = self.bn34(out)
+        out = self.se(out)
+
+        if self.downsample is not None:
+            residual = self.downsample[0](x)
+            residual = self.downsample[1](residual)
+            if ids == 1:
+                residual = self.downsample[2](residual)
+            if ids == 2:
+                residual = self.downsample[3](residual)
+            if ids == 3:
+                residual = self.downsample[4](residual)
+            if ids == 4:
+                residual = self.downsample[5](residual)
+
+        out += residual
+        out = self.relu(out)
+
+        return out
+            
+class Bottleneck_agg(nn.Module):
+    expansion = 4
+
+    def __init__(self, inplanes, planes, stride=1, downsample=None):
+        super(Bottleneck_agg, self).__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.bn1 = nn.BatchNorm2d(planes)
         self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
@@ -88,15 +190,19 @@ class Bottleneck(nn.Module):
         out = self.relu(out)
 
         return out
-
-
+    
 class ResNet(nn.Module):
     def __init__(self, last_stride=2, block=Bottleneck, layers=[3, 4, 6, 3]):
         self.inplanes = 64
         super().__init__()
         self.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3,
                                bias=False)
-        self.bn1 = nn.BatchNorm2d(64)
+        self.in1 = IN_cal(64)
+        self.bn11 = nn.BatchNorm2d(64) 
+        self.bn12 = nn.BatchNorm2d(64)
+        self.bn13 = nn.BatchNorm2d(64)
+        self.bn14 = nn.BatchNorm2d(64)
+        self.relu = nn.ReLU(inplace=False)
         # self.relu = nn.ReLU(inplace=True)   # add missed relu
         self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
         self.layer1 = self._make_layer(block, 64, layers[0])
@@ -109,12 +215,16 @@ class ResNet(nn.Module):
         # self.global_local_encoder_3 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
 
 
-    def _make_layer(self, block, planes, blocks, stride=1):
+    def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
             downsample = nn.Sequential(
                 nn.Conv2d(self.inplanes, planes * block.expansion,
                           kernel_size=1, stride=stride, bias=False),
+                IN_cal(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion), 
+                nn.BatchNorm2d(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion),
                 nn.BatchNorm2d(planes * block.expansion),
             )
 
@@ -124,24 +234,59 @@ class ResNet(nn.Module):
         for i in range(1, blocks):
             layers.append(block(self.inplanes, planes))
 
-        return nn.Sequential(*layers)
+        return layers
 
-    def forward(self, x):
+    def _make_layer_expert(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
+        downsample = None
+        if stride != 1 or self.inplanes != planes * block.expansion:
+            downsample = nn.Sequential(
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),
+                IN_cal(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion),
+            )
+
+        layers = []
+        layers.append(block(self.inplanes, planes, stride, downsample))
+        self.inplanes = planes * block.expansion
+        for i in range(1, blocks):
+            layers.append(block(self.inplanes, planes))
+
+        return layers
+
+    def forward(self, x, ids=0):
         x = self.conv1(x)
-        x = self.bn1(x)
+        x = self.in1(x)
+        if ids == 1:
+            x = self.bn11(x)
+        elif ids == 2:
+            x = self.bn12(x)
+        elif ids == 3:
+            x = self.bn13(x)
+        elif ids == 4:
+            x = self.bn14(x)
+        else:
+            # 默认使用 bn11
+            x = self.bn11(x)
+        out = self.relu(out)
+
         # x = self.relu(x)    # add missed relu
         x = self.maxpool(x)
 
-        x = self.layer1(x)
+        x = self.layer1(x, ids)
 
-        x = self.layer2(x)
+        x = self.layer2(x, ids)
 
-        x = self.layer3(x)
+        if ids == 4:
+            return x
+        x = self.layer3(x, ids)
 
         # F_inv_4, F_spe_4 = self.global_local_encoder_4(x)
         # # 计算并缓存当前 batch 的参数相似度，供外部 loss 使用
         # ws_4 = self.global_local_encoder_4.weight_similarity_loss()
-        x = self.layer4(x)
+        x = self.layer4(x, ids)
 
         # return x, F_inv_4, F_spe_4, ws_4
         return x
@@ -153,7 +298,50 @@ class ResNet(nn.Module):
         #     except Exception as e:
         #         print("Failed to save layer2 feature maps:", e)'''
 
+class ResNet_agg(nn.Module):
+    def __init__(self, last_stride=2, block=Bottleneck_agg, layers=[3, 4, 6, 3]):
+        self.inplanes = 64
+        super().__init__()
 
+        self.layer3 = self._make_layer(block, 256, layers[2], stride=2)
+        self.layer4 = self._make_layer(
+            block, 512, layers[3], stride=last_stride)
+        
+        self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
+        # self.global_local_encoder_3 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
+
+
+    def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
+        downsample = None
+        if stride != 1 or self.inplanes != planes * block.expansion:
+            downsample = nn.Sequential(
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),
+                IN_cal(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion), 
+
+            )
+
+        layers = []
+        layers.append(block(self.inplanes, planes, bn_norm, with_ibn, with_se, stride, downsample))
+        self.inplanes = planes * block.expansion
+        for i in range(1, blocks):
+            layers.append(block(self.inplanes, planes, bn_norm, with_ibn, with_se))
+
+        return layers
+
+    def forward(self, x, ids=0):
+
+        x = self.layer3(x, ids)
+
+        # F_inv_4, F_spe_4 = self.global_local_encoder_4(x)
+        # # 计算并缓存当前 batch 的参数相似度，供外部 loss 使用
+        # ws_4 = self.global_local_encoder_4.weight_similarity_loss()
+        x = self.layer4(x, ids)
+
+        # return x, F_inv_4, F_spe_4, ws_4
+        return x
+    
     @staticmethod
     def _save_feature_maps(feat, save_path, n_cols=16):
         """Save first several channels of the first sample as separate images.
@@ -190,19 +378,38 @@ class ResNet(nn.Module):
 
     def load_param(self, model_path):
         param_dict = torch.load(model_path)
-        for i in param_dict:
-            if 'fc' in i:
+        model_dict = self.state_dict()
+        
+        for key in param_dict:
+            if 'fc' in key:
                 continue
-            self.state_dict()[i].copy_(param_dict[i])
+            
+            # 处理 bn1 -> bn11/bn12/bn13/bn14 的映射（4个BN都用bn1初始化）
+            if key.startswith('bn1.'):
+                for bn_idx in ['bn11', 'bn12', 'bn13', 'bn14']:
+                    new_key = key.replace('bn1.', f'{bn_idx}.')
+                    if new_key in model_dict:
+                        try:
+                            model_dict[new_key].copy_(param_dict[key])
+                        except Exception:
+                            continue  # 参数不匹配时跳过
+            elif key in model_dict:
+                try:
+                    model_dict[key].copy_(param_dict[key])
+                except Exception:
+                    continue  # 参数形状不匹配时跳过
 
     def random_init(self):
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 n = m.kernel_size[0] * m.kernel_size[1] * m.out_channels
-                m.weight.data.normal_(0, math.sqrt(2. / n))
+                nn.init.normal_(m.weight, 0, math.sqrt(2. / n))
             elif isinstance(m, nn.BatchNorm2d):
-                m.weight.data.fill_(1)
-                m.bias.data.zero_()
+                nn.init.constant_(m.weight, 1)
+                nn.init.constant_(m.bias, 0)
+            elif isinstance(m, nn.InstanceNorm2d):
+                nn.init.constant_(m.weight, 1)
+                nn.init.constant_(m.bias, 0)
 
 class GlobalLocalEncoder(nn.Module):
     """

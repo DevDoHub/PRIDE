@@ -42,11 +42,12 @@ def train_collate_fn_with_domain(batch):
             else:
                 domain_labels.append(0)
     else:
-        imgs, pids, _, img_paths, domain_labels = zip(*batch)
+        imgs, pids, pids_agg, img_paths, domain_labels = zip(*batch)
 
     pids = torch.tensor(pids, dtype=torch.int64)
+    pids_agg = torch.tensor(pids_agg, dtype=torch.int64)
     domain_labels = torch.tensor(domain_labels, dtype=torch.int64)
-    return torch.stack(imgs, dim=0), pids, domain_labels
+    return torch.stack(imgs, dim=0), pids, pids_agg, domain_labels
 
 
 def val_collate_fn(batch):
