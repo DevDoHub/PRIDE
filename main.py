@@ -49,7 +49,7 @@ command = [
     "--config_file", "configs/meta_multi_expert.yml",
     "MODEL.DEVICE_ID", "('0')",
     # "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
-    # "OUTPUT_DIR", f"./logs/msmt17_cuhksysu_cuhk03_market1501_resnet50_model_120-{current_time}/",
+    "OUTPUT_DIR", f"./logs/meta_multi_expert-{current_time}/",
 ]
 
 # 执行训练命令

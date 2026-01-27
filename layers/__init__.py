@@ -199,7 +199,14 @@ def make_loss_with_center(cfg, num_classes):    # modified by gu
     def loss_func(score_expert, score_final, score_agg,
                   feat_expert, feat_final, feat_agg,
                   target, target_agg, domain_label=None):
-        """META-style loss function
+        """META-style loss function - 完整实现
+        
+        与META原始代码一致的损失函数组成：
+        1. loss_cls_expert: Expert分类损失 (域内ID)
+        2. loss_triplet_expert: Expert triplet损失 (域内ID)
+        3. loss_metric_F_final: F_final与Expert的距离保持损失
+        4. loss_cls_agg: Aggregation分类损失 (全局ID)
+        5. loss_triplet_agg: Aggregation triplet损失 (全局ID)
         
         Args:
             score_expert: classification score from current expert
@@ -208,9 +215,9 @@ def make_loss_with_center(cfg, num_classes):    # modified by gu
             feat_expert: features from current expert
             feat_final: features from F_final (mimic features)
             feat_agg: features from aggregation network
-            target: domain-specific person IDs
-            target_agg: global person IDs
-            domain_label: domain labels (not used in loss, but kept for interface compatibility)
+            target: domain-specific person IDs (用于Expert)
+            target_agg: global person IDs (用于Aggregation和CenterLoss)
+            domain_label: domain labels
         
         Returns:
             total_loss: weighted sum of all losses
@@ -218,50 +225,92 @@ def make_loss_with_center(cfg, num_classes):    # modified by gu
         if cfg.MODEL.METRIC_LOSS_TYPE == 'center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
                 return xent(score_expert, target) + \
-                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target)
+                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
             else:
                 return F.cross_entropy(score_expert, target) + \
-                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target)
+                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
 
         elif cfg.MODEL.METRIC_LOSS_TYPE == 'triplet_center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
-                # ============ Simplified META Loss (Expert Only) ============
-                # Only train Expert network for now, skip F_final and Aggregation
-                # This is Phase 1 of training - just make sure Expert learns properly
+                # ============ 完整的META Loss ============
                 
-                # 1. Expert classification loss (domain-specific IDs)
-                # Expert分类器输出维度与域内ID数匹配，所以使用target(域内ID)
+                # 1. Expert classification loss (域内ID)
                 loss_cls_expert = xent(score_expert, target)
                 
-                # 2. Triplet loss (domain-specific IDs)
-                # Triplet loss不关心ID的绝对值，只关心same/different，所以用target也可以
+                # 2. Expert triplet loss (域内ID)
                 loss_triplet_expert = triplet(feat_expert, target)[0]
                 
-                # 3. Center loss (MUST use global IDs!)
-                # ⚠️ 关键修复：CenterLoss使用全局ID空间，必须用target_agg
-                loss_center_expert = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
+                # 3. Center loss (全局ID)
+                loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
                 
-                # Debug: Check for abnormal loss values
-                if loss_cls_expert.item() > 100 or loss_triplet_expert.item() > 100 or loss_center_expert.item() > 100:
-                    print(f"[DEBUG] Abnormal loss detected!")
-                    print(f"  loss_cls_expert: {loss_cls_expert.item():.4f}")
-                    print(f"  loss_triplet_expert: {loss_triplet_expert.item():.4f}")
-                    print(f"  loss_center_expert: {loss_center_expert.item():.4f}")
-                    print(f"  score_expert shape: {score_expert.shape}")
-                    print(f"  target range: [{target.min().item()}, {target.max().item()}]")
-                    print(f"  target_agg range: [{target_agg.min().item()}, {target_agg.max().item()}]")
-                    print(f"  feat_expert: mean={feat_expert.mean().item():.4f}, std={feat_expert.std().item():.4f}")
+                # ============ F_final 和 Aggregation 损失 ============
+                loss_metric_F_final = torch.tensor(0.0, device=score_expert.device)
+                loss_cls_agg = torch.tensor(0.0, device=score_expert.device)
+                loss_triplet_agg = torch.tensor(0.0, device=score_expert.device)
                 
-                # Total Loss = Expert losses only
-                total_loss = loss_cls_expert + loss_triplet_expert + loss_center_expert
+                if score_final is not None and feat_final is not None:
+                    # 4. Metric loss: 保持Expert和F_final之间的距离关系
+                    # 与META原始代码一致：
+                    # dist_oral_ap, dist_oral_an = self.get_pair(expert_features.detach(), targets_expert)
+                    # dist_combine_ap, dist_combine_an = self.get_pair(F_final_features, targets_expert)
+                    # loss_metric = ranking_loss(dist_oral_ap, dist_combine_ap, y=1) + 
+                    #               ranking_loss(dist_combine_an, dist_oral_an, y=1)
+                    
+                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_expert.detach(), target)
+                    dist_final_ap, dist_final_an = _get_pair_distances(feat_final, target)
+                    
+                    if dist_expert_ap is not None and dist_final_ap is not None:
+                        y = torch.ones_like(dist_expert_ap)
+                        # AP loss: Expert AP距离应该 < F_final AP距离
+                        ap_loss = grl_ranking_loss(dist_expert_ap, dist_final_ap, y)
+                        # AN loss: F_final AN距离应该 > Expert AN距离
+                        an_loss = grl_ranking_loss(dist_final_an, dist_expert_an, y)
+                        loss_metric_F_final = ap_loss + an_loss
+                
+                if score_agg is not None and feat_agg is not None:
+                    # 5. Aggregation classification loss (全局ID)
+                    loss_cls_agg = xent(score_agg, target_agg)
+                    
+                    # 6. Aggregation triplet loss (全局ID)
+                    loss_triplet_agg = triplet(feat_agg, target_agg)[0]
+                
+                # ============ Total Loss ============
+                total_loss = (loss_cls_expert + 
+                             loss_triplet_expert + 
+                             loss_center +
+                             loss_metric_F_final +
+                             loss_cls_agg +
+                             loss_triplet_agg)
                 
                 return total_loss
             
             else:
-                # 同样的修复：CenterLoss使用target_agg
-                return F.cross_entropy(score_expert, target) + \
-                        triplet(feat_expert, target)[0] + \
-                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
+                # Non-label-smooth version
+                loss_cls_expert = F.cross_entropy(score_expert, target)
+                loss_triplet_expert = triplet(feat_expert, target)[0]
+                loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
+                
+                loss_metric_F_final = torch.tensor(0.0, device=score_expert.device)
+                loss_cls_agg = torch.tensor(0.0, device=score_expert.device)
+                loss_triplet_agg = torch.tensor(0.0, device=score_expert.device)
+                
+                if score_final is not None and feat_final is not None:
+                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_expert.detach(), target)
+                    dist_final_ap, dist_final_an = _get_pair_distances(feat_final, target)
+                    
+                    if dist_expert_ap is not None and dist_final_ap is not None:
+                        y = torch.ones_like(dist_expert_ap)
+                        loss_metric_F_final = grl_ranking_loss(dist_expert_ap, dist_final_ap, y) + \
+                                             grl_ranking_loss(dist_final_an, dist_expert_an, y)
+                
+                if score_agg is not None and feat_agg is not None:
+                    loss_cls_agg = F.cross_entropy(score_agg, target_agg)
+                    loss_triplet_agg = triplet(feat_agg, target_agg)[0]
+                
+                total_loss = (loss_cls_expert + loss_triplet_expert + loss_center +
+                             loss_metric_F_final + loss_cls_agg + loss_triplet_agg)
+                
+                return total_loss
 
         else:
             print('expected METRIC_LOSS_TYPE with center should be center, triplet_center'
@@ -271,11 +320,14 @@ def make_loss_with_center(cfg, num_classes):    # modified by gu
     def _get_pair_distances(features, targets):
         """Get hardest positive and negative distances
         
+        与META原始代码一致的hard_example_mining
+        
         Args:
             features: (N, D) feature embeddings
             targets: (N,) person IDs
             
         Returns:
+            (dist_ap, dist_an) tuple or None if not enough samples
             dist_ap: (N,) hardest positive distances
             dist_an: (N,) hardest negative distances
             

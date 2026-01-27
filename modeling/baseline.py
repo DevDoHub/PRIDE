@@ -240,90 +240,164 @@ class Baseline(nn.Module):
         """
         Forward pass with META multi-expert architecture
         
+        与META原始代码一致的完整实现：
+        
         Training mode:
-            - Extract features from 3 experts (ids=1,2,3)
-            - Extract features from aggregation network (ids=4)
-            - Based on domain_label, train corresponding expert
-            - Use other experts for knowledge mimic (F_final)
-            - Return expert_output, F_final_output, agg_output for loss calculation
+            1. Forward ALL 3 experts (收集IN统计量)
+            2. Forward aggregation network  
+            3. 收集BN统计量
+            4. 根据domain_label确定当前Expert
+            5. 计算F_final (聚合其他2个Experts的特征)
+            6. 返回Expert, F_final, Aggregation的输出用于loss计算
         
         Inference mode:
-            - Extract features from all experts
-            - Calculate adaptive weights based on EMD
-            - Return aggregated features
+            - Forward all experts
+            - 使用EMD计算动态权重
+            - 返回聚合特征
         """
         
         # Normalize input
         x = (x - self.pixel_mean) / self.pixel_std
+        batch_size = x.size(0)
         
         if self.training:
             # ============ Step 1: Determine which expert to train ============
-            # Get dominant domain in this batch (each batch should be single-domain)
             if domain_label is not None and domain_label.numel() > 0:
                 dominant_domain = int(torch.mode(domain_label)[0].item())
             else:
-                dominant_domain = 0  # Default to Expert1
+                dominant_domain = 0
             
-            # ============ Step 1.5: Set BN modes (KEY MECHANISM from META paper) ============
-            # Only current expert's BN is in train mode, others are in eval mode
-            # This ensures each expert learns domain-specific normalization without contamination
+            # ============ Step 2: Set BN modes ============
+            # 只有当前Expert的BN在train mode
             self._set_expert_bn_mode(dominant_domain)
             
-            # ============ Step 2: Forward ONLY current expert (MEMORY OPTIMIZATION) ============
-            # KEY INSIGHT: We don't need to forward all experts!
-            # - Only forward the current domain's expert
-            # - Use saved BN statistics from other experts for EMD calculation
-            # - This reduces memory from 5x ResNet50 to 2x ResNet50
+            # ============ Step 3: Forward ALL experts (收集IN统计量) ============
+            # META原始代码forward所有3个experts来收集IN统计量
+            # 为了节省内存，对其他experts使用torch.no_grad
             
             if dominant_domain == 0:
-                # Train Expert1
-                x_expert = self.base(x, ids=1)
+                # Expert1是当前训练的expert，需要梯度
+                x_expert1 = self.base(x, ids=1)
+                self.get_in_expert_list(1)
                 
-                # GAP + Bottleneck
-                feat_expert = self.gap(x_expert).view(x_expert.size(0), -1)
-                if self.neck == 'bnneck':
-                    feat_expert = self.bottleneck(feat_expert)
-                feat_expert_cls = self.feature_dropout(feat_expert)
-                score_expert = self.classifier_expert1(feat_expert_cls)
+                # Expert2和Expert3用于计算F_final，不需要梯度
+                with torch.no_grad():
+                    x_expert2 = self.base(x, ids=2)
+                    self.get_in_expert_list(2)
+                    x_expert3 = self.base(x, ids=3)
+                    self.get_in_expert_list(3)
                 
-                # Skip F_final and EMD computation to save memory
-                # F_final will be re-enabled after fixing memory issues
+                x_current_expert = x_expert1
+                expert_id = 1
                 
             elif dominant_domain == 1:
-                # Train Expert2
-                x_expert = self.base(x, ids=2)
+                # Expert2是当前训练的expert
+                x_expert2 = self.base(x, ids=2)
+                self.get_in_expert_list(2)
                 
-                feat_expert = self.gap(x_expert).view(x_expert.size(0), -1)
-                if self.neck == 'bnneck':
-                    feat_expert = self.bottleneck(feat_expert)
-                feat_expert_cls = self.feature_dropout(feat_expert)
-                score_expert = self.classifier_expert2(feat_expert_cls)
+                with torch.no_grad():
+                    x_expert1 = self.base(x, ids=1)
+                    self.get_in_expert_list(1)
+                    x_expert3 = self.base(x, ids=3)
+                    self.get_in_expert_list(3)
+                
+                x_current_expert = x_expert2
+                expert_id = 2
                 
             else:  # dominant_domain == 2
-                # Train Expert3
-                x_expert = self.base(x, ids=3)
+                # Expert3是当前训练的expert
+                x_expert3 = self.base(x, ids=3)
+                self.get_in_expert_list(3)
                 
-                feat_expert = self.gap(x_expert).view(x_expert.size(0), -1)
-                if self.neck == 'bnneck':
-                    feat_expert = self.bottleneck(feat_expert)
-                feat_expert_cls = self.feature_dropout(feat_expert)
+                with torch.no_grad():
+                    x_expert1 = self.base(x, ids=1)
+                    self.get_in_expert_list(1)
+                    x_expert2 = self.base(x, ids=2)
+                    self.get_in_expert_list(2)
+                
+                x_current_expert = x_expert3
+                expert_id = 3
+            
+            # ============ Step 4: Collect BN statistics ============
+            self.get_bn_list()
+            
+            # ============ Step 5: Current Expert features and classification ============
+            feat_expert = self.gap(x_current_expert).view(batch_size, -1)
+            if self.neck == 'bnneck':
+                feat_expert = self.bottleneck(feat_expert)
+            feat_expert_cls = self.feature_dropout(feat_expert)
+            
+            if expert_id == 1:
+                score_expert = self.classifier_expert1(feat_expert_cls)
+            elif expert_id == 2:
+                score_expert = self.classifier_expert2(feat_expert_cls)
+            else:
                 score_expert = self.classifier_expert3(feat_expert_cls)
             
-            # ============ Step 3: Aggregation network ============
-            # TEMPORARY FIX: Skip aggregation during training to save memory
-            # TODO: Re-enable after fixing memory issues
-            feat_agg = None
-            score_agg = None
+            # ============ Step 6: Calculate F_final (知识蒸馏特征) ============
+            # F_final是其他2个Experts的加权聚合
+            # 权重基于EMD距离通过affine网络预测
             
-            # ============ Step 4: Return format for loss calculation ============
-            # Return None for aggregation outputs (memory optimization)
+            if dominant_domain == 0:
+                # 聚合Expert2和Expert3
+                EMD_expert2 = self._calculate_emd_distance_training(2)
+                EMD_expert3 = self._calculate_emd_distance_training(3)
+                
+                # 通过affine网络预测权重
+                n1 = self.affine2_expert2(self.affine1_expert2(EMD_expert2))  # (N, 1)
+                n2 = self.affine2_expert3(self.affine1_expert3(EMD_expert3))  # (N, 1)
+                aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)  # (N, 2)
+                
+                # 聚合 (用detach切断到experts的梯度，但保留对affine网络的梯度)
+                x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2.detach() + \
+                          aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3.detach()
+                
+            elif dominant_domain == 1:
+                # 聚合Expert1和Expert3
+                EMD_expert1 = self._calculate_emd_distance_training(1)
+                EMD_expert3 = self._calculate_emd_distance_training(3)
+                
+                n1 = self.affine2_expert1(self.affine1_expert1(EMD_expert1))
+                n2 = self.affine2_expert3(self.affine1_expert3(EMD_expert3))
+                aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)
+                
+                x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1.detach() + \
+                          aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3.detach()
+                
+            else:  # dominant_domain == 2
+                # 聚合Expert1和Expert2
+                EMD_expert1 = self._calculate_emd_distance_training(1)
+                EMD_expert2 = self._calculate_emd_distance_training(2)
+                
+                n1 = self.affine2_expert1(self.affine1_expert1(EMD_expert1))
+                n2 = self.affine2_expert2(self.affine1_expert2(EMD_expert2))
+                aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)
+                
+                x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1.detach() + \
+                          aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2.detach()
+            
+            # F_final features (用于知识蒸馏loss)
+            feat_final = self.gap(x_final).view(batch_size, -1)
+            if self.neck == 'bnneck':
+                feat_final = self.bottleneck(feat_final)
+            # F_final的分类使用aggregation的classifier (global IDs)
+            score_final = self.classifier(feat_final)
+            
+            # ============ Step 7: Aggregation network ============
+            x_agg = self.base_agg(self.base(x, ids=4))
+            feat_agg = self.gap(x_agg).view(batch_size, -1)
+            if self.neck == 'bnneck':
+                feat_agg = self.bottleneck(feat_agg)
+            score_agg = self.classifier(feat_agg)
+            
+            # ============ Step 8: Return ============
             return {
                 'score_expert': score_expert,
-                'score_final': None,  # Not computed to save memory
-                'score_agg': None,    # DISABLED: Not computed to save memory
+                'score_final': score_final,
+                'score_agg': score_agg,
                 'feat_expert': feat_expert,
-                'feat_final': None,   # Not computed to save memory
-                'feat_agg': None,     # DISABLED: Not computed to save memory
+                'feat_final': feat_final,
+                'feat_agg': feat_agg,
                 'dominant_domain': dominant_domain
             }
             
@@ -343,21 +417,20 @@ class Baseline(nn.Module):
             # Collect BN statistics
             self.get_bn_list()
             
-            # Calculate EMD distances
-            EMD_expert1 = self._calculate_emd_distance(1)
-            EMD_expert2 = self._calculate_emd_distance(2)
-            EMD_expert3 = self._calculate_emd_distance(3)
+            # Calculate EMD distances for each expert
+            # 推理时的EMD计算与训练时相同
+            EMD_expert1 = self._calculate_emd_distance_training(1)  # (N, 53)
+            EMD_expert2 = self._calculate_emd_distance_training(2)
+            EMD_expert3 = self._calculate_emd_distance_training(3)
             
-            # Calculate aggregation weights using EMD distances
-            # Lower EMD = higher similarity = higher weight
-            n1 = (-EMD_expert1.sum()).unsqueeze(0)  # Negative for inverse relationship
-            n2 = (-EMD_expert2.sum()).unsqueeze(0)
-            n3 = (-EMD_expert3.sum()).unsqueeze(0)
-            weights_scalar = F.softmax(torch.cat((n1, n2, n3), dim=-1), dim=-1)  # (3,)
+            # 与META原始代码一致：直接用EMD.sum()作为权重
+            # 注意：META原始代码在推理时不用affine网络，而是直接用EMD sum
+            n1 = EMD_expert1.sum(-1, keepdim=True)  # (N, 1)
+            n2 = EMD_expert2.sum(-1, keepdim=True)
+            n3 = EMD_expert3.sum(-1, keepdim=True)
             
-            # Expand to batch size
-            batch_size = x_expert1.size(0)
-            aff = weights_scalar.unsqueeze(0).expand(batch_size, -1)  # (batch_size, 3)
+            # softmax over negative EMD (smaller EMD = higher weight)
+            aff = F.softmax(torch.cat((n1, n2, n3), dim=-1), dim=-1)  # (N, 3)
             
             # Aggregate expert features
             x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1 + \
@@ -365,32 +438,40 @@ class Baseline(nn.Module):
                       aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3
             
             # Extract features
-            feat_final = self.gap(x_final).view(x_final.size(0), -1)
-            feat_agg = self.gap(x_agg).view(x_agg.size(0), -1)
+            feat_final = self.gap(x_final).view(batch_size, -1)
+            feat_agg = self.gap(x_agg).view(batch_size, -1)
             
             if self.neck == 'bnneck':
                 feat_final = self.bottleneck(feat_final)
                 feat_agg = self.bottleneck(feat_agg)
             
-            # Concatenate final and agg features
+            # Concatenate final and agg features (与META一致)
             features = torch.cat((feat_final, feat_agg), dim=-1)
             
             if self.neck_feat == 'after':
                 return features
             else:
-                # Return features before BN
-                feat_final_raw = self.gap(x_final).view(x_final.size(0), -1)
-                feat_agg_raw = self.gap(x_agg).view(x_agg.size(0), -1)
+                feat_final_raw = self.gap(x_final).view(batch_size, -1)
+                feat_agg_raw = self.gap(x_agg).view(batch_size, -1)
                 return torch.cat((feat_final_raw, feat_agg_raw), dim=-1)
     
-    def _calculate_emd_distance(self, expert_id):
-        """Calculate EMD distance for specified expert
+    def _calculate_emd_distance_training(self, expert_id):
+        """Calculate EMD distance for training (per-sample, returns (N, 53))
+        
+        与META原始代码一致：
+        for i in range(len(self.bn_mean_Expert2)):
+            EMD_ = self.EMD(self.bn_mean_Expert2[i], self.bn_var_Expert2[i],
+                           self.in_mean_Expert2[i], self.in_var_Expert2[i])
+            if i==0:
+                EMD_Expert2 = EMD_
+            else:
+                EMD_Expert2 = torch.cat((EMD_Expert2, EMD_), dim=-1)
         
         Args:
             expert_id: 1, 2, or 3
         
         Returns:
-            EMD distance tensor (53,) - scalar distance for each layer
+            EMD distance tensor (N, num_bn_layers) - per-sample, per-layer distance
         """
         if expert_id == 1:
             bn_mean, bn_var = self.bn_mean_expert1, self.bn_var_expert1
@@ -398,42 +479,27 @@ class Baseline(nn.Module):
         elif expert_id == 2:
             bn_mean, bn_var = self.bn_mean_expert2, self.bn_var_expert2
             in_mean, in_var = self.in_mean_expert2, self.in_var_expert2
-        else:  # expert_id == 3
+        else:
             bn_mean, bn_var = self.bn_mean_expert3, self.bn_var_expert3
             in_mean, in_var = self.in_mean_expert3, self.in_var_expert3
         
+        device = next(self.parameters()).device
+        
         if len(bn_mean) == 0 or len(in_mean) == 0:
-            # 如果BN/IN统计量未收集，返回零张量
-            device = next(self.parameters()).device
-            return torch.zeros(53).to(device)
+            # 如果统计量未收集，返回零张量
+            # 假设batch_size为64，但实际会在forward时覆盖
+            return torch.zeros(64, 53).to(device)
         
         EMD_list = []
         for i in range(len(bn_mean)):
-            EMD_ = self.EMD(bn_mean[i], bn_var[i], in_mean[i], in_var[i])
-            EMD_list.append(EMD_)
+            if i < len(in_mean):
+                EMD_ = self.EMD(bn_mean[i], bn_var[i], in_mean[i], in_var[i])  # (N, 1)
+                EMD_list.append(EMD_)
         
-        return torch.cat(EMD_list, dim=-1) if EMD_list else torch.zeros(53).to(bn_mean[0].device)
-    
-    def _calculate_aggregation_weights(self, EMD_1, EMD_2, batch_size):
-        """Calculate aggregation weights from EMD distances
-        
-        Args:
-            EMD_1, EMD_2: EMD distance tensors (53,)
-            batch_size: int, batch size to expand to
-        
-        Returns:
-            weights: (batch_size, 2) tensor with softmax weights
-        """
-        # Use affine networks to predict weights (scalar outputs)
-        n1 = self.affine2_expert1(self.affine1_expert1(EMD_1))  # (1,)
-        n2 = self.affine2_expert2(self.affine1_expert2(EMD_2))  # (1,)
-        
-        # Concatenate and apply softmax
-        weights_scalar = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)  # (2,)
-        
-        # Expand to batch size
-        weights = weights_scalar.unsqueeze(0).expand(batch_size, -1)  # (batch_size, 2)
-        return weights
+        if EMD_list:
+            return torch.cat(EMD_list, dim=-1)  # (N, num_layers)
+        else:
+            return torch.zeros(64, len(bn_mean)).to(device)
             
 
     def load_param(self, trained_path):
@@ -565,14 +631,21 @@ class Baseline(nn.Module):
                     self.in_var_expert3.append(value.detach())
     
     def EMD(self, u1, c1_squ, u2, c2_squ):
-        """Calculate Earth Mover's Distance between BN statistics
+        """Calculate Earth Mover's Distance between BN statistics and IN statistics
+        
+        与META原始代码一致：
+        def EMD(self, u1, c1_squ, u2, c2_squ):  # u1,c1_squ [C] | u2, c2_squ [N,C]
+            u1 = u1.repeat(u2.shape[0], 1)
+            c1_squ = c1_squ.repeat(c2_squ.shape[0], 1)
+            W = ((u1 - u2).pow(2).sum(dim=-1) + (c1_squ.pow(1/2) - c2_squ.pow(1/2)).pow(2).sum(dim=-1)).pow(1/2)
+            return W.unsqueeze(-1)
         
         Args:
-            u1, c1_squ: mean and variance of expert's BN (shape: (C,))
-            u2, c2_squ: mean and variance of current batch's IN (shape: (C,))
+            u1, c1_squ: mean and variance of expert's BN running statistics (shape: (C,))
+            u2, c2_squ: mean and variance of current batch's IN statistics (shape: (N, C))
         
         Returns:
-            EMD distance scalar tensor (shape: (1,))
+            EMD distance tensor (shape: (N, 1)) - per-sample distance to this expert
         """
         device = u1.device if isinstance(u1, torch.Tensor) else next(self.parameters()).device
         
@@ -581,11 +654,28 @@ class Baseline(nn.Module):
         c1_squ = c1_squ.to(device)
         c2_squ = c2_squ.to(device)
         
-        # Both u1 and u2 are now (C,), calculate scalar distance
-        W = ((u1 - u2).pow(2).sum() + 
-             (c1_squ.pow(0.5) - c2_squ.pow(0.5)).pow(2).sum()).pow(0.5)
+        # 确保形状正确
+        # BN统计量: (C,) -> 扩展到 (N, C)
+        # IN统计量: (N, C)
+        if u2.dim() == 1:
+            # 如果IN统计量意外地是1D (旧的错误情况)，按旧逻辑处理
+            W = ((u1 - u2).pow(2).sum() + 
+                 (c1_squ.pow(0.5) - c2_squ.pow(0.5)).pow(2).sum()).pow(0.5)
+            return W.unsqueeze(0)  # Shape: (1,)
         
-        return W.unsqueeze(0)  # Shape: (1,)
+        # 正确的META实现：
+        # 扩展BN统计量以匹配batch size
+        N = u2.shape[0]
+        u1_expanded = u1.unsqueeze(0).expand(N, -1)  # (C,) -> (N, C)
+        c1_expanded = c1_squ.unsqueeze(0).expand(N, -1)  # (C,) -> (N, C)
+        
+        # 计算Wasserstein距离 (EMD for Gaussian distributions)
+        # W_2 = sqrt(||mu1-mu2||^2 + ||sigma1 - sigma2||^2)
+        # 这里sigma = sqrt(variance)
+        W = ((u1_expanded - u2).pow(2).sum(dim=-1) + 
+             (c1_expanded.pow(0.5) - c2_squ.pow(0.5)).pow(2).sum(dim=-1)).pow(0.5)
+        
+        return W.unsqueeze(-1)  # Shape: (N, 1)
     
     def get_pair(self, features, targets):
         """Get anchor-positive and anchor-negative distances for metric loss

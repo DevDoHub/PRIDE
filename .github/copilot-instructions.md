@@ -653,46 +653,72 @@ print(f"Total loss: {total_loss.item():.4f}")
    - **修复**: 移除重复的optimizer.step()调用
    - **文件**: [engine/trainer.py](engine/trainer.py#L133)
 
-3. **IN_cal内存泄漏**
-   - **问题**: IN_cal.forward()中更新running statistics时没有detach()
-   - **症状**: 内存从~3GB逐渐增长到OOM
-   - **修复**: 使用`.detach()`和`torch.no_grad()` + `.copy_()`
-   - **文件**: [modeling/backbones/resnet.py](modeling/backbones/resnet.py#L70-L76)
+4. **IN_cal形状错误 (2026-01-27 新修复!)** ⭐⭐
+   - **问题**: IN_cal计算的是batch-level统计量`(C,)`，而不是per-sample统计量`(N, C)`
+   - **症状**: EMD无法区分batch内不同样本，动态权重失效
+   - **原因**: 
+     ```python
+     # 错误的实现:
+     batch_mean = x_in.mean(dim=(0, 2))  # Shape: (C,) ← 平均掉了batch维度!
+     
+     # META原始代码:
+     self.mean_in = x_in.mean(-1)  # Shape: (N, C) ← 保持per-sample!
+     ```
+   - **修复**: 恢复per-sample统计量，与META原始实现一致
+   - **文件**: [modeling/backbones/resnet.py](modeling/backbones/resnet.py#L55-L85)
 
-4. **最保守的内存配置**
-   - `IMS_PER_BATCH: 8` (2 persons × 4 instances)
-   - `SIZE_TRAIN: [192, 96]` (最小分辨率)
-   - 只forward当前Expert (跳过Aggregation以节省内存)
-   - 跳过F_final计算（训练时设为None）
+5. **EMD计算维度错误 (2026-01-27 新修复!)** ⭐⭐
+   - **问题**: EMD函数假设IN统计量是`(C,)`形状，但应该是`(N, C)`
+   - **修复**: 
+     ```python
+     # 正确的EMD计算 (与META一致):
+     # BN: (C,) → 扩展到 (N, C)
+     # IN: (N, C) 保持不变
+     # 输出: (N, 1) per-sample距离
+     u1_expanded = u1.unsqueeze(0).expand(N, -1)
+     W = ((u1_expanded - u2).pow(2).sum(dim=-1) + ...).pow(0.5)
+     ```
+   - **文件**: [modeling/baseline.py](modeling/baseline.py#L590-L630)
 
-5. **Expert分类器维度修正**
-   - Expert1: 2048 → 4101 (MSMT17类别数)
-   - Expert2: 2048 → 11934 (CUHK-SYSU类别数)
-   - Expert3: 2048 → 1467 (CUHK03类别数)
+6. **F_final计算完全缺失 (2026-01-27 新修复!)** ⭐⭐⭐
+   - **问题**: 训练阶段完全跳过了F_final的计算，导致知识蒸馏缺失
+   - **META原始代码**: F_final = 其他2个Experts的加权聚合
+   - **修复**: 恢复完整的F_final计算流程
+     - Forward所有3个Experts (其他2个用torch.no_grad())
+     - 通过EMD和affine网络计算动态权重
+     - 聚合时用.detach()切断到Experts的梯度
+   - **文件**: [modeling/baseline.py](modeling/baseline.py#L240-L450)
 
-6. **BN模式控制**
-   - 添加`_set_expert_bn_mode(dominant_domain)`
-   - 只有当前expert的BN在train mode
-   - 实现META论文的核心机制
+7. **Loss函数不完整 (2026-01-27 新修复!)** ⭐⭐
+   - **问题**: 只有Expert loss，缺失F_final和Aggregation相关loss
+   - **修复**: 恢复完整的META loss组成
+     - loss_cls_expert + loss_triplet_expert (域内ID)
+     - loss_center (全局ID)
+     - loss_metric_F_final (Expert与F_final距离保持)
+     - loss_cls_agg + loss_triplet_agg (全局ID)
+   - **文件**: [layers/__init__.py](layers/__init__.py#L195-L320)
 
-### ⚠️ 当前训练配置 (Phase 1: Expert Only)
+### ✅ 当前训练配置 (完整META实现)
 
 ```yaml
-# 简化版META训练 - 只训练Expert
-# 目的: 确保每个Expert能正确学习对应域的特征
+# 完整META训练 - 与原始论文一致
 
 Forward:
-  - 只forward当前域的Expert (根据dominant_domain)
-  - 不forward Aggregation network (节省内存)
-  - 不计算F_final (跳过知识蒸馏)
+  1. Forward ALL 3 Experts (收集IN统计量)
+     - 当前Expert: 需要梯度
+     - 其他2个Experts: torch.no_grad()
+  2. 收集BN统计量
+  3. 计算EMD距离 (per-sample, (N, 53))
+  4. F_final = affine(EMD) → softmax → 加权聚合 (用detach)
+  5. Forward Aggregation network
 
 Loss:
   - loss_cls_expert: CrossEntropyLabelSmooth(score_expert, target)
-    # target是域内ID，score_expert维度与域内类别数匹配
   - loss_triplet_expert: TripletLoss(feat_expert, target)
-    # triplet只关心same/different，用域内ID没问题
-  - loss_center_expert: CenterLoss(feat_expert, target_agg)
-    # ⚠️ 必须用target_agg(全局ID)！避免ID冲突
+  - loss_center: CenterLoss(feat_expert, target_agg)  # 全局ID!
+  - loss_metric_F_final: RankingLoss(Expert vs F_final)
+  - loss_cls_agg: CrossEntropyLabelSmooth(score_agg, target_agg)
+  - loss_triplet_agg: TripletLoss(feat_agg, target_agg)
 ```
 
 ### 🔍 待验证
@@ -701,24 +727,15 @@ Loss:
 2. **内存使用**: 确认FP16下64 batch能否运行
 3. **Expert性能**: 各expert在对应域上的准确率
 4. **跨域泛化**: Market1501测试集的mAP/Rank-1
+5. **F_final效果**: 验证知识蒸馏是否正常工作
 
-### 📝 后续优化方向 (Phase 2+)
+### 📝 已完成优化 (2026-01-27)
 
-1. **重新启用Aggregation Network**
-   - 目前跳过以节省内存
-   - 需要添加aggregation losses
-
-2. **重新启用F_final (知识蒸馏)**
-   - 需要forward其他experts (用torch.no_grad()包裹)
-   - 聚合时需要.detach()防止梯度爆炸
-
-3. **完整META算法**
-   - 恢复EMD计算用于动态权重
-   - 恢复metric loss
-
-4. **增大batch size**
-   - 当前8太小，triplet效果受限
-   - 目标64 (16 persons × 4 instances)
+1. ✅ **恢复Aggregation Network** - 完整forward和loss
+2. ✅ **恢复F_final (知识蒸馏)** - 与META原始代码一致
+3. ✅ **完整META算法** - EMD计算、动态权重、metric loss
+4. ✅ **修复IN_cal** - per-sample统计量 (N, C)
+5. ✅ **修复EMD** - per-sample距离计算
 
 ---
 
@@ -728,8 +745,6 @@ Loss:
 2. Person Re-identification: Past, Present and Future
 3. Domain Generalization via Multi-expert Adaptation
 4. Batch Normalization for Domain Adaptation
-
-
 
 
 

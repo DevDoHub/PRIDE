@@ -52,30 +52,38 @@ class BasicBlock(nn.Module):
 
 
 class IN_cal(nn.Module):
+    """
+    Instance Normalization Statistics Calculator for META
+    
+    关键：保存per-sample的统计量，形状为(N, C)
+    这样EMD可以计算每个样本与Expert的匹配度，实现动态权重
+    
+    META原始代码:
+        self.mean_in = x_in.mean(-1)  # Shape: (N, C)
+        self.var_in = x_in.var(-1)    # Shape: (N, C)
+    """
     def __init__(self, num_features, eps=1e-5, momentum=0.9, using_moving_average=True, using_bn=True,
                  last_gamma=False):
         super().__init__()
         self.num_features = num_features
-        # Use exponential moving average to accumulate statistics across batches
-        self.momentum = momentum
-        self.register_buffer('mean_in', torch.zeros(num_features))
-        self.register_buffer('var_in', torch.ones(num_features))
+        # 使用64作为默认batch size的buffer大小
+        # 实际使用时会被forward中计算的值替换
+        self.register_buffer('mean_in', torch.zeros(64, num_features))
+        self.register_buffer('var_in', torch.ones(64, num_features))
 
     def forward(self, x):
         N, C, H, W = x.size()
         x_in = x.view(N, C, -1)
         
-        # Calculate batch statistics: mean over batch and spatial dimensions
-        # Use detach() to prevent gradient tracking for statistics
-        batch_mean = x_in.mean(dim=(0, 2)).detach()  # Shape: (C,)
-        batch_var = x_in.var(dim=(0, 2)).detach()    # Shape: (C,)
+        # 关键修复：保持per-sample的统计量，形状为(N, C)
+        # 这与META原始代码一致：
+        #   self.mean_in = x_in.mean(-1)  # (N, C)
+        #   self.var_in = x_in.var(-1)    # (N, C)
         
-        # Update running statistics with exponential moving average
-        # Use no_grad to prevent creating autograd graph references
-        if self.training:
-            with torch.no_grad():
-                self.mean_in.copy_((1 - self.momentum) * self.mean_in + self.momentum * batch_mean)
-                self.var_in.copy_((1 - self.momentum) * self.var_in + self.momentum * batch_var)
+        # 计算每个样本在每个channel上的mean和var
+        # mean over spatial dimensions only, keep batch dimension
+        self.mean_in = x_in.mean(-1).detach()  # Shape: (N, C)
+        self.var_in = x_in.var(-1).detach()    # Shape: (N, C)
         
         return x
     
