@@ -66,7 +66,7 @@ def create_supervised_trainer(model, optimizer, loss_fn,
 
 
 def create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, cetner_loss_weight,
-                              device=None):
+                              device=None, use_fp16=False):
     """
     Factory function for creating a trainer for supervised models
 
@@ -76,14 +76,22 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         loss_fn (torch.nn loss function): the loss function to use
         device (str, optional): device type specification (default: None).
             Applies to both model and batches.
+        use_fp16 (bool): whether to use mixed precision training with PyTorch AMP
 
     Returns:
         Engine: a trainer engine with supervised update function
     """
     if device:
-        if torch.cuda.device_count() > 1:
-            model = nn.DataParallel(model)
         model.to(device)
+    
+    # DataParallel (if multi-GPU)
+    if device and torch.cuda.device_count() > 1:
+        model = nn.DataParallel(model)
+    
+    # Create GradScaler for mixed precision training
+    scaler = torch.cuda.amp.GradScaler() if use_fp16 else None
+    if use_fp16:
+        print("✅ Using PyTorch native AMP for mixed precision training")
 
     def _update(engine, batch):
         model.train()
@@ -93,17 +101,56 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         img = img.to(device) if torch.cuda.device_count() >= 1 else img
         target = target.to(device) if torch.cuda.device_count() >= 1 else target
         target_agg = target_agg.to(device) if torch.cuda.device_count() >= 1 else target_agg
-        domain_label = domain_label.to(device) if torch.cuda.device_count() >= 1 else domain_label  # 修复：移动到GPU
-        score, Finv_domain_score,Fspe_domain_score, feat, ws_4  = model(img, domain_label)
-        loss = loss_fn(score, Finv_domain_score,Fspe_domain_score, ws_4, feat, target, domain_label)
-        loss.backward()
-        optimizer.step()
-        for param in center_criterion.parameters():
-            param.grad.data *= (1. / cetner_loss_weight)
-        optimizer_center.step()
+        domain_label = domain_label.to(device) if torch.cuda.device_count() >= 1 else domain_label
+        
+        # Forward pass
+        output_dict = model(img, domain_label)
+        
+        # Extract outputs
+        score_expert = output_dict['score_expert']
+        score_final = output_dict['score_final']
+        score_agg = output_dict['score_agg']
+        feat_expert = output_dict['feat_expert']
+        feat_final = output_dict['feat_final']
+        feat_agg = output_dict['feat_agg']
+        
+        # Calculate loss
+        loss = loss_fn(score_expert, score_final, score_agg, 
+                      feat_expert, feat_final, feat_agg,
+                      target, target_agg, domain_label)
+        
+        # Backward pass with PyTorch native AMP
+        if use_fp16 and scaler is not None:
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
+            scaler.step(optimizer)
+            scaler.update()
+            
+            # For center loss with AMP: manually handle gradient unscaling
+            # The scaler's scale factor is stored in scaler.get_scale()
+            scale = scaler.get_scale()
+            for param in center_criterion.parameters():
+                if param.grad is not None:
+                    # First unscale (divide by scale), then apply center loss weight scaling
+                    param.grad.data = param.grad.data / scale * (1. / cetner_loss_weight)
+                    # Clip center gradients to prevent explosion
+                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+            optimizer_center.step()
+        else:
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
+            optimizer.step()
+            
+            # Center loss gradient scaling and optimization (non-AMP)
+            for param in center_criterion.parameters():
+                if param.grad is not None:
+                    param.grad.data *= (1. / cetner_loss_weight)
+                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+            optimizer_center.step()
 
         # compute acc
-        acc = (score.max(1)[1] == target).float().mean()
+        acc = (score_expert.max(1)[1] == target).float().mean()
         return loss.item(), acc.item()
 
     return Engine(_update)
@@ -245,7 +292,11 @@ def do_train_with_center(
 
     logger = logging.getLogger("reid_baseline.train")
     logger.info("Start training")
-    trainer = create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device)
+    
+    # Enable mixed precision training with Apex if specified in config
+    use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
+    trainer = create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, 
+                                                     cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device, use_fp16=use_fp16)
     evaluator = create_supervised_evaluator(model, metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)}, device=device)
     checkpointer = ModelCheckpoint(output_dir, cfg.MODEL.NAME, checkpoint_period, n_saved=10, require_empty=False)
     timer = Timer(average=True)

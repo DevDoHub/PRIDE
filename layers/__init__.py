@@ -196,56 +196,131 @@ def make_loss_with_center(cfg, num_classes):    # modified by gu
     # 创建GRL层用于域对抗
     grl = GradientReverseLayer(lambda_=1.0)
 
-    def loss_func(score, Finv_domain_score, Fspe_domain_score, ws_4, feat, target, domain_label=None):
+    def loss_func(score_expert, score_final, score_agg,
+                  feat_expert, feat_final, feat_agg,
+                  target, target_agg, domain_label=None):
+        """META-style loss function
+        
+        Args:
+            score_expert: classification score from current expert
+            score_final: classification score from F_final (mimic features)
+            score_agg: classification score from aggregation network
+            feat_expert: features from current expert
+            feat_final: features from F_final (mimic features)
+            feat_agg: features from aggregation network
+            target: domain-specific person IDs
+            target_agg: global person IDs
+            domain_label: domain labels (not used in loss, but kept for interface compatibility)
+        
+        Returns:
+            total_loss: weighted sum of all losses
+        """
         if cfg.MODEL.METRIC_LOSS_TYPE == 'center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
-                return xent(score, target) + \
-                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat, target)
+                return xent(score_expert, target) + \
+                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target)
             else:
-                return F.cross_entropy(score, target) + \
-                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat, target)
+                return F.cross_entropy(score_expert, target) + \
+                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target)
 
         elif cfg.MODEL.METRIC_LOSS_TYPE == 'triplet_center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
-                # 🔥 增强版域对齐策略：
-                # 1. ID分类损失 (xent)
-                # 2. 域对抗损失：Finv希望欺骗域分类器（最大化熵）
-                # 3. 域分类损失：Fspe希望正确分类域
-                # 4. MMD损失：直接最小化两个域的特征分布距离 ⭐新增
-                # 5. Triplet损失
-                # 6. Center损失
-
-                # ---- Safety checks: avoid CUDA device-side assert for out-of-range labels ----
-                if target.numel() > 0:
-                    t_min = int(target.min().item())
-                    t_max = int(target.max().item())
-                    n_cls = int(score.size(1))
-                    if t_min < 0 or t_max >= n_cls:
-                        raise ValueError(f"Invalid target range: min={t_min}, max={t_max}, num_classes={n_cls}")
-
-                if domain_label is not None and domain_label.numel() > 0:
-                    d_min = int(domain_label.min().item())
-                    d_max = int(domain_label.max().item())
-                    n_dom = int(Fspe_domain_score.size(1))
-                    if d_min < 0 or d_max >= n_dom:
-                        raise ValueError(f"Invalid domain_label range: min={d_min}, max={d_max}, num_domains={n_dom}")
+                # ============ Simplified META Loss (Expert Only) ============
+                # Only train Expert network for now, skip F_final and Aggregation
+                # This is Phase 1 of training - just make sure Expert learns properly
                 
-                # 🔴 极简版：先让模型能正常训练，只用基础ReID损失
-                loss_id = xent(score, target)
-                loss_triplet = triplet(feat, target)[0]
-                loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat, target)
+                # 1. Expert classification loss (domain-specific IDs)
+                # Expert分类器输出维度与域内ID数匹配，所以使用target(域内ID)
+                loss_cls_expert = xent(score_expert, target)
                 
-                # 基础损失：标准ReID训练
-                total_loss = loss_id + loss_triplet + loss_center
+                # 2. Triplet loss (domain-specific IDs)
+                # Triplet loss不关心ID的绝对值，只关心same/different，所以用target也可以
+                loss_triplet_expert = triplet(feat_expert, target)[0]
+                
+                # 3. Center loss (MUST use global IDs!)
+                # ⚠️ 关键修复：CenterLoss使用全局ID空间，必须用target_agg
+                loss_center_expert = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
+                
+                # Debug: Check for abnormal loss values
+                if loss_cls_expert.item() > 100 or loss_triplet_expert.item() > 100 or loss_center_expert.item() > 100:
+                    print(f"[DEBUG] Abnormal loss detected!")
+                    print(f"  loss_cls_expert: {loss_cls_expert.item():.4f}")
+                    print(f"  loss_triplet_expert: {loss_triplet_expert.item():.4f}")
+                    print(f"  loss_center_expert: {loss_center_expert.item():.4f}")
+                    print(f"  score_expert shape: {score_expert.shape}")
+                    print(f"  target range: [{target.min().item()}, {target.max().item()}]")
+                    print(f"  target_agg range: [{target_agg.min().item()}, {target_agg.max().item()}]")
+                    print(f"  feat_expert: mean={feat_expert.mean().item():.4f}, std={feat_expert.std().item():.4f}")
+                
+                # Total Loss = Expert losses only
+                total_loss = loss_cls_expert + loss_triplet_expert + loss_center_expert
                 
                 return total_loss
             
             else:
-                return F.cross_entropy(score, target) + \
-                        triplet(feat, target)[0] + \
-                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat, target)
+                # 同样的修复：CenterLoss使用target_agg
+                return F.cross_entropy(score_expert, target) + \
+                        triplet(feat_expert, target)[0] + \
+                        cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
 
         else:
             print('expected METRIC_LOSS_TYPE with center should be center, triplet_center'
                   'but got {}'.format(cfg.MODEL.METRIC_LOSS_TYPE))
+    
+    # Helper function for metric loss
+    def _get_pair_distances(features, targets):
+        """Get hardest positive and negative distances
+        
+        Args:
+            features: (N, D) feature embeddings
+            targets: (N,) person IDs
+            
+        Returns:
+            dist_ap: (N,) hardest positive distances
+            dist_an: (N,) hardest negative distances
+            
+        Note: Returns None if not enough samples for pair computation
+        """
+        n = features.size(0)
+        
+        # Check if we have enough samples
+        unique_targets = torch.unique(targets)
+        if len(unique_targets) < 2:
+            # Not enough different IDs to compute positive/negative pairs
+            return None, None
+        
+        # Compute pairwise distance matrix
+        dist = torch.pow(features, 2).sum(dim=1, keepdim=True).expand(n, n)
+        dist = dist + dist.t()
+        dist.addmm_(features, features.t(), beta=1, alpha=-2)
+        dist = dist.clamp(min=1e-12).sqrt()
+        
+        # Mask for same identity
+        mask = targets.expand(n, n).eq(targets.expand(n, n).t())
+        dist_ap, dist_an = [], []
+        
+        for i in range(n):
+            # Hardest positive (max distance among same ID)
+            pos_mask = mask[i]
+            if pos_mask.sum() > 1:  # Has other samples with same ID
+                dist_ap.append(dist[i][pos_mask].max().unsqueeze(0))
+            else:
+                # Only one sample with this ID, use 0 distance
+                dist_ap.append(torch.zeros(1, device=dist.device))
+            
+            # Hardest negative (min distance among different IDs)
+            neg_mask = mask[i] == 0
+            if neg_mask.sum() > 0:  # Has samples with different IDs
+                dist_an.append(dist[i][neg_mask].min().unsqueeze(0))
+            else:
+                # No negative samples, use large distance
+                dist_an.append(torch.ones(1, device=dist.device) * 10.0)
+        
+        dist_ap = torch.cat(dist_ap)
+        dist_an = torch.cat(dist_an)
+        
+        return dist_ap, dist_an
+    
+    grl_ranking_loss = nn.MarginRankingLoss(margin=0.0)
+    
     return loss_func, center_criterion

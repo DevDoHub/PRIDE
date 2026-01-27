@@ -50,8 +50,10 @@ class RandomIdentitySamplerWithDomain(Sampler):
         final_idxs = []
         length = len(self.data_source)
 
-        # 初始填充池子
-        domain_index_dic = {d: copy.deepcopy(p_dict) for d, p_dict in self.domain_index_dic.items()}
+        # 使用浅拷贝而非深拷贝，减少内存占用
+        # 只拷贝dict结构，list内容共享（反正每次只读取idx）
+        domain_index_dic = {d: {pid: list(indices) for pid, indices in p_dict.items()} 
+                            for d, p_dict in self.domain_index_dic.items()}
 
         while len(final_idxs) < length:
             batch_idxs = []
@@ -67,8 +69,8 @@ class RandomIdentitySamplerWithDomain(Sampler):
             # 首先检查并重置所有空的 Domain
             for d in list(domain_index_dic.keys()):
                 if len(domain_index_dic[d]) == 0:
-                    # 单独重活这个 Domain
-                    domain_index_dic[d] = copy.deepcopy(self.domain_index_dic[d])
+                    # 重置这个 Domain (浅拷贝)
+                    domain_index_dic[d] = {pid: list(indices) for pid, indices in self.domain_index_dic[d].items()}
 
             # 随机选取 min_domains 个 Domain
             available_domains = list(domain_index_dic.keys())

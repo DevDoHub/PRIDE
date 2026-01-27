@@ -4,4 +4,5 @@
 @contact: sherlockliao01@gmail.com
 """
 
-from .triplet_sampler import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid   # new add by gu
+from .triplet_sampler import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid
+from .meta_sampler import MetaDomainSampler

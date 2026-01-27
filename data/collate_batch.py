@@ -21,15 +21,17 @@ def train_collate_fn(batch):
 def train_collate_fn_with_domain(batch):
     """带 domain_label 的 collate
 
-    输入 batch 中的每个元素来自 ImageDataset.__getitem__，形如
-    (img, pid, camid, img_path)。这里根据 img_path 判断样本源于哪个数据集，
-    例如 msmt17 / cuhk03，对应不同的 domain_label。
+    输入 batch 中的每个元素来自 ImageDataset.__getitem__:
+    - 4-tuple: (img, pid, camid, img_path) - 需要从 img_path 推断 domain
+    - 5-tuple: (img, pid_original, pid_global, camid, domain) - 直接使用 domain
+    
+    返回: (imgs, pids_original, pids_global, domain_labels)
     """
-    # Support batch elements that optionally include explicit domain label
     first = batch[0]
+    
     if len(first) == 4:
+        # Old format: infer domain from img_paths
         imgs, pids, _, img_paths = zip(*batch)
-        # infer domain from img_paths
         domain_labels = []
         for path in img_paths:
             p = path.lower()
@@ -41,20 +43,29 @@ def train_collate_fn_with_domain(batch):
                 domain_labels.append(2)
             else:
                 domain_labels.append(0)
+        pids_agg = pids  # No separate global PIDs
+    
+    elif len(first) == 5:
+        # New format: (img, pid_original, pid_global, camid, domain)
+        imgs, pids, pids_agg, _, domain_labels = zip(*batch)
+    
     else:
-        imgs, pids, pids_agg, img_paths, domain_labels = zip(*batch)
+        raise ValueError(f"Unexpected batch element length: {len(first)}")
 
     pids = torch.tensor(pids, dtype=torch.int64)
     pids_agg = torch.tensor(pids_agg, dtype=torch.int64)
     domain_labels = torch.tensor(domain_labels, dtype=torch.int64)
+    
     return torch.stack(imgs, dim=0), pids, pids_agg, domain_labels
 
 
 def val_collate_fn(batch):
     # Support optional domain element in dataset items
+    # ImageDataset returns: (img, pid, camid, img_path) for 4-tuple
+    #                   or: (img, pid, pid_agg, camid, domain) for 5-tuple
     first = batch[0]
     if len(first) == 4:
         imgs, pids, camids, _ = zip(*batch)
     else:
-        imgs, pids, camids, _, domain = zip(*batch)
+        imgs, pids, _, camids, domain = zip(*batch)
     return torch.stack(imgs, dim=0), pids, camids

@@ -70,8 +70,10 @@ class MSMT17_CUHKSYSU_CUHK03_Market1501(BaseImageDataset):
             print(f"CUHK03:     {cuhk03.num_train_pids} IDs, {cuhk03.num_train_imgs} images (PID: {pid_offset-cuhk03.num_train_pids}-{pid_offset-1})")
         
         # Market1501 for testing (domain doesn't matter for test)
-        query = [(img_path, pid, camid, 3) for img_path, pid, camid in market.query]
-        gallery = [(img_path, pid, camid, 3) for img_path, pid, camid in market.gallery]
+        # Use 5-tuple format: (img_path, pid_original, pid_global, camid, domain)
+        # For test set, pid_original and pid_global are the same
+        query = [(img_path, pid, pid, camid, 3) for img_path, pid, camid in market.query]
+        gallery = [(img_path, pid, pid, camid, 3) for img_path, pid, camid in market.gallery]
         
         if verbose:
             print("=" * 50)
@@ -96,3 +98,7 @@ class MSMT17_CUHKSYSU_CUHK03_Market1501(BaseImageDataset):
         self.num_gallery_pids = market.num_gallery_pids
         self.num_gallery_imgs = market.num_gallery_imgs
         self.num_gallery_cams = market.num_gallery_cams
+        
+        # Domain-specific number of classes for META experts
+        # [domain_0, domain_1, domain_2]
+        self.domain_num_classes = [msmt17.num_train_pids, cuhksysu.num_train_pids, cuhk03.num_train_pids]

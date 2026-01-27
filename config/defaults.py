@@ -43,6 +43,11 @@ _C.MODEL.METRIC_LOSS_TYPE = 'triplet'
 # If train with label smooth, options: 'on', 'off'
 _C.MODEL.IF_LABELSMOOTH = 'on'
 
+# Number of expert networks for META
+_C.MODEL.NUM_EXPERTS = 3
+# Number of domains for multi-domain training
+_C.MODEL.NUM_DOMAINS = 2
+
 
 # -----------------------------------------------------------------------------
 # INPUT
@@ -71,6 +76,8 @@ _C.DATASETS = CN()
 _C.DATASETS.NAMES = ('market1501')
 # Root directory where datasets should be used (and downloaded if not found)
 _C.DATASETS.ROOT_DIR = ('./data')
+# Number of domains in the dataset (for multi-domain training)
+_C.DATASETS.NUM_DOMAINS = 2
 
 # -----------------------------------------------------------------------------
 # DataLoader
@@ -105,6 +112,14 @@ _C.SOLVER.CLUSTER_MARGIN = 0.3
 _C.SOLVER.CENTER_LR = 0.5
 # Balanced weight of center loss
 _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
+
+# META-specific loss weights
+_C.SOLVER.META_LOSS_WEIGHT = 0.5
+_C.SOLVER.EMD_LOSS_WEIGHT = 0.1
+
+# Mixed Precision Training (PyTorch native AMP)
+_C.SOLVER.FP16_ENABLED = False
+
 # Settings of range loss
 _C.SOLVER.RANGE_K = 2
 _C.SOLVER.RANGE_MARGIN = 0.3

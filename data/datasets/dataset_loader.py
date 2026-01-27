@@ -37,20 +37,26 @@ class ImageDataset(Dataset):
 
     def __getitem__(self, index):
         item = self.dataset[index]
-        # Support entries of form (img_path, pid, camid) or (img_path, pid, camid, domain)
+        # Support entries of form (img_path, pid, camid) or (img_path, pid, pid_agg, camid, domain)
         if len(item) == 3:
             img_path, pid, camid = item
+            pid_agg = pid
             domain = None
-        else:
+        elif len(item) == 4:
+            img_path, pid, camid, domain = item
+            pid_agg = pid
+        else:  # len(item) == 5
             img_path, pid, pid_agg, camid, domain = item
+        
         img = read_image(img_path)
 
         if self.transform is not None:
             img = self.transform(img)
 
-        # Return tuple format compatible with existing collate functions.
-        # If domain is provided, return it as the last element.
+        # Return tuple format compatible with collate functions.
         if domain is None:
             return img, pid, camid, img_path
         else:
+            # ✅ 5-tuple: (img, pid_original, pid_global, camid, domain)
+            # Note: img_path not included to avoid dataloader issues
             return img, pid, pid_agg, camid, domain

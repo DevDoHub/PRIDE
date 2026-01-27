@@ -55,16 +55,28 @@ class IN_cal(nn.Module):
     def __init__(self, num_features, eps=1e-5, momentum=0.9, using_moving_average=True, using_bn=True,
                  last_gamma=False):
         super().__init__()
-
-        self.register_buffer('mean_in', torch.zeros(64,num_features))
-        self.register_buffer('var_in', torch.zeros(64,num_features))
+        self.num_features = num_features
+        # Use exponential moving average to accumulate statistics across batches
+        self.momentum = momentum
+        self.register_buffer('mean_in', torch.zeros(num_features))
+        self.register_buffer('var_in', torch.ones(num_features))
 
     def forward(self, x):
         N, C, H, W = x.size()
         x_in = x.view(N, C, -1)
-
-        self.mean_in = x_in.mean(-1)
-        self.var_in = x_in.var(-1)
+        
+        # Calculate batch statistics: mean over batch and spatial dimensions
+        # Use detach() to prevent gradient tracking for statistics
+        batch_mean = x_in.mean(dim=(0, 2)).detach()  # Shape: (C,)
+        batch_var = x_in.var(dim=(0, 2)).detach()    # Shape: (C,)
+        
+        # Update running statistics with exponential moving average
+        # Use no_grad to prevent creating autograd graph references
+        if self.training:
+            with torch.no_grad():
+                self.mean_in.copy_((1 - self.momentum) * self.mean_in + self.momentum * batch_mean)
+                self.var_in.copy_((1 - self.momentum) * self.var_in + self.momentum * batch_var)
+        
         return x
     
 class Bottleneck(nn.Module):
@@ -104,11 +116,11 @@ class Bottleneck(nn.Module):
         out = self.in1(out)
         if ids == 1:
             out = self.bn11(out)
-        if ids == 2:
+        elif ids == 2:
             out = self.bn12(out)
-        if ids == 3:
+        elif ids == 3:
             out = self.bn13(out)
-        if ids == 4:
+        elif ids == 4:
             out = self.bn14(out)
         out = self.relu(out)
 
@@ -116,11 +128,11 @@ class Bottleneck(nn.Module):
         out = self.in2(out)
         if ids == 1:
             out = self.bn21(out)
-        if ids == 2:
+        elif ids == 2:
             out = self.bn22(out)
-        if ids == 3:
+        elif ids == 3:
             out = self.bn23(out)
-        if ids == 4:
+        elif ids == 4:
             out = self.bn24(out)
         out = self.relu(out)
 
@@ -128,11 +140,11 @@ class Bottleneck(nn.Module):
         out = self.in3(out)
         if ids == 1:
             out = self.bn31(out)
-        if ids == 2:
+        elif ids == 2:
             out = self.bn32(out)
-        if ids == 3:
+        elif ids == 3:
             out = self.bn33(out)
-        if ids == 4:
+        elif ids == 4:
             out = self.bn34(out)
         out = self.se(out)
 
@@ -141,11 +153,11 @@ class Bottleneck(nn.Module):
             residual = self.downsample[1](residual)
             if ids == 1:
                 residual = self.downsample[2](residual)
-            if ids == 2:
+            elif ids == 2:
                 residual = self.downsample[3](residual)
-            if ids == 3:
+            elif ids == 3:
                 residual = self.downsample[4](residual)
-            if ids == 4:
+            elif ids == 4:
                 residual = self.downsample[5](residual)
 
         out += residual
@@ -218,7 +230,7 @@ class ResNet(nn.Module):
     def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
-            downsample = nn.Sequential(
+            downsample = nn.ModuleList([
                 nn.Conv2d(self.inplanes, planes * block.expansion,
                           kernel_size=1, stride=stride, bias=False),
                 IN_cal(planes * block.expansion),
@@ -226,7 +238,7 @@ class ResNet(nn.Module):
                 nn.BatchNorm2d(planes * block.expansion),
                 nn.BatchNorm2d(planes * block.expansion),
                 nn.BatchNorm2d(planes * block.expansion),
-            )
+            ])
 
         layers = []
         layers.append(block(self.inplanes, planes, stride, downsample))
@@ -234,19 +246,19 @@ class ResNet(nn.Module):
         for i in range(1, blocks):
             layers.append(block(self.inplanes, planes))
 
-        return layers
+        return nn.ModuleList(layers)
 
     def _make_layer_expert(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
-            downsample = nn.Sequential(
+            downsample = nn.ModuleList([
                 nn.Conv2d(self.inplanes, planes * block.expansion,
                           kernel_size=1, stride=stride, bias=False),
                 IN_cal(planes * block.expansion),
                 nn.BatchNorm2d(planes * block.expansion),
                 nn.BatchNorm2d(planes * block.expansion),
                 nn.BatchNorm2d(planes * block.expansion),
-            )
+            ])
 
         layers = []
         layers.append(block(self.inplanes, planes, stride, downsample))
@@ -254,9 +266,9 @@ class ResNet(nn.Module):
         for i in range(1, blocks):
             layers.append(block(self.inplanes, planes))
 
-        return layers
+        return nn.ModuleList(layers)
 
-    def forward(self, x, ids=0):
+    def forward(self, x, ids=1):
         x = self.conv1(x)
         x = self.in1(x)
         if ids == 1:
@@ -270,37 +282,68 @@ class ResNet(nn.Module):
         else:
             # 默认使用 bn11
             x = self.bn11(x)
-        out = self.relu(out)
+        x = self.relu(x)
 
-        # x = self.relu(x)    # add missed relu
         x = self.maxpool(x)
 
-        x = self.layer1(x, ids)
+        for layer in self.layer1:
+            x = layer(x, ids)
 
-        x = self.layer2(x, ids)
+        for layer in self.layer2:
+            x = layer(x, ids)
 
         if ids == 4:
             return x
-        x = self.layer3(x, ids)
+            
+        for layer in self.layer3:
+            x = layer(x, ids)
 
-        # F_inv_4, F_spe_4 = self.global_local_encoder_4(x)
-        # # 计算并缓存当前 batch 的参数相似度，供外部 loss 使用
-        # ws_4 = self.global_local_encoder_4.weight_similarity_loss()
-        x = self.layer4(x, ids)
+        for layer in self.layer4:
+            x = layer(x, ids)
 
-        # return x, F_inv_4, F_spe_4, ws_4
         return x
-    ''' # visualize layer2 feature maps for the first sample once
-        # if not hasattr(self, "_vis_layer2_done"):
-        #     self._vis_layer2_done = True
-        #     try:
-        #         self._save_feature_maps(x, save_path=os.path.join("logs", "layer2_feat0.png"))
-        #     except Exception as e:
-        #         print("Failed to save layer2 feature maps:", e)'''
+    
+    def load_param(self, model_path):
+        """Load pretrained parameters from ImageNet model"""
+        param_dict = torch.load(model_path)
+        model_dict = self.state_dict()
+        
+        for key in param_dict:
+            if 'fc' in key:
+                continue
+            
+            # 处理 bn1 -> bn11/bn12/bn13/bn14 的映射（4个BN都用bn1初始化）
+            if key.startswith('bn1.'):
+                for bn_idx in ['bn11', 'bn12', 'bn13', 'bn14']:
+                    new_key = key.replace('bn1.', f'{bn_idx}.')
+                    if new_key in model_dict:
+                        try:
+                            model_dict[new_key].copy_(param_dict[key])
+                        except Exception:
+                            continue  # 参数不匹配时跳过
+            elif key in model_dict:
+                try:
+                    model_dict[key].copy_(param_dict[key])
+                except Exception:
+                    continue  # 参数形状不匹配时跳过
+    
+    def random_init(self):
+        """Random initialization for weights"""
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                n = m.kernel_size[0] * m.kernel_size[1] * m.out_channels
+                nn.init.normal_(m.weight, 0, math.sqrt(2. / n))
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.constant_(m.weight, 1)
+                nn.init.constant_(m.bias, 0)
+            elif isinstance(m, nn.InstanceNorm2d):
+                nn.init.constant_(m.weight, 1)
+                nn.init.constant_(m.bias, 0)
 
 class ResNet_agg(nn.Module):
     def __init__(self, last_stride=2, block=Bottleneck_agg, layers=[3, 4, 6, 3]):
-        self.inplanes = 64
+        # layer2输出是512维（128*4），所以agg从512开始
+        self.inplanes = 512
         super().__init__()
 
         self.layer3 = self._make_layer(block, 256, layers[2], stride=2)
@@ -317,29 +360,24 @@ class ResNet_agg(nn.Module):
             downsample = nn.Sequential(
                 nn.Conv2d(self.inplanes, planes * block.expansion,
                           kernel_size=1, stride=stride, bias=False),
-                IN_cal(planes * block.expansion),
                 nn.BatchNorm2d(planes * block.expansion), 
-
             )
 
         layers = []
-        layers.append(block(self.inplanes, planes, bn_norm, with_ibn, with_se, stride, downsample))
+        layers.append(block(self.inplanes, planes, stride, downsample))
         self.inplanes = planes * block.expansion
         for i in range(1, blocks):
-            layers.append(block(self.inplanes, planes, bn_norm, with_ibn, with_se))
+            layers.append(block(self.inplanes, planes))
 
-        return layers
+        return nn.ModuleList(layers)
 
-    def forward(self, x, ids=0):
+    def forward(self, x):
+        for layer in self.layer3:
+            x = layer(x)
 
-        x = self.layer3(x, ids)
+        for layer in self.layer4:
+            x = layer(x)
 
-        # F_inv_4, F_spe_4 = self.global_local_encoder_4(x)
-        # # 计算并缓存当前 batch 的参数相似度，供外部 loss 使用
-        # ws_4 = self.global_local_encoder_4.weight_similarity_loss()
-        x = self.layer4(x, ids)
-
-        # return x, F_inv_4, F_spe_4, ws_4
         return x
     
     @staticmethod

@@ -10,17 +10,19 @@ os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 
 # MS+CS+C3→M
 
-# 训练命令
-command = [
-    "python3", "tools/train.py",
-    "--config_file", "configs/softmax_triplet_with_center_MMC.yml",
-    "MODEL.DEVICE_ID", "('0')",
-    "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
-    "OUTPUT_DIR", f"./logs/msmt17_cuhksysu_cuhk03_market1501_resnet50_model_120-{current_time}/",
-]
+# # 训练命令
+# command = [
+#     "python3", "tools/train.py",
+#     "--config_file", "configs/softmax_triplet_with_center_MMC.yml",
+#     "MODEL.DEVICE_ID", "('0')",
+#     "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
+#     "OUTPUT_DIR", f"./logs/msmt17_cuhksysu_cuhk03_market1501_resnet50_model_120-{current_time}/",
+# ]
 
-# 执行训练命令
-subprocess.run(command)
+# # 执行训练命令
+# subprocess.run(command)
+
+
 # import os
 # import subprocess
 
@@ -39,3 +41,16 @@ subprocess.run(command)
 #     "TEST.WEIGHT", "('/root/reid-strong-baseline/logs/market-cuhk-msmt_resnet50_model_120/resnet50_model_120.pth')",
 # ]
 # subprocess.run(cmd)
+
+
+# 训练命令
+command = [
+    "python3", "tools/train.py",
+    "--config_file", "configs/meta_multi_expert.yml",
+    "MODEL.DEVICE_ID", "('0')",
+    # "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
+    # "OUTPUT_DIR", f"./logs/msmt17_cuhksysu_cuhk03_market1501_resnet50_model_120-{current_time}/",
+]
+
+# 执行训练命令
+subprocess.run(command)
