@@ -8,7 +8,7 @@ MODEL:
   NUM_EXPERTS: 3  # Number of expert networks
 
 INPUT:
-  SIZE_TRAIN: [192, 96]  # Minimum resolution to save maximum memory
+  SIZE_TRAIN: [256, 128]  # META original resolution
   SIZE_TEST: [256, 128]
   PROB: 0.5 # random horizontal flip
   RE_PROB: 0.5 # random erasing
@@ -25,9 +25,10 @@ DATALOADER:
   NUM_WORKERS: 8
 
 SOLVER:
-  OPTIMIZER_NAME: 'Adam'
+  OPTIMIZER_NAME: 'Adam'  # 回退到 Adam，之前能正常训练
   MAX_EPOCHS: 120
-  BASE_LR: 0.00035
+  BASE_LR: 0.00035  # Adam 适合的学习率
+  MOMENTUM: 0.9  # SGD momentum (Adam 不用)
 
   CLUSTER_MARGIN: 0.3
 
@@ -35,7 +36,9 @@ SOLVER:
   CENTER_LOSS_WEIGHT: 0.0005
 
   # META-specific loss weights
-  META_LOSS_WEIGHT: 0.5  # Weight for metric loss in META
+  # 注意：META原始代码中metric loss没有额外权重缩放！
+  # 之前设置为0.5会导致metric loss作用减半
+  META_LOSS_WEIGHT: 1.0  # Weight for metric loss in META (与原始代码一致)
   EMD_LOSS_WEIGHT: 0.1   # Weight for EMD-based aggregation
 
   # Mixed Precision Training (PyTorch native AMP)
@@ -50,18 +53,22 @@ SOLVER:
   BIAS_LR_FACTOR: 1
   WEIGHT_DECAY: 0.0005
   WEIGHT_DECAY_BIAS: 0.0005
-  IMS_PER_BATCH: 64  # 8 images = 2 persons * 4 instances (absolute minimum)
+  IMS_PER_BATCH: 128  # 减小 batch size，配合 256x128 分辨率节省显存
 
+  # 使用原来的 StepLR 调度器
+  LR_SCHEDULER: 'WarmupMultiStepLR'
   STEPS: [40, 70]
   GAMMA: 0.1
+  ETA_MIN_LR: 0.00004  # CosineAnnealingLR 用，这里不生效
 
   WARMUP_FACTOR: 0.01
-  WARMUP_ITERS: 10
+  # META原始代码使用500 iters warmup，这里增加到100以改善初始训练稳定性
+  WARMUP_ITERS: 100
   WARMUP_METHOD: 'linear'
 
-  CHECKPOINT_PERIOD: 40
+  CHECKPOINT_PERIOD: 10
   LOG_PERIOD: 20
-  EVAL_PERIOD: 1
+  EVAL_PERIOD: 10
 
 TEST:
   IMS_PER_BATCH: 128

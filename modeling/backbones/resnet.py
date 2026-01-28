@@ -423,27 +423,45 @@ class ResNet_agg(nn.Module):
             plt.close()
 
     def load_param(self, model_path):
+        """Load pretrained parameters for ResNet_agg (layer3 & layer4 only)
+        
+        Handles IBN-Net structure:
+        - layer3.*.bn1.BN.weight -> layer3.*.bn1.weight (use BN part, ignore IN)
+        - layer4.*.bn*.weight -> layer4.*.bn*.weight (direct match)
+        """
         param_dict = torch.load(model_path)
         model_dict = self.state_dict()
+        loaded_count = 0
         
         for key in param_dict:
             if 'fc' in key:
                 continue
             
-            # 处理 bn1 -> bn11/bn12/bn13/bn14 的映射（4个BN都用bn1初始化）
-            if key.startswith('bn1.'):
-                for bn_idx in ['bn11', 'bn12', 'bn13', 'bn14']:
-                    new_key = key.replace('bn1.', f'{bn_idx}.')
-                    if new_key in model_dict:
-                        try:
-                            model_dict[new_key].copy_(param_dict[key])
-                        except Exception:
-                            continue  # 参数不匹配时跳过
-            elif key in model_dict:
+            # ResNet_agg只有layer3和layer4
+            if not (key.startswith('layer3.') or key.startswith('layer4.')):
+                continue
+            
+            target_key = key
+            
+            # 处理IBN结构: layer3.*.bn*.BN.* -> layer3.*.bn*.*
+            # 例如: layer3.0.bn1.BN.weight -> layer3.0.bn1.weight
+            if '.BN.' in key:
+                target_key = key.replace('.BN.', '.')
+            # 跳过IN部分
+            elif '.IN.' in key:
+                continue
+            
+            # 尝试加载参数
+            if target_key in model_dict:
                 try:
-                    model_dict[key].copy_(param_dict[key])
-                except Exception:
-                    continue  # 参数形状不匹配时跳过
+                    if model_dict[target_key].shape == param_dict[key].shape:
+                        model_dict[target_key].copy_(param_dict[key])
+                        loaded_count += 1
+                except Exception as e:
+                    print(f"Failed to load {key} -> {target_key}: {e}")
+                    continue
+        
+        print(f"ResNet_agg loaded {loaded_count} parameters from pretrained model")
 
     def random_init(self):
         for m in self.modules():

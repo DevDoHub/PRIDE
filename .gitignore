@@ -3,9 +3,9 @@ data/market1501
 data/cuhk03
 data/msmt17
 data/cuhk-sysu
-logs/
+
 data/dukemtmc-reid
-log/
+
 saved-models/
 train_imagenet.py
 .idea/

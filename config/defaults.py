@@ -104,6 +104,12 @@ _C.SOLVER.BASE_LR = 3e-4
 _C.SOLVER.BIAS_LR_FACTOR = 2
 # Momentum
 _C.SOLVER.MOMENTUM = 0.9
+# Nesterov momentum for SGD
+_C.SOLVER.NESTEROV = True
+# Learning rate scheduler type: 'WarmupMultiStepLR' or 'CosineAnnealingLR'
+_C.SOLVER.LR_SCHEDULER = 'WarmupMultiStepLR'
+# Minimum learning rate for CosineAnnealingLR
+_C.SOLVER.ETA_MIN_LR = 0.00004
 # Margin of triplet loss
 _C.SOLVER.MARGIN = 0.3
 # Margin of cluster ;pss

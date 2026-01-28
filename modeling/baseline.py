@@ -143,7 +143,11 @@ class Baseline(nn.Module):
 
         if pretrain_choice == 'imagenet' and model_path:
             self.base.load_param(model_path)
-            print('Loading pretrained ImageNet model......')
+            print('Loading pretrained ImageNet model for base......')
+            # 为 base_agg 也加载预训练参数
+            if hasattr(self, 'base_agg'):
+                self.base_agg.load_param(model_path)
+                print('Loading pretrained ImageNet model for base_agg......')
 
         self.gap = nn.AdaptiveAvgPool2d(1)
         # self.gap = nn.AdaptiveMaxPool2d(1)
@@ -187,6 +191,29 @@ class Baseline(nn.Module):
         num_classes_expert1 = self.domain_num_classes[0] if len(self.domain_num_classes) > 0 else num_classes
         num_classes_expert2 = self.domain_num_classes[1] if len(self.domain_num_classes) > 1 else num_classes
         num_classes_expert3 = self.domain_num_classes[2] if len(self.domain_num_classes) > 2 else num_classes
+        
+        # ⭐ 关键修复：每个Expert需要独立的bottleneck BN ⭐
+        # META原始代码：self.heads_Expert1 = build_heads(cfg, ...)，每个head有自己的BN
+        # 不同domain的数据有不同的分布，共享bottleneck BN会导致统计量污染
+        if self.neck == 'bnneck':
+            self.bottleneck_expert1 = nn.BatchNorm1d(self.in_planes)
+            self.bottleneck_expert1.bias.requires_grad_(False)
+            self.bottleneck_expert1.apply(weights_init_kaiming)
+            
+            self.bottleneck_expert2 = nn.BatchNorm1d(self.in_planes)
+            self.bottleneck_expert2.bias.requires_grad_(False)
+            self.bottleneck_expert2.apply(weights_init_kaiming)
+            
+            self.bottleneck_expert3 = nn.BatchNorm1d(self.in_planes)
+            self.bottleneck_expert3.bias.requires_grad_(False)
+            self.bottleneck_expert3.apply(weights_init_kaiming)
+            
+            # ⭐ 关键修复：F_final需要独立的bottleneck BN ⭐
+            # META原始代码：self.heads_F_final = build_heads(cfg)，有独立的BN
+            # F_final是其他Expert的聚合，其特征分布与Aggregation不同
+            self.bottleneck_f_final = nn.BatchNorm1d(self.in_planes)
+            self.bottleneck_f_final.bias.requires_grad_(False)
+            self.bottleneck_f_final.apply(weights_init_kaiming)
         
         self.classifier_expert1 = nn.Linear(self.in_planes, num_classes_expert1, bias=False) if self.neck == 'bnneck' else nn.Linear(self.in_planes, num_classes_expert1)
         self.classifier_expert2 = nn.Linear(self.in_planes, num_classes_expert2, bias=False) if self.neck == 'bnneck' else nn.Linear(self.in_planes, num_classes_expert2)
@@ -268,7 +295,10 @@ class Baseline(nn.Module):
                 dominant_domain = 0
             
             # ============ Step 2: Set BN modes ============
-            # 只有当前Expert的BN在train mode
+            # 关键：必须设置BN模式！
+            # torch.no_grad()不会阻止BN更新running statistics
+            # 只有当前Expert的BN应该在train mode（更新统计量）
+            # 其他Experts的BN应该在eval mode（冻结统计量）
             self._set_expert_bn_mode(dominant_domain)
             
             # ============ Step 3: Forward ALL experts (收集IN统计量) ============
@@ -322,9 +352,15 @@ class Baseline(nn.Module):
             self.get_bn_list()
             
             # ============ Step 5: Current Expert features and classification ============
+            # ⭐ 关键修复：使用Expert-specific的bottleneck BN ⭐
             feat_expert = self.gap(x_current_expert).view(batch_size, -1)
             if self.neck == 'bnneck':
-                feat_expert = self.bottleneck(feat_expert)
+                if expert_id == 1:
+                    feat_expert = self.bottleneck_expert1(feat_expert)
+                elif expert_id == 2:
+                    feat_expert = self.bottleneck_expert2(feat_expert)
+                else:
+                    feat_expert = self.bottleneck_expert3(feat_expert)
             feat_expert_cls = self.feature_dropout(feat_expert)
             
             if expert_id == 1:
@@ -379,7 +415,8 @@ class Baseline(nn.Module):
             # F_final features (用于知识蒸馏loss)
             feat_final = self.gap(x_final).view(batch_size, -1)
             if self.neck == 'bnneck':
-                feat_final = self.bottleneck(feat_final)
+                # ⭐ 使用F_final独立的bottleneck BN ⭐
+                feat_final = self.bottleneck_f_final(feat_final)
             # F_final的分类使用aggregation的classifier (global IDs)
             score_final = self.classifier(feat_final)
             
@@ -403,6 +440,7 @@ class Baseline(nn.Module):
             
         else:
             # ============ Inference Mode ============
+            # 与META原始代码保持一致的forward顺序
             x_expert1 = self.base(x, ids=1)
             self.get_in_expert_list(1)
             
@@ -418,31 +456,45 @@ class Baseline(nn.Module):
             self.get_bn_list()
             
             # Calculate EMD distances for each expert
-            # 推理时的EMD计算与训练时相同
             EMD_expert1 = self._calculate_emd_distance_training(1)  # (N, 53)
             EMD_expert2 = self._calculate_emd_distance_training(2)
             EMD_expert3 = self._calculate_emd_distance_training(3)
             
-            # 与META原始代码一致：直接用EMD.sum()作为权重
-            # 注意：META原始代码在推理时不用affine网络，而是直接用EMD sum
-            n1 = EMD_expert1.sum(-1, keepdim=True)  # (N, 1)
-            n2 = EMD_expert2.sum(-1, keepdim=True)
-            n3 = EMD_expert3.sum(-1, keepdim=True)
+            # ⭐⭐⭐ 关键：与META原始代码完全一致的顺序 ⭐⭐⭐
+            # META原始代码:
+            #   n1 = EMD_Expert2.sum(-1).unsqueeze(-1)    
+            #   n2 = EMD_Expert3.sum(-1).unsqueeze(-1)  
+            #   n3 = EMD_Expert1.sum(-1).unsqueeze(-1)
+            #   aff = F.softmax(torch.cat((n1,n2,n3),dim=-1),dim=-1)
+            #   F_final = aff[:,0]*x_Expert2 + aff[:,1]*x_Expert3 + aff[:,2]*x_Expert1
+            #
+            # 这意味着：
+            # - aff[:,0] (来自EMD_Expert2) 控制 x_Expert2 的权重
+            # - aff[:,1] (来自EMD_Expert3) 控制 x_Expert3 的权重
+            # - aff[:,2] (来自EMD_Expert1) 控制 x_Expert1 的权重
+            n1 = EMD_expert2.sum(-1, keepdim=True)  # (N, 1) - 对应 Expert2
+            n2 = EMD_expert3.sum(-1, keepdim=True)  # (N, 1) - 对应 Expert3
+            n3 = EMD_expert1.sum(-1, keepdim=True)  # (N, 1) - 对应 Expert1
             
-            # softmax over negative EMD (smaller EMD = higher weight)
+            # META原始代码直接用 softmax(EMD)，不取负
+            # 这意味着 EMD 越大的 Expert 权重越高
+            # 这可能是因为 META 的 EMD 定义是"相似度"而不是"距离"
+            # 或者是设计选择：让与当前样本统计量差异更大的 Expert 有更高权重
             aff = F.softmax(torch.cat((n1, n2, n3), dim=-1), dim=-1)  # (N, 3)
             
-            # Aggregate expert features
-            x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1 + \
-                      aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2 + \
-                      aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3
+            # 与META原始代码一致的聚合顺序：
+            # aff[:,0] -> x_expert2, aff[:,1] -> x_expert3, aff[:,2] -> x_expert1
+            x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2 + \
+                      aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3 + \
+                      aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1
             
             # Extract features
             feat_final = self.gap(x_final).view(batch_size, -1)
             feat_agg = self.gap(x_agg).view(batch_size, -1)
             
             if self.neck == 'bnneck':
-                feat_final = self.bottleneck(feat_final)
+                # ⭐ 使用F_final独立的bottleneck BN ⭐
+                feat_final = self.bottleneck_f_final(feat_final)
                 feat_agg = self.bottleneck(feat_agg)
             
             # Concatenate final and agg features (与META一致)
@@ -726,59 +778,95 @@ class Baseline(nn.Module):
     def _set_expert_bn_mode(self, dominant_domain):
         """Set BN layers train/eval mode based on current domain
         
-        KEY MECHANISM from META paper:
-        - Only current expert's BN layers are in train mode (update statistics)
-        - Other experts' BN layers are in eval mode (use frozen statistics)
+        与META原始代码完全一致的BN模式管理:
+        - 只管理Expert 1, 2, 3的BN
+        - Expert 4 (Aggregation)的BN始终保持默认状态(训练模式)
+        - 当前域的Expert BN: train mode + requires_grad=True
+        - 其他域的Expert BN: eval mode + requires_grad=False
         
-        This ensures each expert learns domain-specific normalization statistics
-        without being contaminated by other domains' data.
+        META原始代码位置: META/fastreid/engine/train_loop.py
         
         Args:
             dominant_domain: 0 for Expert1, 1 for Expert2, 2 for Expert3
         """
-        if dominant_domain == 0:
-            self._set_bn_train(1)  # Expert1 BN -> train
-            self._set_bn_eval(2)   # Expert2 BN -> eval
-            self._set_bn_eval(3)   # Expert3 BN -> eval
-        elif dominant_domain == 1:
-            self._set_bn_eval(1)   # Expert1 BN -> eval
-            self._set_bn_train(2)  # Expert2 BN -> train
-            self._set_bn_eval(3)   # Expert3 BN -> eval
-        else:  # dominant_domain == 2
-            self._set_bn_eval(1)   # Expert1 BN -> eval
-            self._set_bn_eval(2)   # Expert2 BN -> eval
-            self._set_bn_train(3)  # Expert3 BN -> train
+        # 首先把Expert 1, 2, 3的BN都设为eval mode (冻结)
+        for expert_id in [1, 2, 3]:
+            self._set_bn_eval(expert_id)
+        
+        # 然后只把当前expert的BN设为train mode
+        current_expert = dominant_domain + 1  # domain 0 -> expert 1, etc.
+        self._set_bn_train(current_expert)
+        
+        # 注意: Expert 4 (bn14, bn24, bn34, downsample.5) 用于Aggregation
+        # 不在这里管理，始终保持训练状态（与META原始代码一致）
     
     def _set_bn_train(self, expert_id):
         """Set specific expert's BN layers to train mode
         
+        与META原始代码完全一致:
+        1. 设置module.train()
+        2. 设置requires_grad_(True)
+        
+        覆盖的BN层:
+        - bn1{expert_id}: 初始conv后的BN和Bottleneck中第一个BN
+        - bn2{expert_id}: Bottleneck中第二个BN  
+        - bn3{expert_id}: Bottleneck中第三个BN
+        - downsample[{expert_id+1}]: downsample中的BN
+        
         Args:
-            expert_id: 1 for Expert1 (bn11/21/31), 2 for Expert2 (bn12/22/32), 3 for Expert3 (bn13/23/33)
+            expert_id: 1 for Expert1, 2 for Expert2, 3 for Expert3
         """
-        bn_names = [f'bn1{expert_id}', f'bn2{expert_id}', f'bn3{expert_id}']
+        # BN命名规则：bn{position}{expert_id}
+        # 与META原始代码匹配模式一致
+        bn_suffixes = [f'bn1{expert_id}', f'bn2{expert_id}', f'bn3{expert_id}']
+        
+        # downsample BN索引: expert1->2, expert2->3, expert3->4
+        downsample_idx = expert_id + 1
         
         for name, module in self.base.named_modules():
-            # Check Bottleneck BN layers
-            for bn_name in bn_names:
-                if bn_name == name.split('.')[-1]:  # Exact match on last component
+            if isinstance(module, nn.BatchNorm2d):
+                last_name = name.split('.')[-1]
+                
+                # 匹配Bottleneck中的BN和初始层的BN
+                if last_name in bn_suffixes:
                     module.train()
                     for p in module.parameters():
                         p.requires_grad_(True)
-                    break
+                    continue
+                
+                # 匹配downsample中的BN
+                # META原始代码: module[2].train() for Expert1
+                if 'downsample' in name and last_name == str(downsample_idx):
+                    module.train()
+                    for p in module.parameters():
+                        p.requires_grad_(True)
     
     def _set_bn_eval(self, expert_id):
-        """Set specific expert's BN layers to eval mode (freeze statistics)
+        """Set specific expert's BN layers to eval mode (freeze statistics and parameters)
+        
+        与META原始代码完全一致:
+        1. 设置module.eval()  
+        2. 设置requires_grad_(False) - 冻结gamma和beta参数
         
         Args:
-            expert_id: 1 for Expert1 (bn11/21/31), 2 for Expert2 (bn12/22/32), 3 for Expert3 (bn13/23/33)
+            expert_id: 1 for Expert1, 2 for Expert2, 3 for Expert3
         """
-        bn_names = [f'bn1{expert_id}', f'bn2{expert_id}', f'bn3{expert_id}']
+        bn_suffixes = [f'bn1{expert_id}', f'bn2{expert_id}', f'bn3{expert_id}']
+        downsample_idx = expert_id + 1
         
         for name, module in self.base.named_modules():
-            # Check Bottleneck BN layers
-            for bn_name in bn_names:
-                if bn_name == name.split('.')[-1]:  # Exact match on last component
+            if isinstance(module, nn.BatchNorm2d):
+                last_name = name.split('.')[-1]
+                
+                # 匹配Bottleneck中的BN
+                if last_name in bn_suffixes:
                     module.eval()
                     for p in module.parameters():
                         p.requires_grad_(False)
-                    break
+                    continue
+                
+                # 匹配downsample中的BN
+                if 'downsample' in name and last_name == str(downsample_idx):
+                    module.eval()
+                    for p in module.parameters():
+                        p.requires_grad_(False)
