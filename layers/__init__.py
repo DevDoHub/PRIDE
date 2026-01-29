@@ -266,15 +266,32 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 # ============ 完整的META Loss ============
                 
                 # ⭐ 关键修复：根据当前domain选择正确的xent_expert ⭐
-                # 之前的bug：所有Expert都使用xent(num_classes=7340)
-                # 这导致label smoothing计算错误，概率分布不归一化到1
                 dominant_domain = int(torch.mode(domain_label)[0].item()) if domain_label is not None else 0
                 xent_expert = xent_expert_list[dominant_domain]
                 
-                # 1. Expert classification loss (域内ID，使用域特定的xent)
-                loss_cls_expert = xent_expert(score_expert, target)
+                # ============ 域间Loss均衡 ============
+                # 核心问题：三个域类别数差异巨大 (767 vs 1041 vs 5532)
+                # CrossEntropy: L = -log(p_y) ≈ log(C) for uniform prediction
+                # 类别数越多，理论loss越高，导致梯度不平衡
+                # 
+                # 解决方案：根据类别数进行loss归一化
+                # 理论依据：对于uniform预测，CE_loss ≈ log(C)
+                # 我们用 log(C_ref) / log(C_i) 来缩放loss，使得不同域的loss在同一量级
+                import math
+                domain_num_cls = domain_num_classes[dominant_domain] if domain_num_classes else num_classes
+                reference_classes = 1000  # 参考类别数，用于归一化
+                # loss_scale = log(ref) / log(domain_cls) 
+                # 当domain_cls < ref时，scale > 1，放大loss
+                # 当domain_cls > ref时，scale < 1，缩小loss
+                loss_scale_factor = math.log(reference_classes) / max(math.log(domain_num_cls), 1.0)
+                # 限制scale在合理范围 [0.5, 2.0]
+                loss_scale_factor = max(0.5, min(2.0, loss_scale_factor))
                 
-                # 2. Expert triplet loss (域内ID)
+                # 1. Expert classification loss (域内ID，使用域特定的xent)
+                # 应用loss缩放以平衡域间差异
+                loss_cls_expert = xent_expert(score_expert, target) * loss_scale_factor
+                
+                # 2. Expert triplet loss (域内ID) - triplet loss不需要缩放
                 loss_triplet_expert = triplet(feat_expert, target)[0]
                 
                 # 3. Center loss (全局ID)
@@ -338,7 +355,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 _loss_debug_counter = getattr(make_loss_with_center, '_counter', 0) + 1
                 make_loss_with_center._counter = _loss_debug_counter
                 if _loss_debug_counter % 100 == 0:
-                    logger.info(f"\n[Loss Debug] iter={_loss_debug_counter}:")
+                    logger.info(f"\n[Loss Debug] iter={_loss_debug_counter}, domain={dominant_domain}, scale={loss_scale_factor:.3f}:")
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
