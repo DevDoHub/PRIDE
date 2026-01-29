@@ -226,13 +226,14 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
 
     def loss_func(score_expert, score_final, score_agg,
                   feat_expert, feat_final, feat_agg,
-                  target, target_agg, domain_label=None):
+                  target, target_agg, domain_label=None,
+                  feat_expert_before_bn=None, feat_final_before_bn=None):
         """META-style loss function - 完整实现
         
         与META原始代码一致的损失函数组成：
         1. loss_cls_expert: Expert分类损失 (域内ID)
         2. loss_triplet_expert: Expert triplet损失 (域内ID)
-        3. loss_metric_F_final: F_final与Expert的距离保持损失
+        3. loss_metric_F_final: F_final与Expert的距离保持损失 (使用BN前的特征！)
         4. loss_cls_agg: Aggregation分类损失 (全局ID)
         5. loss_triplet_agg: Aggregation triplet损失 (全局ID)
         
@@ -240,12 +241,14 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
             score_expert: classification score from current expert
             score_final: classification score from F_final (mimic features)
             score_agg: classification score from aggregation network
-            feat_expert: features from current expert
-            feat_final: features from F_final (mimic features)
+            feat_expert: features from current expert (BN后, 用于triplet loss)
+            feat_final: features from F_final (BN后, 用于分类)
             feat_agg: features from aggregation network
             target: domain-specific person IDs (用于Expert)
             target_agg: global person IDs (用于Aggregation和CenterLoss)
             domain_label: domain labels
+            feat_expert_before_bn: Expert特征(BN前, 用于metric loss) - 与META NECK_FEAT:before一致
+            feat_final_before_bn: F_final特征(BN前, 用于metric loss) - 与META NECK_FEAT:before一致
         
         Returns:
             total_loss: weighted sum of all losses
@@ -285,14 +288,17 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 loss_triplet_agg = torch.tensor(0.0, device=score_expert.device)
                 
                 if score_final is not None and feat_final is not None:
-                    # META原始代码: 只有metric loss，用于保持Expert和F_final之间的距离关系
-                    # dist_oral_ap, dist_oral_an = self.get_pair(expert_features.detach(), targets_expert)
-                    # dist_combine_ap, dist_combine_an = self.get_pair(F_final_features, targets_expert)
-                    # loss_metric = ranking_loss(dist_oral_ap, dist_combine_ap, y=1) + 
-                    #               ranking_loss(dist_combine_an, dist_oral_an, y=1)
+                    # ⭐ 关键修复：使用BN前的特征计算metric loss ⭐
+                    # 与META原始NECK_FEAT:before设置一致！
+                    # 之前使用BN后的特征导致loss_metric_F_final一直很高(2-6)
+                    # 使用BN前的特征后应该收敛到0.1-0.5
                     
-                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_expert.detach(), target)
-                    dist_final_ap, dist_final_an = _get_pair_distances(feat_final, target)
+                    # 使用BN前的特征（如果提供），否则回退到BN后的特征
+                    feat_exp_for_metric = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
+                    feat_fin_for_metric = feat_final_before_bn if feat_final_before_bn is not None else feat_final
+                    
+                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_exp_for_metric.detach(), target)
+                    dist_final_ap, dist_final_an = _get_pair_distances(feat_fin_for_metric, target)
                     
                     if dist_expert_ap is not None and dist_final_ap is not None:
                         y = torch.ones_like(dist_expert_ap)
@@ -352,9 +358,12 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 loss_triplet_agg = torch.tensor(0.0, device=score_expert.device)
                 
                 if score_final is not None and feat_final is not None:
-                    # META原始代码：只有metric loss
-                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_expert.detach(), target)
-                    dist_final_ap, dist_final_an = _get_pair_distances(feat_final, target)
+                    # ⭐ 使用BN前的特征计算metric loss (与META NECK_FEAT:before一致)
+                    feat_exp_for_metric = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
+                    feat_fin_for_metric = feat_final_before_bn if feat_final_before_bn is not None else feat_final
+                    
+                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_exp_for_metric.detach(), target)
+                    dist_final_ap, dist_final_an = _get_pair_distances(feat_fin_for_metric, target)
                     
                     if dist_expert_ap is not None and dist_final_ap is not None:
                         y = torch.ones_like(dist_expert_ap)

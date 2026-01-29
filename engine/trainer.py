@@ -113,11 +113,17 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         feat_expert = output_dict['feat_expert']
         feat_final = output_dict['feat_final']
         feat_agg = output_dict['feat_agg']
+        # ⭐ 提取BN前的特征用于loss_metric_F_final计算
+        # 与META原始NECK_FEAT:before设置一致
+        feat_expert_before_bn = output_dict.get('feat_expert_before_bn', feat_expert)
+        feat_final_before_bn = output_dict.get('feat_final_before_bn', feat_final)
         
         # Calculate loss
+        # ⭐ 传入before_bn特征用于metric loss
         loss = loss_fn(score_expert, score_final, score_agg, 
                       feat_expert, feat_final, feat_agg,
-                      target, target_agg, domain_label)
+                      target, target_agg, domain_label,
+                      feat_expert_before_bn, feat_final_before_bn)
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:

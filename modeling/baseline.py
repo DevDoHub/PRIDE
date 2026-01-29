@@ -214,6 +214,13 @@ class Baseline(nn.Module):
             self.bottleneck_f_final = nn.BatchNorm1d(self.in_planes)
             self.bottleneck_f_final.bias.requires_grad_(False)
             self.bottleneck_f_final.apply(weights_init_kaiming)
+            
+            # ⭐ Aggregation需要独立的bottleneck BN ⭐
+            # META原始代码：self.heads_agg = build_heads(cfg)，有独立的BN
+            # Aggregation处理全局ID，其特征分布与Expert不同，需要独立的BN统计量
+            self.bottleneck_agg = nn.BatchNorm1d(self.in_planes)
+            self.bottleneck_agg.bias.requires_grad_(False)
+            self.bottleneck_agg.apply(weights_init_kaiming)
         
         self.classifier_expert1 = nn.Linear(self.in_planes, num_classes_expert1, bias=False) if self.neck == 'bnneck' else nn.Linear(self.in_planes, num_classes_expert1)
         self.classifier_expert2 = nn.Linear(self.in_planes, num_classes_expert2, bias=False) if self.neck == 'bnneck' else nn.Linear(self.in_planes, num_classes_expert2)
@@ -353,14 +360,17 @@ class Baseline(nn.Module):
             
             # ============ Step 5: Current Expert features and classification ============
             # ⭐ 关键修复：使用Expert-specific的bottleneck BN ⭐
-            feat_expert = self.gap(x_current_expert).view(batch_size, -1)
+            # ⭐ 重要：feat_expert_before_bn用于metric loss (与META原始NECK_FEAT:before一致)
+            feat_expert_before_bn = self.gap(x_current_expert).view(batch_size, -1)
             if self.neck == 'bnneck':
                 if expert_id == 1:
-                    feat_expert = self.bottleneck_expert1(feat_expert)
+                    feat_expert = self.bottleneck_expert1(feat_expert_before_bn)
                 elif expert_id == 2:
-                    feat_expert = self.bottleneck_expert2(feat_expert)
+                    feat_expert = self.bottleneck_expert2(feat_expert_before_bn)
                 else:
-                    feat_expert = self.bottleneck_expert3(feat_expert)
+                    feat_expert = self.bottleneck_expert3(feat_expert_before_bn)
+            else:
+                feat_expert = feat_expert_before_bn
             feat_expert_cls = self.feature_dropout(feat_expert)
             
             if expert_id == 1:
@@ -413,10 +423,13 @@ class Baseline(nn.Module):
                           aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2.detach()
             
             # F_final features (用于知识蒸馏loss)
-            feat_final = self.gap(x_final).view(batch_size, -1)
+            # ⭐ 重要：feat_final_before_bn用于metric loss (与META原始NECK_FEAT:before一致)
+            feat_final_before_bn = self.gap(x_final).view(batch_size, -1)
             if self.neck == 'bnneck':
                 # ⭐ 使用F_final独立的bottleneck BN ⭐
-                feat_final = self.bottleneck_f_final(feat_final)
+                feat_final = self.bottleneck_f_final(feat_final_before_bn)
+            else:
+                feat_final = feat_final_before_bn
             # F_final的分类使用aggregation的classifier (global IDs)
             score_final = self.classifier(feat_final)
             
@@ -424,17 +437,22 @@ class Baseline(nn.Module):
             x_agg = self.base_agg(self.base(x, ids=4))
             feat_agg = self.gap(x_agg).view(batch_size, -1)
             if self.neck == 'bnneck':
-                feat_agg = self.bottleneck(feat_agg)
+                # ⭐ 使用Aggregation独立的bottleneck BN ⭐
+                feat_agg = self.bottleneck_agg(feat_agg)
             score_agg = self.classifier(feat_agg)
             
             # ============ Step 8: Return ============
+            # ⭐ 返回before_bn特征用于loss_metric_F_final计算
+            # 与META原始NECK_FEAT:before设置一致
             return {
                 'score_expert': score_expert,
                 'score_final': score_final,
                 'score_agg': score_agg,
-                'feat_expert': feat_expert,
-                'feat_final': feat_final,
+                'feat_expert': feat_expert,  # BN后，用于triplet loss
+                'feat_final': feat_final,    # BN后，用于分类
                 'feat_agg': feat_agg,
+                'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于metric loss
+                'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'dominant_domain': dominant_domain
             }
             
@@ -495,7 +513,8 @@ class Baseline(nn.Module):
             if self.neck == 'bnneck':
                 # ⭐ 使用F_final独立的bottleneck BN ⭐
                 feat_final = self.bottleneck_f_final(feat_final)
-                feat_agg = self.bottleneck(feat_agg)
+                # ⭐ 使用Aggregation独立的bottleneck BN ⭐
+                feat_agg = self.bottleneck_agg(feat_agg)
             
             # Concatenate final and agg features (与META一致)
             features = torch.cat((feat_final, feat_agg), dim=-1)
