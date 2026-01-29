@@ -312,28 +312,143 @@ class ResNet(nn.Module):
         return x
     
     def load_param(self, model_path):
-        """Load pretrained parameters from ImageNet model"""
+        """Load pretrained parameters from ImageNet model
+        
+        ⭐⭐⭐ 关键修复：与META原始代码copyWeight函数完全一致 ⭐⭐⭐
+        
+        META原始代码的BN命名规则：
+        - 模型结构：bn{position}{expert_id}，例如 bn11, bn12, bn13, bn14
+        - ImageNet预训练：bn{position}，例如 bn1, bn2, bn3
+        
+        映射规则：
+        1. 顶层 bn1.weight -> bn11/bn12/bn13/bn14.weight
+        2. Bottleneck内 layer1.0.bn1.weight -> layer10.bn11/bn12/bn13/bn14.weight
+        3. downsample layer1.0.downsample.1.weight -> layer10.downsample.2/3/4/5.weight
+        """
         param_dict = torch.load(model_path)
         model_dict = self.state_dict()
+        loaded_count = 0
+        skipped_keys = []
         
-        for key in param_dict:
-            if 'fc' in key:
+        for model_key in model_dict.keys():
+            # 跳过不需要加载的参数
+            if 'num_batches_tracked' in model_key:
+                continue
+            if 'mean_in' in model_key or 'var_in' in model_key:
+                continue  # IN_cal 的 buffer 不需要从预训练加载
+            
+            # 反向映射：从模型key推断预训练key
+            pretrain_key = self._model_key_to_pretrain_key(model_key)
+            
+            if pretrain_key is None:
+                skipped_keys.append(model_key)
                 continue
             
-            # 处理 bn1 -> bn11/bn12/bn13/bn14 的映射（4个BN都用bn1初始化）
-            if key.startswith('bn1.'):
-                for bn_idx in ['bn11', 'bn12', 'bn13', 'bn14']:
-                    new_key = key.replace('bn1.', f'{bn_idx}.')
-                    if new_key in model_dict:
-                        try:
-                            model_dict[new_key].copy_(param_dict[key])
-                        except Exception:
-                            continue  # 参数不匹配时跳过
-            elif key in model_dict:
+            if pretrain_key in param_dict:
                 try:
-                    model_dict[key].copy_(param_dict[key])
-                except Exception:
-                    continue  # 参数形状不匹配时跳过
+                    if model_dict[model_key].shape == param_dict[pretrain_key].shape:
+                        model_dict[model_key].copy_(param_dict[pretrain_key])
+                        loaded_count += 1
+                    else:
+                        skipped_keys.append(f"{model_key} (shape mismatch)")
+                except Exception as e:
+                    skipped_keys.append(f"{model_key} ({e})")
+        
+        print(f"✅ ResNet loaded {loaded_count} parameters from pretrained model")
+        if skipped_keys and len(skipped_keys) <= 10:
+            print(f"⚠️ Skipped keys: {skipped_keys}")
+    
+    def _model_key_to_pretrain_key(self, model_key):
+        """将模型的key映射到ImageNet预训练模型的key
+        
+        ⭐⭐⭐ 关键修复：正确处理ModuleList的命名格式 ⭐⭐⭐
+        
+        模型key格式 (使用nn.ModuleList)：
+        - conv1.weight
+        - bn11.weight / bn12.weight / bn13.weight / bn14.weight
+        - layer1.0.conv1.weight
+        - layer1.0.bn11.weight / layer1.0.bn12.weight / ...
+        - layer1.0.downsample.0.weight (Conv)
+        - layer1.0.downsample.1.mean_in (IN_cal - skip)
+        - layer1.0.downsample.2.weight (BN for Expert1)
+        - layer1.0.downsample.3.weight (BN for Expert2)
+        - ...
+        
+        预训练key格式（标准ResNet）：
+        - conv1.weight
+        - bn1.weight
+        - layer1.0.conv1.weight
+        - layer1.0.bn1.weight
+        - layer1.0.downsample.0.weight (Conv)
+        - layer1.0.downsample.1.weight (BN)
+        """
+        # 1. 顶层conv1 - 直接匹配
+        if model_key.startswith('conv1.'):
+            return model_key
+        
+        # 2. 顶层bn11/bn12/bn13/bn14 -> bn1
+        if model_key.startswith('bn1') and len(model_key) > 3 and model_key[3].isdigit():
+            # bn11.weight -> bn1.weight, bn14.running_mean -> bn1.running_mean
+            suffix = model_key[4:]  # .weight, .bias, .running_mean, etc.
+            return 'bn1' + suffix
+        
+        # 3. Layer内的参数 (格式: layer1.0.xxx)
+        if model_key.startswith('layer'):
+            parts = model_key.split('.')
+            if len(parts) < 3:
+                return None
+            
+            # layer1.0.conv1.weight -> ['layer1', '0', 'conv1', 'weight']
+            layer_name = parts[0]  # 'layer1', 'layer2', etc.
+            block_num = parts[1]   # '0', '1', '2', ...
+            remaining_parts = parts[2:]  # ['conv1', 'weight'] 或 ['bn11', 'weight'] 等
+            
+            if len(remaining_parts) == 0:
+                return None
+            
+            first_part = remaining_parts[0]
+            
+            # 3a. Conv层 - 直接映射
+            if first_part.startswith('conv'):
+                # layer1.0.conv1.weight -> layer1.0.conv1.weight (直接匹配)
+                return model_key
+            
+            # 3b. BN层 (bn11, bn12, bn13, bn14, bn21, bn22, ... 等)
+            if first_part.startswith('bn') and len(first_part) == 4 and first_part[2].isdigit() and first_part[3].isdigit():
+                # bn11.weight -> bn1.weight, bn23.running_mean -> bn2.running_mean
+                # layer1.0.bn11.weight -> layer1.0.bn1.weight
+                bn_position = first_part[2]  # '1', '2', '3'
+                bn_suffix = '.'.join(remaining_parts[1:])  # 'weight', 'running_mean', etc.
+                return f"{layer_name}.{block_num}.bn{bn_position}.{bn_suffix}"
+            
+            # 3c. IN层 - 跳过
+            if first_part.startswith('in'):
+                return None
+            
+            # 3d. Downsample层
+            if first_part == 'downsample':
+                if len(remaining_parts) < 2:
+                    return None
+                ds_idx = remaining_parts[1]  # '0', '1', '2', '3', '4', '5'
+                ds_suffix = '.'.join(remaining_parts[2:])  # 'weight', 'running_mean', etc.
+                
+                # downsample.0 = Conv - 直接映射
+                if ds_idx == '0':
+                    return f"{layer_name}.{block_num}.downsample.0.{ds_suffix}"
+                
+                # downsample.1 = IN_cal - 跳过
+                if ds_idx == '1':
+                    return None
+                
+                # downsample.2,3,4,5 = Expert1,2,3,4的BN -> 预训练的downsample.1
+                if ds_idx in ['2', '3', '4', '5']:
+                    return f"{layer_name}.{block_num}.downsample.1.{ds_suffix}"
+            
+            # 3e. SE层或其他 - 跳过
+            return None
+        
+        # 其他情况 - 跳过
+        return None
     
     def random_init(self):
         """Random initialization for weights"""
