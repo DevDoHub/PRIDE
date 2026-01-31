@@ -435,24 +435,29 @@ class Baseline(nn.Module):
             
             # ============ Step 7: Aggregation network ============
             x_agg = self.base_agg(self.base(x, ids=4))
-            feat_agg = self.gap(x_agg).view(batch_size, -1)
+            # ⭐ 保存BN前的特征用于triplet loss
+            feat_agg_before_bn = self.gap(x_agg).view(batch_size, -1)
             if self.neck == 'bnneck':
                 # ⭐ 使用Aggregation独立的bottleneck BN ⭐
-                feat_agg = self.bottleneck_agg(feat_agg)
+                feat_agg = self.bottleneck_agg(feat_agg_before_bn)
+            else:
+                feat_agg = feat_agg_before_bn
             score_agg = self.classifier(feat_agg)
             
             # ============ Step 8: Return ============
-            # ⭐ 返回before_bn特征用于loss_metric_F_final计算
-            # 与META原始NECK_FEAT:before设置一致
+            # ⭐⭐⭐ 关键修复：返回BN前的特征用于triplet loss ⭐⭐⭐
+            # META原始配置: NECK_FEAT: before
+            # 意味着triplet loss应该使用BN前的特征
             return {
                 'score_expert': score_expert,
                 'score_final': score_final,
                 'score_agg': score_agg,
-                'feat_expert': feat_expert,  # BN后，用于triplet loss
-                'feat_final': feat_final,    # BN后，用于分类
-                'feat_agg': feat_agg,
-                'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于metric loss
+                'feat_expert': feat_expert,              # BN后，用于分类loss
+                'feat_final': feat_final,                # BN后，用于分类
+                'feat_agg': feat_agg,                    # BN后，用于分类loss
+                'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
+                'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
                 'dominant_domain': dominant_domain
             }
             

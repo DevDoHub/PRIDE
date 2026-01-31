@@ -149,6 +149,10 @@ _C.SOLVER.WARMUP_ITERS = 500
 # method of warm up, option: 'constant','linear'
 _C.SOLVER.WARMUP_METHOD = "linear"
 
+# ⭐ META-specific: Learning rate factor for classifier/head layers
+# META原始代码: heads 可能需要不同的学习率
+_C.SOLVER.HEADS_LR_FACTOR = 1.0
+
 # epoch number of saving checkpoints
 _C.SOLVER.CHECKPOINT_PERIOD = 50
 # iteration of display training log

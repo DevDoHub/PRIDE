@@ -227,28 +227,35 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
     def loss_func(score_expert, score_final, score_agg,
                   feat_expert, feat_final, feat_agg,
                   target, target_agg, domain_label=None,
-                  feat_expert_before_bn=None, feat_final_before_bn=None):
+                  feat_expert_before_bn=None, feat_final_before_bn=None,
+                  feat_agg_before_bn=None):
         """META-style loss function - 完整实现
         
+        ⭐⭐⭐ 关键修复：与META原始代码一致，triplet loss使用BN前的特征！⭐⭐⭐
+        
+        META原始配置 (Base-bagtricks.yml):
+            NECK_FEAT: before  # triplet loss使用BN前的特征
+        
         与META原始代码一致的损失函数组成：
-        1. loss_cls_expert: Expert分类损失 (域内ID)
-        2. loss_triplet_expert: Expert triplet损失 (域内ID)
-        3. loss_metric_F_final: F_final与Expert的距离保持损失 (使用BN前的特征！)
-        4. loss_cls_agg: Aggregation分类损失 (全局ID)
-        5. loss_triplet_agg: Aggregation triplet损失 (全局ID)
+        1. loss_cls_expert: Expert分类损失 (域内ID) - 使用BN后特征
+        2. loss_triplet_expert: Expert triplet损失 (域内ID) - ⭐使用BN前特征！
+        3. loss_metric_F_final: F_final与Expert的距离保持损失 - ⭐使用BN前的特征！
+        4. loss_cls_agg: Aggregation分类损失 (全局ID) - 使用BN后特征
+        5. loss_triplet_agg: Aggregation triplet损失 (全局ID) - ⭐使用BN前特征！
         
         Args:
             score_expert: classification score from current expert
             score_final: classification score from F_final (mimic features)
             score_agg: classification score from aggregation network
-            feat_expert: features from current expert (BN后, 用于triplet loss)
+            feat_expert: features from current expert (BN后, 用于分类loss)
             feat_final: features from F_final (BN后, 用于分类)
-            feat_agg: features from aggregation network
+            feat_agg: features from aggregation network (BN后, 用于分类)
             target: domain-specific person IDs (用于Expert)
             target_agg: global person IDs (用于Aggregation和CenterLoss)
             domain_label: domain labels
-            feat_expert_before_bn: Expert特征(BN前, 用于metric loss) - 与META NECK_FEAT:before一致
-            feat_final_before_bn: F_final特征(BN前, 用于metric loss) - 与META NECK_FEAT:before一致
+            feat_expert_before_bn: Expert特征(BN前) - ⭐用于triplet loss和metric loss
+            feat_final_before_bn: F_final特征(BN前) - ⭐用于metric loss
+            feat_agg_before_bn: Aggregation特征(BN前) - ⭐用于triplet loss
         
         Returns:
             total_loss: weighted sum of all losses
@@ -291,8 +298,12 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 # 应用loss缩放以平衡域间差异
                 loss_cls_expert = xent_expert(score_expert, target) * loss_scale_factor
                 
-                # 2. Expert triplet loss (域内ID) - triplet loss不需要缩放
-                loss_triplet_expert = triplet(feat_expert, target)[0]
+                # 2. Expert triplet loss (域内ID)
+                # ⭐⭐⭐ 关键修复：使用BN前的特征做triplet loss！⭐⭐⭐
+                # META原始代码：NECK_FEAT: before
+                # 原因：BN后的特征被归一化，导致所有样本距离相似，triplet loss接近0
+                feat_for_triplet_expert = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
+                loss_triplet_expert = triplet(feat_for_triplet_expert, target)[0]
                 
                 # 3. Center loss (全局ID)
                 loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
@@ -337,7 +348,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     loss_cls_agg = xent(score_agg, target_agg)
                     
                     # 7. Aggregation triplet loss (全局ID)
-                    loss_triplet_agg = triplet(feat_agg, target_agg)[0]
+                    # ⭐⭐⭐ 关键修复：使用BN前的特征做triplet loss！⭐⭐⭐
+                    feat_for_triplet_agg = feat_agg_before_bn if feat_agg_before_bn is not None else feat_agg
+                    loss_triplet_agg = triplet(feat_for_triplet_agg, target_agg)[0]
                 
                 # ============ Total Loss ============
                 # 与META原始代码一致：
@@ -365,9 +378,11 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
             
             else:
                 # Non-label-smooth version
-                # 与META原始代码一致：没有loss_cls_final
+                # ⭐⭐⭐ 与META原始代码一致：triplet loss使用BN前的特征！⭐⭐⭐
                 loss_cls_expert = F.cross_entropy(score_expert, target)
-                loss_triplet_expert = triplet(feat_expert, target)[0]
+                # 使用BN前的特征做triplet loss
+                feat_for_triplet_expert = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
+                loss_triplet_expert = triplet(feat_for_triplet_expert, target)[0]
                 loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
                 
                 loss_metric_F_final = torch.tensor(0.0, device=score_expert.device)
@@ -396,7 +411,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 
                 if score_agg is not None and feat_agg is not None:
                     loss_cls_agg = F.cross_entropy(score_agg, target_agg)
-                    loss_triplet_agg = triplet(feat_agg, target_agg)[0]
+                    # 使用BN前的特征做triplet loss
+                    feat_for_triplet_agg = feat_agg_before_bn if feat_agg_before_bn is not None else feat_agg
+                    loss_triplet_agg = triplet(feat_for_triplet_agg, target_agg)[0]
                 
                 total_loss = (loss_cls_expert + loss_triplet_expert + loss_center +
                              loss_metric_F_final + loss_cls_agg + loss_triplet_agg)

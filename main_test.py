@@ -14,7 +14,7 @@ cmd = [
     # "DATASETS.NAMES", "('market1501')",
     "DATASETS.ROOT_DIR", "('/root/reid-strong-baseline/data')",
     "MODEL.PRETRAIN_CHOICE", "('self')",
-    "TEST.WEIGHT", "('/root/reid-strong-baseline/logs/msmt17_cuhksysu_cuhk03_market1501_resnet50_model_120-20260119-0514/resnet50_model_120.pth')",
+    "TEST.WEIGHT", "('/root/reid-strong-baseline/logs/meta_multi_expert-20260129-1557/resnet50_model_90.pth')",
 ]
 subprocess.run(cmd)
 

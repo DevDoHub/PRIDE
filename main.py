@@ -23,8 +23,8 @@ os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 # subprocess.run(command)
 
 
-# import os
-# import subprocess
+import os
+import subprocess
 
 # # 设置CUDA可见设备
 # os.environ["CUDA_VISIBLE_DEVICES"] = "0"
@@ -35,10 +35,10 @@ os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 #     "--config_file", "configs/softmax_triplet_with_center.yml",
 
 #     "MODEL.DEVICE_ID", "('0')",
-#     "DATASETS.NAMES", "('msmt17')",
+#     "DATASETS.NAMES", "('cuhk03')",
 #     "DATASETS.ROOT_DIR", "('/root/reid-strong-baseline/data')",
 #     "MODEL.PRETRAIN_CHOICE", "('self')",
-#     "TEST.WEIGHT", "('/root/reid-strong-baseline/logs/market-cuhk-msmt_resnet50_model_120/resnet50_model_120.pth')",
+#     "TEST.WEIGHT", "('/root/reid-strong-baseline/logs/meta_multi_expert-20260129-1557/resnet50_model_90.pth')",
 # ]
 # subprocess.run(cmd)
 
@@ -48,8 +48,9 @@ command = [
     "python3", "tools/train.py",
     "--config_file", "configs/meta_multi_expert.yml",
     "MODEL.DEVICE_ID", "('0')",
-    # "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
+    "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
     "OUTPUT_DIR", f"./logs/meta_multi_expert-{current_time}/",
+    
 ]
 
 # 执行训练命令

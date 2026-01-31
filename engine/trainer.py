@@ -17,6 +17,39 @@ from utils.reid_metric import R1_mAP
 global ITER
 ITER = 0
 
+
+def _clear_momentum_for_frozen_params(optimizer, model):
+    """清除被冻结参数的SGD momentum buffer
+    
+    ⭐⭐⭐ 关键优化：解决META多专家训练中的momentum累积问题 ⭐⭐⭐
+    
+    问题背景：
+    - META训练时，每个batch只训练一个Expert的BN层
+    - 其他Expert的BN层被设为eval mode + requires_grad=False
+    - 但SGD的momentum buffer会保留之前的梯度信息
+    - 当Expert切换回来时，旧的momentum可能与当前梯度方向不一致
+    - 这会导致参数更新方向错误，影响训练效果
+    
+    解决方案：
+    - 在forward后（BN模式切换后），清除所有被冻结参数的momentum buffer
+    - 这样每个Expert重新激活时都从"干净"的状态开始
+    
+    Args:
+        optimizer: SGD优化器
+        model: 模型
+    """
+    # 只对SGD优化器有效（有momentum buffer）
+    if not hasattr(optimizer, 'state'):
+        return
+    
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            # 参数被冻结，清除其momentum buffer
+            if param in optimizer.state:
+                state = optimizer.state[param]
+                if 'momentum_buffer' in state:
+                    del state['momentum_buffer']
+
 def create_supervised_trainer(model, optimizer, loss_fn,
                               device=None):
     """
@@ -103,8 +136,13 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         target_agg = target_agg.to(device) if torch.cuda.device_count() >= 1 else target_agg
         domain_label = domain_label.to(device) if torch.cuda.device_count() >= 1 else domain_label
         
-        # Forward pass
+        # Forward pass (这会触发BN模式切换)
         output_dict = model(img, domain_label)
+        
+        # ⭐⭐⭐ 关键修复：清除被冻结参数的momentum buffer ⭐⭐⭐
+        # 当Expert切换时，被冻结的BN层的旧momentum会干扰下次训练
+        # META原始代码没有处理这个问题，这是一个潜在的优化点
+        _clear_momentum_for_frozen_params(optimizer, model)
         
         # Extract outputs
         score_expert = output_dict['score_expert']
@@ -113,17 +151,19 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         feat_expert = output_dict['feat_expert']
         feat_final = output_dict['feat_final']
         feat_agg = output_dict['feat_agg']
-        # ⭐ 提取BN前的特征用于loss_metric_F_final计算
-        # 与META原始NECK_FEAT:before设置一致
+        # ⭐⭐⭐ 关键修复：提取BN前的特征用于triplet loss和metric loss ⭐⭐⭐
+        # META原始配置: NECK_FEAT: before
+        # triplet loss必须使用BN前的特征，否则会因为特征被归一化而导致loss接近0
         feat_expert_before_bn = output_dict.get('feat_expert_before_bn', feat_expert)
         feat_final_before_bn = output_dict.get('feat_final_before_bn', feat_final)
+        feat_agg_before_bn = output_dict.get('feat_agg_before_bn', feat_agg)
         
         # Calculate loss
-        # ⭐ 传入before_bn特征用于metric loss
+        # ⭐ 传入before_bn特征用于triplet loss和metric loss
         loss = loss_fn(score_expert, score_final, score_agg, 
                       feat_expert, feat_final, feat_agg,
                       target, target_agg, domain_label,
-                      feat_expert_before_bn, feat_final_before_bn)
+                      feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn)
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:
@@ -156,7 +196,7 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
             optimizer_center.step()
 
         # compute acc
-        acc = (score_expert.max(1)[1] == target).float().mean()
+        acc = (score_agg.max(1)[1] == target_agg).float().mean()
         return loss.item(), acc.item()
 
     return Engine(_update)
