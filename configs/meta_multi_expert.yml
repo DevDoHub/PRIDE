@@ -1,10 +1,10 @@
 MODEL:
   PRETRAIN_CHOICE: 'imagenet'
-  PRETRAIN_PATH: '/root/reid-strong-baseline/r50_ibn_a.pth'
+  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'
   METRIC_LOSS_TYPE: 'triplet_center'
   IF_LABELSMOOTH: 'on'
   IF_WITH_CENTER: 'yes'
-  NAME: 'resnet50_ibn_a'  # 使用 IBN-Net 与 META 原始代码一致
+  NAME: 'resnet50'  # META 原始代码用的是普通 ResNet50 (WITH_IBN: False)
   NUM_EXPERTS: 3  # Number of expert networks
 
 INPUT:
