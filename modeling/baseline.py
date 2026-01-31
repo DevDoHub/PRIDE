@@ -140,6 +140,10 @@ class Baseline(nn.Module):
                               last_stride=last_stride)
         elif model_name == 'resnet50_ibn_a':
             self.base = resnet50_ibn_a(last_stride)
+            # IBN-Net 的聚合网络使用普通 ResNet_agg（因为 agg 只处理高层特征，IBN 在浅层）
+            self.base_agg = ResNet_agg(last_stride=last_stride,
+                               block=Bottleneck_agg,
+                               layers=[3, 4, 6, 3])
 
         if pretrain_choice == 'imagenet' and model_path:
             self.base.load_param(model_path)
