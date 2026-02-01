@@ -173,11 +173,15 @@ class Bottleneck(nn.Module):
 
         return out
             
-class Bottleneck_agg(nn.Module):
+class Bottleneck_agg_bn(nn.Module):
+    """Bottleneck with BatchNorm for Global Branch layer3 (res_conv4)
+    
+    META论文: Global-Bn block is the same as res_conv4
+    """
     expansion = 4
 
     def __init__(self, inplanes, planes, stride=1, downsample=None):
-        super(Bottleneck_agg, self).__init__()
+        super(Bottleneck_agg_bn, self).__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.bn1 = nn.BatchNorm2d(planes)
         self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
@@ -210,6 +214,57 @@ class Bottleneck_agg(nn.Module):
         out = self.relu(out)
 
         return out
+
+
+class Bottleneck_agg_in(nn.Module):
+    """Bottleneck with InstanceNorm for Global Branch layer4 (res_conv5)
+    
+    META论文关键设计:
+    "We replace all the BN layers in the res_conv5 with IN layers to build the Global-In block"
+    
+    IN的作用: 过滤域特定的style信息，提取域不变特征
+    """
+    expansion = 4
+
+    def __init__(self, inplanes, planes, stride=1, downsample=None):
+        super(Bottleneck_agg_in, self).__init__()
+        self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
+        # ⭐ 使用 InstanceNorm 替代 BatchNorm ⭐
+        self.in1 = nn.InstanceNorm2d(planes, affine=True)
+        self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
+                               padding=1, bias=False)
+        self.in2 = nn.InstanceNorm2d(planes, affine=True)
+        self.conv3 = nn.Conv2d(planes, planes * 4, kernel_size=1, bias=False)
+        self.in3 = nn.InstanceNorm2d(planes * 4, affine=True)
+        self.relu = nn.ReLU(inplace=True)
+        self.downsample = downsample
+        self.stride = stride
+
+    def forward(self, x):
+        residual = x
+
+        out = self.conv1(x)
+        out = self.in1(out)
+        out = self.relu(out)
+
+        out = self.conv2(out)
+        out = self.in2(out)
+        out = self.relu(out)
+
+        out = self.conv3(out)
+        out = self.in3(out)
+
+        if self.downsample is not None:
+            residual = self.downsample(x)
+
+        out += residual
+        out = self.relu(out)
+
+        return out
+
+
+# 保持向后兼容
+Bottleneck_agg = Bottleneck_agg_bn
     
 class ResNet(nn.Module):
     def __init__(self, last_stride=2, block=Bottleneck, layers=[3, 4, 6, 3]):
@@ -464,18 +519,68 @@ class ResNet(nn.Module):
                 nn.init.constant_(m.bias, 0)
 
 class ResNet_agg(nn.Module):
-    def __init__(self, last_stride=2, block=Bottleneck_agg, layers=[3, 4, 6, 3]):
+    """Global Branch for META
+    
+    META论文的关键设计:
+    - layer3 (res_conv4): 使用 BN (Global-Bn block)
+    - layer4 (res_conv5): 使用 IN (Global-In block) ⭐关键⭐
+    
+    "We replace all the BN layers in the res_conv5 with IN layers to build the Global-In block"
+    """
+    def __init__(self, last_stride=2, block=Bottleneck_agg_bn, layers=[3, 4, 6, 3]):
         # layer2输出是512维（128*4），所以agg从512开始
         self.inplanes = 512
         super().__init__()
 
-        self.layer3 = self._make_layer(block, 256, layers[2], stride=2)
-        self.layer4 = self._make_layer(
-            block, 512, layers[3], stride=last_stride)
+        # layer3 使用 BN (Global-Bn)
+        self.layer3 = self._make_layer_bn(Bottleneck_agg_bn, 256, layers[2], stride=2)
+        
+        # ⭐ layer4 使用 IN (Global-In) - META论文关键设计 ⭐
+        self.layer4 = self._make_layer_in(Bottleneck_agg_in, 512, layers[3], stride=last_stride)
+        
         
         self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
         # self.global_local_encoder_3 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
 
+    def _make_layer_bn(self, block, planes, blocks, stride=1):
+        """Make layer with BatchNorm (for layer3/Global-Bn)"""
+        downsample = None
+        if stride != 1 or self.inplanes != planes * block.expansion:
+            downsample = nn.Sequential(
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),
+                nn.BatchNorm2d(planes * block.expansion), 
+            )
+
+        layers = []
+        layers.append(block(self.inplanes, planes, stride, downsample))
+        self.inplanes = planes * block.expansion
+        for i in range(1, blocks):
+            layers.append(block(self.inplanes, planes))
+
+        return nn.ModuleList(layers)
+    
+    def _make_layer_in(self, block, planes, blocks, stride=1):
+        """Make layer with InstanceNorm (for layer4/Global-In)
+        
+        META论文: "We replace all the BN layers in the res_conv5 with IN layers"
+        """
+        downsample = None
+        if stride != 1 or self.inplanes != planes * block.expansion:
+            # ⭐ downsample也要用IN ⭐
+            downsample = nn.Sequential(
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),
+                nn.InstanceNorm2d(planes * block.expansion, affine=True), 
+            )
+
+        layers = []
+        layers.append(block(self.inplanes, planes, stride, downsample))
+        self.inplanes = planes * block.expansion
+        for i in range(1, blocks):
+            layers.append(block(self.inplanes, planes))
+
+        return nn.ModuleList(layers)
 
     def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
         downsample = None
