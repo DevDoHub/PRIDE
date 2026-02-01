@@ -25,13 +25,13 @@ DATALOADER:
   NUM_WORKERS: 8
 
 SOLVER:
-  # ============ 与 META 原始代码对齐的优化器配置 ============
-  # META 原始: SGD, lr=0.04, momentum=0.9, nesterov=True, CosineAnnealingLR
-  OPTIMIZER_NAME: 'SGD'  # META 原始使用 SGD
-  MAX_EPOCHS: 120
-  BASE_LR: 0.04  # META 原始学习率 (之前用0.00035太小了!)
-  MOMENTUM: 0.9  # SGD momentum
-  NESTEROV: True  # META 原始使用 Nesterov momentum
+  # ============ META原始优化器配置 (SGD + CosineAnnealingLR) ============
+  # SGD在之前的实验中表现更好 (mAP 36.8% vs Adam 26.5%)
+  OPTIMIZER_NAME: 'SGD'
+  MAX_EPOCHS: 240  # META原始120 epochs
+  BASE_LR: 0.02  # META原始学习率
+  MOMENTUM: 0.9
+  NESTEROV: True
 
   CLUSTER_MARGIN: 0.3
 
@@ -53,18 +53,22 @@ SOLVER:
 
   BIAS_LR_FACTOR: 1
   WEIGHT_DECAY: 0.0005
-  WEIGHT_DECAY_BIAS: 0.0  # META 原始对 bias 不加 weight decay
-  IMS_PER_BATCH: 128  # META 原始 batch size
+  WEIGHT_DECAY_BIAS: 0.0  # META原始对bias不加weight decay
+  IMS_PER_BATCH: 128
 
-  # ============ 与 META 原始代码对齐的 LR 调度 ============
-  LR_SCHEDULER: 'CosineAnnealingLR'  # META 原始使用 Cosine
-  STEPS: [30, 55]  # META 原始 steps (用于 StepLR fallback)
+  # ============ META原始 LR 调度 (CosineAnnealingLR) ============
+  LR_SCHEDULER: 'WarmupMultiStepLR'
+  STEPS: [40, 70]  # 用于WarmupMultiStepLR fallback
   GAMMA: 0.1
-  ETA_MIN_LR: 0.00004  # Cosine 最低学习率
+  ETA_MIN_LR: 0.00004  # Cosine最低学习率
 
-  WARMUP_FACTOR: 0.1  # META 原始 warmup factor
-  WARMUP_ITERS: 500  # META 原始 500 iters warmup (很重要!)
+  WARMUP_FACTOR: 0.1  # META原始warmup factor
+  WARMUP_ITERS: 10  # META原始500 iters warmup
   WARMUP_METHOD: 'linear'
+  
+  # ⭐ META关键: Backbone Freeze Warmup ⭐
+  # 在前500个iteration冻结backbone，防止早期训练时backbone被大梯度破坏
+  FREEZE_BACKBONE_ITERS: 500  # 保持 backbone freeze
 
   CHECKPOINT_PERIOD: 10
   LOG_PERIOD: 20
@@ -74,7 +78,7 @@ TEST:
   IMS_PER_BATCH: 128
   RE_RANKING: 'no'
   WEIGHT: "path"
-  NECK_FEAT: 'after'
+  NECK_FEAT: 'before'  # ⭐ META原始配置：使用BN前特征进行测试
   FEAT_NORM: 'yes'
 
 OUTPUT_DIR: "/root/reid-strong-baseline/logs/meta_multi_expert"

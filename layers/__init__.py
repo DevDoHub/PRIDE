@@ -272,61 +272,32 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
                 # ============ 完整的META Loss ============
                 
-                # ⭐ 关键修复：根据当前domain选择正确的xent_expert ⭐
+                # ⭐ 根据当前domain选择正确的xent_expert ⭐
                 dominant_domain = int(torch.mode(domain_label)[0].item()) if domain_label is not None else 0
                 xent_expert = xent_expert_list[dominant_domain]
                 
-                # ============ 域间Loss均衡 ============
-                # 核心问题：三个域类别数差异巨大 (767 vs 1041 vs 5532)
-                # CrossEntropy: L = -log(p_y) ≈ log(C) for uniform prediction
-                # 类别数越多，理论loss越高，导致梯度不平衡
-                # 
-                # 解决方案：根据类别数进行loss归一化
-                # 理论依据：对于uniform预测，CE_loss ≈ log(C)
-                # 我们用 log(C_ref) / log(C_i) 来缩放loss，使得不同域的loss在同一量级
-                import math
-                domain_num_cls = domain_num_classes[dominant_domain] if domain_num_classes else num_classes
-                reference_classes = 1000  # 参考类别数，用于归一化
-                # loss_scale = log(ref) / log(domain_cls) 
-                # 当domain_cls < ref时，scale > 1，放大loss
-                # 当domain_cls > ref时，scale < 1，缩小loss
-                loss_scale_factor = math.log(reference_classes) / max(math.log(domain_num_cls), 1.0)
-                # 限制scale在合理范围 [0.5, 2.0]
-                loss_scale_factor = max(0.5, min(2.0, loss_scale_factor))
-                
                 # 1. Expert classification loss (域内ID，使用域特定的xent)
-                # 应用loss缩放以平衡域间差异
-                loss_cls_expert = xent_expert(score_expert, target) * loss_scale_factor
+                loss_cls_expert = xent_expert(score_expert, target)
                 
                 # 2. Expert triplet loss (域内ID)
-                # ⭐⭐⭐ 关键修复：使用BN前的特征做triplet loss！⭐⭐⭐
-                # META原始代码：NECK_FEAT: before
-                # 原因：BN后的特征被归一化，导致所有样本距离相似，triplet loss接近0
+                # ⭐ 修复：使用BN前的特征 (与META原始代码NECK_FEAT:before一致)
                 feat_for_triplet_expert = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
                 loss_triplet_expert = triplet(feat_for_triplet_expert, target)[0]
                 
-                # 3. Center loss (全局ID)
+                # 3. Center loss (全局ID) - 使用BN后特征
                 loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
                 
                 # ============ F_final 和 Aggregation 损失 ============
-                # 注意：META原始代码中F_final只有metric loss，没有分类loss！
-                # loss_cls_final在META原始代码中不存在，移除以与原始实现一致
                 loss_metric_F_final = torch.tensor(0.0, device=score_expert.device)
                 loss_cls_agg = torch.tensor(0.0, device=score_expert.device)
                 loss_triplet_agg = torch.tensor(0.0, device=score_expert.device)
                 
                 if score_final is not None and feat_final is not None:
-                    # ⭐ 关键修复：使用BN前的特征计算metric loss ⭐
-                    # 与META原始NECK_FEAT:before设置一致！
-                    # 之前使用BN后的特征导致loss_metric_F_final一直很高(2-6)
-                    # 使用BN前的特征后应该收敛到0.1-0.5
-                    
-                    # 使用BN前的特征（如果提供），否则回退到BN后的特征
-                    feat_exp_for_metric = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
-                    feat_fin_for_metric = feat_final_before_bn if feat_final_before_bn is not None else feat_final
-                    
-                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_exp_for_metric.detach(), target)
-                    dist_final_ap, dist_final_an = _get_pair_distances(feat_fin_for_metric, target)
+                    # ⭐ 修复：使用BN前的特征计算metric loss (与META原始代码NECK_FEAT:before一致)
+                    feat_for_metric_expert = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
+                    feat_for_metric_final = feat_final_before_bn if feat_final_before_bn is not None else feat_final
+                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_for_metric_expert.detach(), target)
+                    dist_final_ap, dist_final_an = _get_pair_distances(feat_for_metric_final, target)
                     
                     if dist_expert_ap is not None and dist_final_ap is not None:
                         y = torch.ones_like(dist_expert_ap)
@@ -348,14 +319,11 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     loss_cls_agg = xent(score_agg, target_agg)
                     
                     # 7. Aggregation triplet loss (全局ID)
-                    # ⭐⭐⭐ 关键修复：使用BN前的特征做triplet loss！⭐⭐⭐
+                    # ⭐ 修复：使用BN前的特征 (与META原始代码NECK_FEAT:before一致)
                     feat_for_triplet_agg = feat_agg_before_bn if feat_agg_before_bn is not None else feat_agg
                     loss_triplet_agg = triplet(feat_for_triplet_agg, target_agg)[0]
                 
                 # ============ Total Loss ============
-                # 与META原始代码一致：
-                # loss = loss_cls_expert + loss_triplet_expert + loss_metric_F_final + loss_cls_agg + loss_triplet_agg
-                # 额外添加center loss用于更好的聚类
                 total_loss = (loss_cls_expert + 
                              loss_triplet_expert + 
                              loss_center +
@@ -368,7 +336,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 _loss_debug_counter = getattr(make_loss_with_center, '_counter', 0) + 1
                 make_loss_with_center._counter = _loss_debug_counter
                 if _loss_debug_counter % 100 == 0:
-                    logger.info(f"\n[Loss Debug] iter={_loss_debug_counter}, domain={dominant_domain}, scale={loss_scale_factor:.3f}:")
+                    logger.info(f"\n[Loss Debug] iter={_loss_debug_counter}, domain={dominant_domain}:")
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
@@ -378,11 +346,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
             
             else:
                 # Non-label-smooth version
-                # ⭐⭐⭐ 与META原始代码一致：triplet loss使用BN前的特征！⭐⭐⭐
+                # 使用BN后的特征 (与reid-strong-baseline原始一致)
                 loss_cls_expert = F.cross_entropy(score_expert, target)
-                # 使用BN前的特征做triplet loss
-                feat_for_triplet_expert = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
-                loss_triplet_expert = triplet(feat_for_triplet_expert, target)[0]
+                loss_triplet_expert = triplet(feat_expert, target)[0]
                 loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_expert, target_agg)
                 
                 loss_metric_F_final = torch.tensor(0.0, device=score_expert.device)
@@ -390,12 +356,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 loss_triplet_agg = torch.tensor(0.0, device=score_expert.device)
                 
                 if score_final is not None and feat_final is not None:
-                    # ⭐ 使用BN前的特征计算metric loss (与META NECK_FEAT:before一致)
-                    feat_exp_for_metric = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
-                    feat_fin_for_metric = feat_final_before_bn if feat_final_before_bn is not None else feat_final
-                    
-                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_exp_for_metric.detach(), target)
-                    dist_final_ap, dist_final_an = _get_pair_distances(feat_fin_for_metric, target)
+                    # 使用BN后的特征计算metric loss
+                    dist_expert_ap, dist_expert_an = _get_pair_distances(feat_expert.detach(), target)
+                    dist_final_ap, dist_final_an = _get_pair_distances(feat_final, target)
                     
                     if dist_expert_ap is not None and dist_final_ap is not None:
                         y = torch.ones_like(dist_expert_ap)
@@ -411,9 +374,8 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 
                 if score_agg is not None and feat_agg is not None:
                     loss_cls_agg = F.cross_entropy(score_agg, target_agg)
-                    # 使用BN前的特征做triplet loss
-                    feat_for_triplet_agg = feat_agg_before_bn if feat_agg_before_bn is not None else feat_agg
-                    loss_triplet_agg = triplet(feat_for_triplet_agg, target_agg)[0]
+                    # 使用BN后的特征做triplet loss
+                    loss_triplet_agg = triplet(feat_agg, target_agg)[0]
                 
                 total_loss = (loss_cls_expert + loss_triplet_expert + loss_center +
                              loss_metric_F_final + loss_cls_agg + loss_triplet_agg)

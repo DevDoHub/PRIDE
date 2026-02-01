@@ -99,7 +99,7 @@ def create_supervised_trainer(model, optimizer, loss_fn,
 
 
 def create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, cetner_loss_weight,
-                              device=None, use_fp16=False):
+                              device=None, use_fp16=False, freeze_backbone_iters=500):
     """
     Factory function for creating a trainer for supervised models
 
@@ -110,10 +110,13 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         device (str, optional): device type specification (default: None).
             Applies to both model and batches.
         use_fp16 (bool): whether to use mixed precision training with PyTorch AMP
+        freeze_backbone_iters (int): number of iterations to freeze backbone (META default: 500)
 
     Returns:
         Engine: a trainer engine with supervised update function
     """
+    logger = logging.getLogger("reid_baseline.train")
+    
     if device:
         model.to(device)
     
@@ -124,10 +127,59 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
     # Create GradScaler for mixed precision training
     scaler = torch.cuda.amp.GradScaler() if use_fp16 else None
     if use_fp16:
-        print("✅ Using PyTorch native AMP for mixed precision training")
+        logger.info("✅ Using PyTorch native AMP for mixed precision training")
+    
+    # ⭐⭐⭐ META关键: Backbone Freeze Warmup ⭐⭐⭐
+    # 在前freeze_backbone_iters个iteration冻结backbone
+    # 这防止了早期训练时backbone被大梯度破坏，让head先学习
+    if freeze_backbone_iters > 0:
+        logger.info(f"✅ Backbone will be frozen for first {freeze_backbone_iters} iterations (META warmup)")
+    iteration_counter = [0]  # 使用list来在闭包中修改
+    backbone_frozen = [False]
+    backbone_unfrozen = [False]
+    
+    def _freeze_backbone(actual_model):
+        """冻结backbone (base和base_agg)，并设置BN为eval模式"""
+        for name, module in actual_model.named_children():
+            if 'base' in name:  # base 和 base_agg
+                module.eval()  # BN层设为eval模式（使用running stats）
+                for param in module.parameters():
+                    param.requires_grad = False
+    
+    def _unfreeze_backbone(actual_model):
+        """解冻backbone"""
+        for name, module in actual_model.named_children():
+            if 'base' in name:
+                module.train()  # BN层恢复train模式
+                for param in module.parameters():
+                    param.requires_grad = True
 
     def _update(engine, batch):
+        # ⭐⭐⭐ META关键: Backbone Freeze Warmup ⭐⭐⭐
+        iteration_counter[0] += 1
+        current_iter = iteration_counter[0]
+        
+        # 获取实际的model（处理DataParallel的情况）
+        actual_model = model.module if hasattr(model, 'module') else model
+        
+        # Freeze backbone in early iterations
+        if freeze_backbone_iters > 0:
+            if current_iter <= freeze_backbone_iters:
+                if not backbone_frozen[0]:
+                    _freeze_backbone(actual_model)
+                    backbone_frozen[0] = True
+                    logger.info(f"🔒 Backbone FROZEN for warmup (iter 1-{freeze_backbone_iters})")
+            elif not backbone_unfrozen[0]:
+                _unfreeze_backbone(actual_model)
+                backbone_unfrozen[0] = True
+                logger.info(f"🔓 Backbone UNFROZEN at iter {current_iter})")
+        
         model.train()
+        # 如果backbone被冻结，需要重新设置其BN为eval模式（因为model.train()会覆盖）
+        if freeze_backbone_iters > 0 and current_iter <= freeze_backbone_iters:
+            for name, module in actual_model.named_children():
+                if 'base' in name:
+                    module.eval()
         optimizer.zero_grad()
         optimizer_center.zero_grad()
         img, target, target_agg, domain_label = batch
@@ -341,8 +393,11 @@ def do_train_with_center(
     
     # Enable mixed precision training with Apex if specified in config
     use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
+    # ⭐ META关键: Backbone Freeze Warmup
+    freeze_backbone_iters = cfg.SOLVER.FREEZE_BACKBONE_ITERS if hasattr(cfg.SOLVER, 'FREEZE_BACKBONE_ITERS') else 500
     trainer = create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, 
-                                                     cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device, use_fp16=use_fp16)
+                                                     cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device, use_fp16=use_fp16,
+                                                     freeze_backbone_iters=freeze_backbone_iters)
     evaluator = create_supervised_evaluator(model, metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)}, device=device)
     checkpointer = ModelCheckpoint(output_dir, cfg.MODEL.NAME, checkpoint_period, n_saved=10, require_empty=False)
     timer = Timer(average=True)

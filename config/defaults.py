@@ -123,6 +123,11 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
 
+# ⭐ META Backbone Freeze Warmup ⭐
+# 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone
+# 防止早期训练时backbone被大梯度破坏，让head先学习
+_C.SOLVER.FREEZE_BACKBONE_ITERS = 500  # META default: 500
+
 # Mixed Precision Training (PyTorch native AMP)
 _C.SOLVER.FP16_ENABLED = False
 
