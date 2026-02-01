@@ -5,4 +5,4 @@
 """
 
 from .build import make_optimizer, make_optimizer_with_center
-from .lr_scheduler import WarmupMultiStepLR, WarmupCosineAnnealingLR
+from .lr_scheduler import WarmupMultiStepLR, WarmupCosineAnnealingLR, WarmupLR

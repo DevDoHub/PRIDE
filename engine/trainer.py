@@ -329,14 +329,14 @@ def do_train(
     def start_training(engine):
         engine.state.epoch = start_epoch
 
-    @trainer.on(Events.EPOCH_STARTED)
-    def adjust_learning_rate(engine):
-        scheduler.step()
-
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_training_loss(engine):
         global ITER
         ITER += 1
+        
+        # ⭐⭐⭐ 关键修复：LR scheduler per-iteration step ⭐⭐⭐
+        # 与META原始代码一致：在每个iteration之后调用scheduler.step()
+        scheduler.step()
 
         if ITER % log_period == 0:
             logger.info("Epoch[{}] Iteration[{}/{}] Loss: {:.3f}, Acc: {:.3f}, Base Lr: {:.2e}"
@@ -418,14 +418,14 @@ def do_train_with_center(
     def start_training(engine):
         engine.state.epoch = start_epoch
 
-    @trainer.on(Events.EPOCH_STARTED)
-    def adjust_learning_rate(engine):
-        scheduler.step()
-
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_training_loss(engine):
         global ITER
         ITER += 1
+        
+        # ⭐⭐⭐ 关键修复：LR scheduler per-iteration step ⭐⭐⭐
+        # 与META原始代码一致：在每个iteration之后调用scheduler.step()
+        scheduler.step()
 
         if ITER % log_period == 0:
             logger.info("Epoch[{}] Iteration[{}/{}] Loss: {:.3f}, Acc: {:.3f}, Base Lr: {:.2e}"

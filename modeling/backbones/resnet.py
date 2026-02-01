@@ -61,15 +61,18 @@ class IN_cal(nn.Module):
     META原始代码:
         self.mean_in = x_in.mean(-1)  # Shape: (N, C)
         self.var_in = x_in.var(-1)    # Shape: (N, C)
+    
+    注意：不使用register_buffer因为batch_size可能变化
+    直接用属性存储统计量即可
     """
     def __init__(self, num_features, eps=1e-5, momentum=0.9, using_moving_average=True, using_bn=True,
                  last_gamma=False):
         super().__init__()
         self.num_features = num_features
-        # 使用64作为默认batch size的buffer大小
-        # 实际使用时会被forward中计算的值替换
-        self.register_buffer('mean_in', torch.zeros(64, num_features))
-        self.register_buffer('var_in', torch.ones(64, num_features))
+        # 不使用register_buffer，因为batch_size可能变化
+        # 直接用属性存储，每次forward时更新
+        self.mean_in = None
+        self.var_in = None
 
     def forward(self, x):
         N, C, H, W = x.size()

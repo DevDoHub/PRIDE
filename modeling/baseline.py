@@ -221,6 +221,19 @@ class Baseline(nn.Module):
             self.bottleneck_agg = nn.BatchNorm1d(self.in_planes)
             self.bottleneck_agg.bias.requires_grad_(False)
             self.bottleneck_agg.apply(weights_init_kaiming)
+            
+            # ⭐⭐⭐ 关键修复：推理时专用的 F_final head (对应META的 heads_F_finals) ⭐⭐⭐
+            # META原始代码：
+            #   self.heads_F_final = build_heads(cfg)   # 训练用
+            #   self.heads_F_finals = build_heads(cfg)  # 推理专用！（注意复数s）
+            # 
+            # 为什么需要两个独立的head？
+            # 1. 训练时的BN会被不同域数据"污染"（各域轮流训练）
+            # 2. 推理时需要"干净"的BN统计量
+            # 3. META代码中 heads_F_finals 只在推理时使用
+            self.bottleneck_f_final_test = nn.BatchNorm1d(self.in_planes)
+            self.bottleneck_f_final_test.bias.requires_grad_(False)
+            self.bottleneck_f_final_test.apply(weights_init_kaiming)
         
         self.classifier_expert1 = nn.Linear(self.in_planes, num_classes_expert1, bias=False) if self.neck == 'bnneck' else nn.Linear(self.in_planes, num_classes_expert1)
         self.classifier_expert2 = nn.Linear(self.in_planes, num_classes_expert2, bias=False) if self.neck == 'bnneck' else nn.Linear(self.in_planes, num_classes_expert2)
@@ -516,20 +529,23 @@ class Baseline(nn.Module):
             feat_agg = self.gap(x_agg).view(batch_size, -1)
             
             if self.neck == 'bnneck':
-                # ⭐ 使用F_final独立的bottleneck BN ⭐
-                feat_final = self.bottleneck_f_final(feat_final)
+                # ⭐⭐⭐ 关键修复：推理时使用专用的 bottleneck_f_final_test ⭐⭐⭐
+                # META原始代码在推理时用的是 heads_F_finals（复数s），
+                # 而不是训练时用的 heads_F_final
+                # 这样可以避免训练时多域轮流训练对BN统计量的"污染"
+                feat_final = self.bottleneck_f_final_test(feat_final)
                 # ⭐ 使用Aggregation独立的bottleneck BN ⭐
                 feat_agg = self.bottleneck_agg(feat_agg)
             
             # Concatenate final and agg features (与META一致)
+            # ⭐⭐⭐ 关键修复：推理时总是返回BN后的特征 ⭐⭐⭐
+            # META原始代码: embedding_head.py Line 81-83
+            #   if targets==None:  # 推理时
+            #       return {"features": bn_feat}  # 总是返回BN后！
+            # 
+            # neck_feat 配置只影响训练时的 loss 计算，不影响推理时的特征
             features = torch.cat((feat_final, feat_agg), dim=-1)
-            
-            if self.neck_feat == 'after':
-                return features
-            else:
-                feat_final_raw = self.gap(x_final).view(batch_size, -1)
-                feat_agg_raw = self.gap(x_agg).view(batch_size, -1)
-                return torch.cat((feat_final_raw, feat_agg_raw), dim=-1)
+            return features
     
     def _calculate_emd_distance_training(self, expert_id):
         """Calculate EMD distance for training (per-sample, returns (N, 53))
@@ -680,31 +696,39 @@ class Baseline(nn.Module):
                     self.bn_var_expert3.append(value)
     
     def get_in_expert_list(self, expert_id):
-        """Collect Instance Norm statistics for specific expert"""
+        """Collect Instance Norm statistics for specific expert
+        
+        修复：直接从IN_cal模块获取属性，而不是从state_dict
+        因为IN统计量现在是普通属性而不是registered buffer
+        """
         if expert_id == 1:
             self.in_mean_expert1 = []
             self.in_var_expert1 = []
-            for module_name, value in self.base.state_dict().items():
-                if 'mean_in' in module_name:
-                    self.in_mean_expert1.append(value.detach())
-                elif 'var_in' in module_name:
-                    self.in_var_expert1.append(value.detach())
         elif expert_id == 2:
             self.in_mean_expert2 = []
             self.in_var_expert2 = []
-            for module_name, value in self.base.state_dict().items():
-                if 'mean_in' in module_name:
-                    self.in_mean_expert2.append(value.detach())
-                elif 'var_in' in module_name:
-                    self.in_var_expert2.append(value.detach())
         elif expert_id == 3:
             self.in_mean_expert3 = []
             self.in_var_expert3 = []
-            for module_name, value in self.base.state_dict().items():
-                if 'mean_in' in module_name:
-                    self.in_mean_expert3.append(value.detach())
-                elif 'var_in' in module_name:
-                    self.in_var_expert3.append(value.detach())
+        
+        # 遍历所有IN_cal模块收集统计量
+        for name, module in self.base.named_modules():
+            if module.__class__.__name__ == 'IN_cal':
+                if hasattr(module, 'mean_in') and module.mean_in is not None:
+                    if expert_id == 1:
+                        self.in_mean_expert1.append(module.mean_in.detach().clone())
+                    elif expert_id == 2:
+                        self.in_mean_expert2.append(module.mean_in.detach().clone())
+                    elif expert_id == 3:
+                        self.in_mean_expert3.append(module.mean_in.detach().clone())
+                
+                if hasattr(module, 'var_in') and module.var_in is not None:
+                    if expert_id == 1:
+                        self.in_var_expert1.append(module.var_in.detach().clone())
+                    elif expert_id == 2:
+                        self.in_var_expert2.append(module.var_in.detach().clone())
+                    elif expert_id == 3:
+                        self.in_var_expert3.append(module.var_in.detach().clone())
     
     def EMD(self, u1, c1_squ, u2, c2_squ):
         """Calculate Earth Mover's Distance between BN statistics and IN statistics

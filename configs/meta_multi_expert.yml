@@ -11,7 +11,7 @@ INPUT:
   SIZE_TRAIN: [256, 128]  # META original resolution
   SIZE_TEST: [256, 128]
   PROB: 0.5 # random horizontal flip
-  RE_PROB: 0.5 # random erasing
+  RE_PROB: 0.0 # ⭐ META论文: REA ENABLED: False ⭐
   PADDING: 10
 
 DATASETS:
@@ -26,10 +26,9 @@ DATALOADER:
 
 SOLVER:
   # ============ META原始优化器配置 (SGD + CosineAnnealingLR) ============
-  # SGD在之前的实验中表现更好 (mAP 36.8% vs Adam 26.5%)
   OPTIMIZER_NAME: 'SGD'
-  MAX_EPOCHS: 240  # META原始120 epochs
-  BASE_LR: 0.02  # META原始学习率
+  MAX_EPOCHS: 120  # ⭐ META原始120 epochs
+  BASE_LR: 0.01  # ⭐ META: 0.04 for 4GPU, 线性缩放 0.04*(64/256)=0.01 for 1GPU
   MOMENTUM: 0.9
   NESTEROV: True
 
@@ -54,16 +53,16 @@ SOLVER:
   BIAS_LR_FACTOR: 1
   WEIGHT_DECAY: 0.0005
   WEIGHT_DECAY_BIAS: 0.0  # META原始对bias不加weight decay
-  IMS_PER_BATCH: 128
+  IMS_PER_BATCH: 128  # ⭐ META原始: 64 for 1GPU
 
   # ============ META原始 LR 调度 (CosineAnnealingLR) ============
-  LR_SCHEDULER: 'WarmupMultiStepLR'
+  LR_SCHEDULER: 'CosineAnnealingLR'  # ⭐ META原始用Cosine
   STEPS: [40, 70]  # 用于WarmupMultiStepLR fallback
   GAMMA: 0.1
   ETA_MIN_LR: 0.00004  # Cosine最低学习率
 
   WARMUP_FACTOR: 0.1  # META原始warmup factor
-  WARMUP_ITERS: 10  # META原始500 iters warmup
+  WARMUP_ITERS: 500  # ⭐ META原始500 iters warmup (per-iteration调用)
   WARMUP_METHOD: 'linear'
   
   # ⭐ META关键: Backbone Freeze Warmup ⭐
