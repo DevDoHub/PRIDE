@@ -128,6 +128,9 @@ def train(cfg):
         elif cfg.MODEL.PRETRAIN_CHOICE == 'imagenet':
             start_epoch = 0
             scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch)
+        elif cfg.MODEL.PRETRAIN_CHOICE == 'resnet50-19c8e357':
+            start_epoch = 0
+            scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch)
         else:
             print('Only support pretrain_choice for imagenet and self, but got {}'.format(cfg.MODEL.PRETRAIN_CHOICE))
 

@@ -6,7 +6,7 @@
 
 import math
 import os
-
+import pdb
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -233,12 +233,12 @@ class Bottleneck_agg_in(nn.Module):
         super(Bottleneck_agg_in, self).__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         # ⭐ 使用 InstanceNorm 替代 BatchNorm ⭐
-        self.in1 = nn.InstanceNorm2d(planes, affine=True)
+        self.bn1 = nn.InstanceNorm2d(planes, affine=True)
         self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
                                padding=1, bias=False)
-        self.in2 = nn.InstanceNorm2d(planes, affine=True)
+        self.bn2 = nn.InstanceNorm2d(planes, affine=True)
         self.conv3 = nn.Conv2d(planes, planes * 4, kernel_size=1, bias=False)
-        self.in3 = nn.InstanceNorm2d(planes * 4, affine=True)
+        self.bn3 = nn.InstanceNorm2d(planes * 4, affine=True)
         self.relu = nn.ReLU(inplace=True)
         self.downsample = downsample
         self.stride = stride
@@ -247,16 +247,15 @@ class Bottleneck_agg_in(nn.Module):
         residual = x
 
         out = self.conv1(x)
-        out = self.in1(out)
+        out = self.bn1(out)
         out = self.relu(out)
 
         out = self.conv2(out)
-        out = self.in2(out)
+        out = self.bn2(out)
         out = self.relu(out)
 
         out = self.conv3(out)
-        out = self.in3(out)
-
+        out = self.bn3(out)
         if self.downsample is not None:
             residual = self.downsample(x)
 
@@ -289,7 +288,7 @@ class ResNet(nn.Module):
         self.layer4 = self._make_layer(
             block, 512, layers[3], stride=last_stride)
         
-        self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
+        # self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
         # self.global_local_encoder_3 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
 
 
@@ -383,39 +382,59 @@ class ResNet(nn.Module):
         2. Bottleneck内 layer1.0.bn1.weight -> layer10.bn11/bn12/bn13/bn14.weight
         3. downsample layer1.0.downsample.1.weight -> layer10.downsample.2/3/4/5.weight
         """
-        param_dict = torch.load(model_path)
+    def load_param(self, model_path):
+        """Load pretrained parameters for ResNet_agg (layer3 & layer4 only)
+        
+        Handles IBN-Net structure:
+        - layer3.*.bn1.BN.weight -> layer3.*.bn1.weight (use BN part, ignore IN)
+        - layer4.*.bn*.weight -> layer4.*.bn*.weight (direct match)
+        """
+        model = self
         model_dict = self.state_dict()
-        loaded_count = 0
-        skipped_keys = []
+        modelW = torch.load(model_path)
+        curName = []
+        for i in modelW.keys():
+            curName.append(i)
+        tarNames = set()
+
+        for name in modelW.keys():
+            # print(name)
+            if name.startswith("module"):
+                tarNames.add(".".join(name.split(".")[1:]))
+            else:
+                tarNames.add(name)
         
-        for model_key in model_dict.keys():
-            # 跳过不需要加载的参数
-            if 'num_batches_tracked' in model_key:
+        for name_t, param_t in model_dict.items():
+            
+            name_t_oral = name_t  # conv1.weight; bn1_1.weight; layer1_0.conv1.weight; layer1_0.bn1_1.weight; layer1_0.bn1_1.running_mean; layer1_0.downsample.2.weight; layer1_0.downsample.2.running_var
+
+    # conv1.weight; bn11.weight; layer10.conv1.weight; layer10.bn11.weight; layer10.bn11.running_mean; layer10.downsample.2.weight; layer10.downsample.2.running_var
+
+            if 'layer' in name_t:
+                if 'bn' in name_t:
+                    name_t = name_t.split('.')[0] + '.' + name_t.split('.')[1][-1] + '.' + name_t.split('.')[-2][:-1] + '.' + name_t.split('.')[-1]
+                elif 'downsample' in name_t:
+                    name_t = name_t.split('.')[0] + '.' + name_t.split('.')[1][-1] + '.' + name_t.split('.')[2]  + '.' + name_t.split('.')[3]  + '.' + name_t.split('.')[4]
+                    if '2.weight' in name_t or '3.weight' in name_t or '4.weight' in name_t or '5.weight' in name_t or '2.bias' in name_t or '3.bias' in name_t or '4.bias' in name_t  or '5.bias' in name_t or '2.running' in name_t or '3.running' in name_t or '4.running' in name_t or '5.running' in name_t:
+                        name_t = name_t.split('downsample')[0] + 'downsample.1.' + name_t.split('.')[-1]
+
+            elif 'bn11' in name_t or 'bn12' in name_t or 'bn13' in name_t or 'bn14' in name_t:
+                name_t = name_t.split('.')[0][:-1] + '.' + name_t.split('.')[-1]
+
+            module_name_t = 'module.' + name_t
+
+            if name_t in modelW:
+                param = modelW[name_t]
+                set_param(model, name_t_oral, param)
+            elif module_name_t in modelW:
+                param = modelW['module.' + name_t]
+                set_param(model, name_t_oral, param)
+            else:
+                if 'num_batches_tracked' not in name_t_oral and 'mean_in' not in name_t_oral and 'var_in' not in name_t_oral:
+                    print(name_t_oral, name_t)
                 continue
-            if 'mean_in' in model_key or 'var_in' in model_key:
-                continue  # IN_cal 的 buffer 不需要从预训练加载
-            
-            # 反向映射：从模型key推断预训练key
-            pretrain_key = self._model_key_to_pretrain_key(model_key)
-            
-            if pretrain_key is None:
-                skipped_keys.append(model_key)
-                continue
-            
-            if pretrain_key in param_dict:
-                try:
-                    if model_dict[model_key].shape == param_dict[pretrain_key].shape:
-                        model_dict[model_key].copy_(param_dict[pretrain_key])
-                        loaded_count += 1
-                    else:
-                        skipped_keys.append(f"{model_key} (shape mismatch)")
-                except Exception as e:
-                    skipped_keys.append(f"{model_key} ({e})")
-        
-        print(f"✅ ResNet loaded {loaded_count} parameters from pretrained model")
-        if skipped_keys and len(skipped_keys) <= 10:
-            print(f"⚠️ Skipped keys: {skipped_keys}")
-    
+
+
     def _model_key_to_pretrain_key(self, model_key):
         """将模型的key映射到ImageNet预训练模型的key
         
@@ -542,7 +561,7 @@ class ResNet_agg(nn.Module):
         self.layer4 = self._make_layer_in(Bottleneck_agg_in, 512, layers[3], stride=last_stride)
         
         
-        self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
+        # self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
         # self.global_local_encoder_3 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
 
     def _make_layer_bn(self, block, planes, blocks, stride=1):
@@ -652,40 +671,50 @@ class ResNet_agg(nn.Module):
         - layer3.*.bn1.BN.weight -> layer3.*.bn1.weight (use BN part, ignore IN)
         - layer4.*.bn*.weight -> layer4.*.bn*.weight (direct match)
         """
-        param_dict = torch.load(model_path)
+        model = self
         model_dict = self.state_dict()
-        loaded_count = 0
-        
-        for key in param_dict:
-            if 'fc' in key:
-                continue
-            
-            # ResNet_agg只有layer3和layer4
-            if not (key.startswith('layer3.') or key.startswith('layer4.')):
-                continue
-            
-            target_key = key
-            
-            # 处理IBN结构: layer3.*.bn*.BN.* -> layer3.*.bn*.*
-            # 例如: layer3.0.bn1.BN.weight -> layer3.0.bn1.weight
-            if '.BN.' in key:
-                target_key = key.replace('.BN.', '.')
-            # 跳过IN部分
-            elif '.IN.' in key:
-                continue
-            
-            # 尝试加载参数
-            if target_key in model_dict:
-                try:
-                    if model_dict[target_key].shape == param_dict[key].shape:
-                        model_dict[target_key].copy_(param_dict[key])
-                        loaded_count += 1
-                except Exception as e:
-                    print(f"Failed to load {key} -> {target_key}: {e}")
-                    continue
-        
-        print(f"ResNet_agg loaded {loaded_count} parameters from pretrained model")
+        modelW = torch.load(model_path)
+        curName = []
+        for i in modelW.keys():
+            curName.append(i)
+        tarNames = set()
 
+        for name in modelW.keys():
+            # print(name)
+            if name.startswith("module"):
+                tarNames.add(".".join(name.split(".")[1:]))
+            else:
+                tarNames.add(name)
+        
+        for name_t, param_t in model_dict.items():
+            
+            name_t_oral = name_t  # conv1.weight; bn1_1.weight; layer1_0.conv1.weight; layer1_0.bn1_1.weight; layer1_0.bn1_1.running_mean; layer1_0.downsample.2.weight; layer1_0.downsample.2.running_var
+
+    # conv1.weight; bn11.weight; layer10.conv1.weight; layer10.bn11.weight; layer10.bn11.running_mean; layer10.downsample.2.weight; layer10.downsample.2.running_var
+
+            if 'layer' in name_t:
+                if 'bn' in name_t:
+                    name_t = name_t
+                elif 'downsample' in name_t:
+                    name_t = name_t
+                    if '2.weight' in name_t or '3.weight' in name_t or '4.weight' in name_t or '5.weight' in name_t or '2.bias' in name_t or '3.bias' in name_t or '4.bias' in name_t  or '5.bias' in name_t or '2.running' in name_t or '3.running' in name_t or '4.running' in name_t or '5.running' in name_t:
+                        name_t = name_t.split('downsample')[0] + 'downsample.1.' + name_t.split('.')[-1]
+
+            elif 'bn11' in name_t or 'bn12' in name_t or 'bn13' in name_t or 'bn14' in name_t:
+                name_t = name_t.split('.')[0][:-1] + '.' + name_t.split('.')[-1]
+
+            module_name_t = 'module.' + name_t
+
+            if name_t in modelW:
+                param = modelW[name_t]
+                set_param(model, name_t_oral, param)
+            elif module_name_t in modelW:
+                param = modelW['module.' + name_t]
+                set_param(model, name_t_oral, param)
+            else:
+                if 'num_batches_tracked' not in name_t_oral and 'mean_in' not in name_t_oral and 'var_in' not in name_t_oral:
+                    print(name_t_oral, name_t)
+                continue
     def random_init(self):
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
@@ -826,3 +855,23 @@ def loss_inv(D, F_inv, labels, feat_transform=None):
     loss = - max_log_p_cs.mean()
     return loss
 
+def set_param(curr_mod, name, param):
+    if '.' in name:
+        n = name.split('.')
+        module_name = n[0]
+        rest = '.'.join(n[1:])
+        for name, mod in curr_mod.named_children():
+            if module_name == name:
+                set_param(mod, rest, param)
+                break
+    else:
+        if name == 'weight':
+            curr_mod.weight.data = param
+        elif name == 'bias':
+            curr_mod.bias.data = param
+        elif name == 'running_mean':
+            curr_mod.running_mean.data = param
+        elif name == 'running_var':
+            curr_mod.running_var.data = param
+        else:
+            pdb.set_trace()
