@@ -13,6 +13,13 @@ INPUT:
   PROB: 0.5 # random horizontal flip
   RE_PROB: 0.0 # ⭐ META论文: REA ENABLED: False ⭐
   PADDING: 10
+  # ⭐ META原始: Color Jitter 开启 ⭐
+  CJ_ENABLED: True
+  CJ_PROB: 0.5
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_SATURATION: 0.0
+  CJ_HUE: 0.0
 
 DATASETS:
   # Multi-domain training: MSMT17 + CUHK-SYSU + CUHK03, test on Market1501
@@ -28,7 +35,7 @@ SOLVER:
   # ============ META原始优化器配置 (SGD + CosineAnnealingLR) ============
   OPTIMIZER_NAME: 'SGD'
   MAX_EPOCHS: 120  # ⭐ META原始120 epochs
-  BASE_LR: 0.01  # ⭐ META: 0.04 for 4GPU, 线性缩放 0.04*(64/256)=0.01 for 1GPU
+  BASE_LR: 0.08  # ⭐ META原始0.04(batch64)，线性缩放到batch128 → 0.08
   MOMENTUM: 0.9
   NESTEROV: True
 
@@ -53,7 +60,7 @@ SOLVER:
   BIAS_LR_FACTOR: 1
   WEIGHT_DECAY: 0.0005
   WEIGHT_DECAY_BIAS: 0.0  # META原始对bias不加weight decay
-  IMS_PER_BATCH: 128  # ⭐ META原始: 64 for 1GPU
+  IMS_PER_BATCH: 128  # batch_size=128，LR已线性缩放到0.08
 
   # ============ META原始 LR 调度 (CosineAnnealingLR) ============
   LR_SCHEDULER: 'CosineAnnealingLR'  # ⭐ META原始用Cosine

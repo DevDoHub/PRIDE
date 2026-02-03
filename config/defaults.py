@@ -67,6 +67,13 @@ _C.INPUT.PIXEL_MEAN = [0.485, 0.456, 0.406]
 _C.INPUT.PIXEL_STD = [0.229, 0.224, 0.225]
 # Value of padding size
 _C.INPUT.PADDING = 10
+# Color Jitter augmentation (META uses this)
+_C.INPUT.CJ_ENABLED = False
+_C.INPUT.CJ_PROB = 0.5
+_C.INPUT.CJ_BRIGHTNESS = 0.15
+_C.INPUT.CJ_CONTRAST = 0.1
+_C.INPUT.CJ_SATURATION = 0.0
+_C.INPUT.CJ_HUE = 0.0
 
 # -----------------------------------------------------------------------------
 # Dataset
