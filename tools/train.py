@@ -7,11 +7,14 @@
 import argparse
 import os
 import sys
-import torch
 
-from torch.backends import cudnn
-
+# ⭐ 必须在所有项目模块import之前添加项目根目录到路径
 sys.path.append('.')
+
+import torch
+import collections
+from torch.backends import cudnn
+from modeling.memory import MemoryBank
 from config import cfg
 from data import make_data_loader
 from engine.trainer import do_train, do_train_with_center
@@ -20,7 +23,7 @@ from layers import make_loss, make_loss_with_center
 from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR, WarmupCosineAnnealingLR
 
 from utils.logger import setup_logger
-
+from collections import OrderedDict
 
 def make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch=0):
     """Create learning rate scheduler based on config
@@ -64,14 +67,61 @@ def make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch=0):
     
     return scheduler
 
+def extract_features(model, data_loader, print_freq=50):
+    model.eval()
+
+
+    features = OrderedDict()
+    labels = OrderedDict()
+
+    with torch.no_grad():
+
+        print("feature extraction ...")
+        for i, (imgs, pids, camids, fnames) in enumerate(data_loader):
+            if (i + 1) % print_freq == 0:
+                print("Extracting features: [{}/{}]".format(i + 1, len(data_loader)))
+            imgs = imgs.cuda()
+            B = imgs.size(0)
+            domain = torch.zeros(B, dtype=torch.long, device=imgs.device)
+            outputs = model(imgs, domain, is_train=False)
+            # 对特征进行L2归一化
+            outputs = torch.nn.functional.normalize(outputs, p=2, dim=1)
+            for fname, output, pid in zip(fnames, outputs, pids):#fnames是path
+                features[fname] = output
+                labels[fname] = pid
+
+    return features, labels
 
 def train(cfg):
     # prepare dataset
-    train_loader, val_loader, num_query, num_classes, num_domains, domain_num_classes = make_data_loader(cfg)
+    train_loader, memory_loader, val_loader, dataset, num_query, num_classes, num_domains, domain_num_classes = make_data_loader(cfg)
+
     num_iters_per_epoch = len(train_loader)
+
+    memory_bank = MemoryBank(2048, num_classes).cuda()
+
 
     # prepare model
     model = build_model(cfg, num_classes, num_domains=num_domains, domain_num_classes=domain_num_classes)
+    
+    # ⭐ 必须先把模型移到GPU，然后再提取特征
+    if torch.cuda.is_available():
+        model = model.cuda()
+
+    features, _ = extract_features(model, memory_loader, print_freq=3)
+    features_dict = collections.defaultdict(list)
+    domain_labels = collections.defaultdict(list)
+
+    for f, _, pid, _, domain in sorted(dataset.train):
+        features_dict[pid].append(features[f].unsqueeze(0))
+        domain_labels[pid].append(domain)
+    centroids = [torch.cat(features_dict[pid],0).mean(0) for pid in sorted(features_dict.keys())]#把每个身份的所有样本特征取平均，得到每个身份的中心向量（用于 memory bank / 类中心初始化）。
+    centroids = torch.stack(centroids, 0)
+    centroids = torch.nn.functional.normalize(centroids, dim=1)# 每一行做 L2 归一化，使每个中心向量的范数为 1
+    memory_bank.features = centroids.cuda()
+    models_domain_labels = [domain_labels[pid][0] for pid in sorted(domain_labels.keys())]
+    memory_bank.labels = torch.tensor(models_domain_labels, dtype=torch.long).cuda()
+
 
     if cfg.MODEL.IF_WITH_CENTER == 'no':
         print('Train without center loss, the loss type is', cfg.MODEL.METRIC_LOSS_TYPE)
@@ -140,6 +190,7 @@ def train(cfg):
             center_criterion,
             train_loader,
             val_loader,
+            memory_bank,
             optimizer,
             optimizer_center,
             scheduler,

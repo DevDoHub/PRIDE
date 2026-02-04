@@ -5,6 +5,7 @@
 """
 
 from .baseline import Baseline
+from .memory import MemoryBank
 
 
 def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):

@@ -461,13 +461,16 @@ class Baseline(nn.Module):
             # ⭐⭐⭐ 关键修复：返回BN前的特征用于triplet loss ⭐⭐⭐
             # META原始配置: NECK_FEAT: before
             # 意味着triplet loss应该使用BN前的特征
+            memory_features = torch.cat((feat_final, feat_agg), dim=-1)
+            
             return {
                 'score_expert': score_expert,
                 'score_final': score_final,
                 'score_agg': score_agg,
                 'feat_expert': feat_expert,              # BN后，用于分类loss
                 'feat_final': feat_final,                # BN后，用于分类
-                'feat_agg': feat_agg,                    # BN后，用于分类loss
+                'feat_agg': feat_agg,    
+                'memory_features': memory_features,                # BN后，用于分类loss
                 'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
@@ -545,6 +548,7 @@ class Baseline(nn.Module):
             # 
             # neck_feat 配置只影响训练时的 loss 计算，不影响推理时的特征
             features = torch.cat((feat_final, feat_agg), dim=-1)
+            features = F.normalize(features)
             return features
     
     def _calculate_emd_distance_training(self, expert_id):

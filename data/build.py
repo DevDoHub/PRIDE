@@ -6,7 +6,7 @@
 
 from torch.utils.data import DataLoader
 
-from .collate_batch import train_collate_fn, train_collate_fn_with_domain, val_collate_fn
+from .collate_batch import train_collate_fn, train_collate_fn_with_domain, val_collate_fn, memory_collate_fn
 from .datasets import init_dataset, ImageDataset
 from .samplers import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid, MetaDomainSampler
 from .transforms import build_transforms
@@ -14,6 +14,7 @@ from .transforms import build_transforms
 
 def make_data_loader(cfg):
     train_transforms = build_transforms(cfg, is_train=True)
+    memory_transforms = build_transforms(cfg, is_train=False)
     val_transforms = build_transforms(cfg, is_train=False)
     num_workers = cfg.DATALOADER.NUM_WORKERS
     if len(cfg.DATASETS.NAMES) == 1:
@@ -35,6 +36,7 @@ def make_data_loader(cfg):
     except Exception:
         num_domains = 1
     train_set = ImageDataset(dataset.train, train_transforms)
+    memory_set = ImageDataset(dataset.train, memory_transforms)    
 
     # 根据是否使用 center（也就是 MMC 配置），选择是否返回 domain_label
     if cfg.MODEL.IF_WITH_CENTER == 'yes':
@@ -67,7 +69,10 @@ def make_data_loader(cfg):
             num_workers=num_workers, collate_fn=collate,
             pin_memory=False, persistent_workers=False if num_workers > 0 else False
         )
-
+    memory_loader = DataLoader(
+        memory_set, batch_size=cfg.TEST.IMS_PER_BATCH, shuffle=False, num_workers=num_workers,
+        collate_fn=memory_collate_fn, pin_memory=False, persistent_workers=False if num_workers > 0 else False
+    )
     val_set = ImageDataset(dataset.query + dataset.gallery, val_transforms)
     val_loader = DataLoader(
         val_set, batch_size=cfg.TEST.IMS_PER_BATCH, shuffle=False, num_workers=num_workers,
@@ -77,4 +82,4 @@ def make_data_loader(cfg):
     # Get domain-specific class numbers for META experts
     domain_num_classes = getattr(dataset, 'domain_num_classes', None)
     
-    return train_loader, val_loader, len(dataset.query), num_classes, num_domains, domain_num_classes
+    return train_loader, memory_loader, val_loader, dataset, len(dataset.query), num_classes, num_domains, domain_num_classes

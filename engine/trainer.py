@@ -11,7 +11,7 @@ import torch.nn as nn
 from ignite.engine import Engine, Events
 from ignite.handlers import ModelCheckpoint, Timer
 from ignite.metrics import RunningAverage
-
+# from modeling.memory import MemoryBank
 from utils.reid_metric import R1_mAP
 
 global ITER
@@ -98,7 +98,7 @@ def create_supervised_trainer(model, optimizer, loss_fn,
     return Engine(_update)
 
 
-def create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, cetner_loss_weight,
+def create_supervised_trainer_with_center(model, center_criterion, memory_bank, optimizer, optimizer_center, loss_fn, cetner_loss_weight,
                               device=None, use_fp16=False, freeze_backbone_iters=500):
     """
     Factory function for creating a trainer for supervised models
@@ -203,6 +203,7 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         feat_expert = output_dict['feat_expert']
         feat_final = output_dict['feat_final']
         feat_agg = output_dict['feat_agg']
+        memory_features = output_dict.get('memory_features')
         # ⭐⭐⭐ 关键修复：提取BN前的特征用于triplet loss和metric loss ⭐⭐⭐
         # META原始配置: NECK_FEAT: before
         # triplet loss必须使用BN前的特征，否则会因为特征被归一化而导致loss接近0
@@ -213,7 +214,7 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         # Calculate loss
         # ⭐ 传入before_bn特征用于triplet loss和metric loss
         loss = loss_fn(score_expert, score_final, score_agg, 
-                      feat_expert, feat_final, feat_agg,
+                      feat_expert, feat_final, feat_agg, memory_features, memory_bank, 
                       target, target_agg, domain_label,
                       feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn)
         
@@ -246,6 +247,10 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
                     param.grad.data *= (1. / cetner_loss_weight)
                     torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
             optimizer_center.step()
+        
+        # ⭐ Memory bank更新必须在backward之后，避免inplace操作破坏计算图
+        with torch.no_grad():
+            memory_bank.momentum_update(memory_features, target_agg)
 
         # compute acc
         acc = (score_agg.max(1)[1] == target_agg).float().mean()
@@ -374,6 +379,7 @@ def do_train_with_center(
         center_criterion,
         train_loader,
         val_loader,
+        memory_bank,    
         optimizer,
         optimizer_center,
         scheduler,
@@ -391,11 +397,12 @@ def do_train_with_center(
     logger = logging.getLogger("reid_baseline.train")
     logger.info("Start training")
     
+    
     # Enable mixed precision training with Apex if specified in config
     use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
     # ⭐ META关键: Backbone Freeze Warmup
     freeze_backbone_iters = cfg.SOLVER.FREEZE_BACKBONE_ITERS if hasattr(cfg.SOLVER, 'FREEZE_BACKBONE_ITERS') else 500
-    trainer = create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, 
+    trainer = create_supervised_trainer_with_center(model, center_criterion, memory_bank, optimizer, optimizer_center, loss_fn, 
                                                      cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device, use_fp16=use_fp16,
                                                      freeze_backbone_iters=freeze_backbone_iters)
     evaluator = create_supervised_evaluator(model, metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)}, device=device)
@@ -417,6 +424,14 @@ def do_train_with_center(
     @trainer.on(Events.STARTED)
     def start_training(engine):
         engine.state.epoch = start_epoch
+        # 在训练开始前评估一次
+        # logger.info("Running initial validation before training...")
+        # evaluator.run(val_loader)
+        # cmc, mAP = evaluator.state.metrics['r1_mAP']
+        # logger.info("Initial Validation Results - Epoch: 0")
+        # logger.info("mAP: {:.1%}".format(mAP))
+        # for r in [1, 5, 10]:
+        #     logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
 
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_training_loss(engine):

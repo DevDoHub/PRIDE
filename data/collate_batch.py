@@ -45,9 +45,9 @@ def train_collate_fn_with_domain(batch):
                 domain_labels.append(0)
         pids_agg = pids  # No separate global PIDs
     
-    elif len(first) == 5:
-        # New format: (img, pid_original, pid_global, camid, domain)
-        imgs, pids, pids_agg, _, domain_labels = zip(*batch)
+    elif len(first) == 6:
+        # New format: (img, pid_original, pid_global, camid, domain, img_path)
+        imgs, pids, pids_agg, _, domain_labels, img_path = zip(*batch)
     
     else:
         raise ValueError(f"Unexpected batch element length: {len(first)}")
@@ -67,5 +67,16 @@ def val_collate_fn(batch):
     if len(first) == 4:
         imgs, pids, camids, _ = zip(*batch)
     else:
-        imgs, pids, _, camids, domain = zip(*batch)
+        imgs, pids, _, camids, domain, img_path = zip(*batch)
     return torch.stack(imgs, dim=0), pids, camids
+
+def memory_collate_fn(batch):
+    # Support optional domain element in dataset items
+    # ImageDataset returns: (img, pid, camid, img_path) for 4-tuple
+    #                   or: (img, pid, pid_agg, camid, domain) for 5-tuple
+    first = batch[0]
+    if len(first) == 4:
+        imgs, pids, camids, _ = zip(*batch)
+    else:
+        imgs, pids, pids_agg, camids, domain, img_path = zip(*batch)
+    return torch.stack(imgs, dim=0), pids_agg, camids, img_path

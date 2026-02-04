@@ -1,0 +1,1278 @@
+2026-02-04 04:55:04,167 reid_baseline INFO: Using 1 GPUS
+2026-02-04 04:55:04,167 reid_baseline INFO: Namespace(config_file='configs/meta_multi_expert.yml', opts=['MODEL.DEVICE_ID', "('0')", 'DATASETS.NAMES', "('msmt17_cuhksysu_cuhk03_market1501')", 'OUTPUT_DIR', './logs/meta_multi_expert-20260204-1255/'])
+2026-02-04 04:55:04,167 reid_baseline INFO: Loaded configuration file configs/meta_multi_expert.yml
+2026-02-04 04:55:04,167 reid_baseline INFO: 
+MODEL:
+  PRETRAIN_CHOICE: 'imagenet'
+  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'
+  METRIC_LOSS_TYPE: 'triplet_center'
+  IF_LABELSMOOTH: 'on'
+  IF_WITH_CENTER: 'yes'
+  NAME: 'resnet50'  # META 原始代码用的是普通 ResNet50 (WITH_IBN: False)
+  NUM_EXPERTS: 3  # Number of expert networks
+
+INPUT:
+  SIZE_TRAIN: [256, 128]  # META original resolution
+  SIZE_TEST: [256, 128]
+  PROB: 0.5 # random horizontal flip
+  RE_PROB: 0.0 # ⭐ META论文: REA ENABLED: False ⭐
+  PADDING: 10
+  # ⭐ META原始: Color Jitter 开启 ⭐
+  CJ_ENABLED: True
+  CJ_PROB: 0.5
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_SATURATION: 0.0
+  CJ_HUE: 0.0
+
+DATASETS:
+  # Multi-domain training: MSMT17 + CUHK-SYSU + CUHK03, test on Market1501
+  NAMES: ('msmt17_cuhksysu_cuhk03_market1501')
+  NUM_DOMAINS: 3
+
+DATALOADER:
+  SAMPLER: 'softmax_triplet'
+  NUM_INSTANCE: 4  # Each person has 4 instances
+  NUM_WORKERS: 8
+
+SOLVER:
+  # ============ META原始优化器配置 (SGD + CosineAnnealingLR) ============
+  OPTIMIZER_NAME: 'SGD'
+  MAX_EPOCHS: 120  # ⭐ META原始120 epochs
+  BASE_LR: 0.08  # ⭐ META原始0.04(batch64)，线性缩放到batch128 → 0.08
+  MOMENTUM: 0.9
+  NESTEROV: True
+
+  CLUSTER_MARGIN: 0.3
+
+  CENTER_LR: 0.5
+  CENTER_LOSS_WEIGHT: 0.0005
+
+  # META-specific loss weights
+  META_LOSS_WEIGHT: 1.0  # Weight for metric loss in META
+  EMD_LOSS_WEIGHT: 0.1   # Weight for EMD-based aggregation
+
+  # Mixed Precision Training (PyTorch native AMP)
+  FP16_ENABLED: True  # Enable PyTorch AMP for memory savings
+
+  RANGE_K: 2
+  RANGE_MARGIN: 0.3
+  RANGE_ALPHA: 0
+  RANGE_BETA: 1
+  RANGE_LOSS_WEIGHT: 1
+
+  BIAS_LR_FACTOR: 1
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0  # META原始对bias不加weight decay
+  IMS_PER_BATCH: 128  # batch_size=128，LR已线性缩放到0.08
+
+  # ============ META原始 LR 调度 (CosineAnnealingLR) ============
+  LR_SCHEDULER: 'CosineAnnealingLR'  # ⭐ META原始用Cosine
+  STEPS: [40, 70]  # 用于WarmupMultiStepLR fallback
+  GAMMA: 0.1
+  ETA_MIN_LR: 0.00004  # Cosine最低学习率
+
+  WARMUP_FACTOR: 0.1  # META原始warmup factor
+  WARMUP_ITERS: 500  # ⭐ META原始500 iters warmup (per-iteration调用)
+  WARMUP_METHOD: 'linear'
+  
+  # ⭐ META关键: Backbone Freeze Warmup ⭐
+  # 在前500个iteration冻结backbone，防止早期训练时backbone被大梯度破坏
+  FREEZE_BACKBONE_ITERS: 500  # 保持 backbone freeze
+
+  CHECKPOINT_PERIOD: 10
+  LOG_PERIOD: 20
+  EVAL_PERIOD: 10
+
+TEST:
+  IMS_PER_BATCH: 128
+  RE_RANKING: 'no'
+  WEIGHT: "path"
+  NECK_FEAT: 'before'  # ⭐ META原始配置：使用BN前特征进行测试
+  FEAT_NORM: 'yes'
+
+OUTPUT_DIR: "/root/reid-strong-baseline/logs/meta_multi_expert"
+
+2026-02-04 04:55:04,167 reid_baseline INFO: Running with config:
+DATALOADER:
+  NUM_INSTANCE: 4
+  NUM_WORKERS: 8
+  SAMPLER: softmax_triplet
+DATASETS:
+  NAMES: msmt17_cuhksysu_cuhk03_market1501
+  NUM_DOMAINS: 3
+  ROOT_DIR: ./data
+INPUT:
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_ENABLED: True
+  CJ_HUE: 0.0
+  CJ_PROB: 0.5
+  CJ_SATURATION: 0.0
+  PADDING: 10
+  PIXEL_MEAN: [0.485, 0.456, 0.406]
+  PIXEL_STD: [0.229, 0.224, 0.225]
+  PROB: 0.5
+  RE_PROB: 0.0
+  SIZE_TEST: [256, 128]
+  SIZE_TRAIN: [256, 128]
+MODEL:
+  DEVICE: cuda
+  DEVICE_ID: 0
+  IF_LABELSMOOTH: on
+  IF_WITH_CENTER: yes
+  LAST_STRIDE: 1
+  METRIC_LOSS_TYPE: triplet_center
+  NAME: resnet50
+  NECK: bnneck
+  NUM_DOMAINS: 2
+  NUM_EXPERTS: 3
+  PRETRAIN_CHOICE: imagenet
+  PRETRAIN_PATH: /root/.torch/models/resnet50-19c8e357.pth
+OUTPUT_DIR: ./logs/meta_multi_expert-20260204-1255/
+SOLVER:
+  BASE_LR: 0.08
+  BIAS_LR_FACTOR: 1
+  CENTER_LOSS_WEIGHT: 0.0005
+  CENTER_LR: 0.5
+  CHECKPOINT_PERIOD: 10
+  CLUSTER_MARGIN: 0.3
+  EMD_LOSS_WEIGHT: 0.1
+  ETA_MIN_LR: 4e-05
+  EVAL_PERIOD: 10
+  FP16_ENABLED: True
+  FREEZE_BACKBONE_ITERS: 500
+  GAMMA: 0.1
+  HEADS_LR_FACTOR: 1.0
+  IMS_PER_BATCH: 128
+  LOG_PERIOD: 20
+  LR_SCHEDULER: CosineAnnealingLR
+  MARGIN: 0.3
+  MAX_EPOCHS: 120
+  META_LOSS_WEIGHT: 1.0
+  MOMENTUM: 0.9
+  NESTEROV: True
+  OPTIMIZER_NAME: SGD
+  RANGE_ALPHA: 0
+  RANGE_BETA: 1
+  RANGE_K: 2
+  RANGE_LOSS_WEIGHT: 1
+  RANGE_MARGIN: 0.3
+  STEPS: (40, 70)
+  WARMUP_FACTOR: 0.1
+  WARMUP_ITERS: 500
+  WARMUP_METHOD: linear
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0
+TEST:
+  FEAT_NORM: yes
+  IMS_PER_BATCH: 128
+  NECK_FEAT: before
+  RE_RANKING: no
+  WEIGHT: path
+2026-02-04 04:58:26,655 reid_baseline.train INFO: Start training
+2026-02-04 04:58:26,660 reid_baseline.train INFO: ✅ Using PyTorch native AMP for mixed precision training
+2026-02-04 04:58:26,660 reid_baseline.train INFO: ✅ Backbone will be frozen for first 500 iterations (META warmup)
+2026-02-04 04:58:28,252 reid_baseline.train INFO: 🔒 Backbone FROZEN for warmup (iter 1-500)
+2026-02-04 04:58:41,012 reid_baseline.train INFO: Epoch[1] Iteration[20/1116] Loss: 23.381, Acc: 0.000, Base Lr: 1.09e-02
+2026-02-04 04:58:53,009 reid_baseline.train INFO: Epoch[1] Iteration[40/1116] Loss: 21.103, Acc: 0.000, Base Lr: 1.38e-02
+2026-02-04 04:59:05,016 reid_baseline.train INFO: Epoch[1] Iteration[60/1116] Loss: 19.440, Acc: 0.000, Base Lr: 1.66e-02
+2026-02-04 04:59:17,015 reid_baseline.train INFO: Epoch[1] Iteration[80/1116] Loss: 18.266, Acc: 0.001, Base Lr: 1.95e-02
+2026-02-04 04:59:28,774 reid_baseline.debug INFO: 
+[Loss Debug] iter=100, domain=0:
+2026-02-04 04:59:28,774 reid_baseline.debug INFO:   loss_cls_expert=6.9520, loss_triplet_expert=17.4623
+2026-02-04 04:59:28,774 reid_baseline.debug INFO:   loss_center=2.0164, loss_metric_F_final=0.0000
+2026-02-04 04:59:28,774 reid_baseline.debug INFO:   loss_cls_agg=9.5301, loss_triplet_agg=2.2327
+2026-02-04 04:59:28,774 reid_baseline.debug INFO:   loss_domain=-3.3081 (used=-3.3081), loss_uniform=-3.7218 (used=-3.7218)
+2026-02-04 04:59:28,774 reid_baseline.debug INFO:   total_loss=31.1635
+
+2026-02-04 04:59:28,901 reid_baseline.train INFO: Epoch[1] Iteration[100/1116] Loss: 17.696, Acc: 0.002, Base Lr: 2.24e-02
+2026-02-04 04:59:40,909 reid_baseline.train INFO: Epoch[1] Iteration[120/1116] Loss: 16.917, Acc: 0.002, Base Lr: 2.53e-02
+2026-02-04 04:59:52,912 reid_baseline.train INFO: Epoch[1] Iteration[140/1116] Loss: 16.389, Acc: 0.002, Base Lr: 2.82e-02
+2026-02-04 05:00:04,806 reid_baseline.train INFO: Epoch[1] Iteration[160/1116] Loss: 16.242, Acc: 0.003, Base Lr: 3.10e-02
+2026-02-04 05:00:16,817 reid_baseline.train INFO: Epoch[1] Iteration[180/1116] Loss: 15.797, Acc: 0.004, Base Lr: 3.39e-02
+2026-02-04 05:00:28,645 reid_baseline.debug INFO: 
+[Loss Debug] iter=200, domain=1:
+2026-02-04 05:00:28,645 reid_baseline.debug INFO:   loss_cls_expert=9.3905, loss_triplet_expert=0.8031
+2026-02-04 05:00:28,645 reid_baseline.debug INFO:   loss_center=1.9935, loss_metric_F_final=1.1134
+2026-02-04 05:00:28,645 reid_baseline.debug INFO:   loss_cls_agg=9.5306, loss_triplet_agg=0.4540
+2026-02-04 05:00:28,645 reid_baseline.debug INFO:   loss_domain=-3.1718 (used=-3.1718), loss_uniform=-3.9460 (used=-3.9460)
+2026-02-04 05:00:28,645 reid_baseline.debug INFO:   total_loss=16.1674
+
+2026-02-04 05:00:28,828 reid_baseline.train INFO: Epoch[1] Iteration[200/1116] Loss: 15.558, Acc: 0.004, Base Lr: 3.68e-02
+2026-02-04 05:00:40,714 reid_baseline.train INFO: Epoch[1] Iteration[220/1116] Loss: 15.526, Acc: 0.004, Base Lr: 3.97e-02
+2026-02-04 05:00:52,716 reid_baseline.train INFO: Epoch[1] Iteration[240/1116] Loss: 15.170, Acc: 0.009, Base Lr: 4.26e-02
+2026-02-04 05:01:04,719 reid_baseline.train INFO: Epoch[1] Iteration[260/1116] Loss: 14.920, Acc: 0.010, Base Lr: 4.54e-02
+2026-02-04 05:01:16,711 reid_baseline.train INFO: Epoch[1] Iteration[280/1116] Loss: 14.695, Acc: 0.009, Base Lr: 4.83e-02
+2026-02-04 05:01:28,523 reid_baseline.debug INFO: 
+[Loss Debug] iter=300, domain=2:
+2026-02-04 05:01:28,523 reid_baseline.debug INFO:   loss_cls_expert=5.2613, loss_triplet_expert=1.7599
+2026-02-04 05:01:28,523 reid_baseline.debug INFO:   loss_center=1.8426, loss_metric_F_final=0.8884
+2026-02-04 05:01:28,524 reid_baseline.debug INFO:   loss_cls_agg=8.9503, loss_triplet_agg=0.5424
+2026-02-04 05:01:28,524 reid_baseline.debug INFO:   loss_domain=-3.2821 (used=-3.2821), loss_uniform=-3.9754 (used=-3.9754)
+2026-02-04 05:01:28,524 reid_baseline.debug INFO:   total_loss=11.9874
+
+2026-02-04 05:01:28,716 reid_baseline.train INFO: Epoch[1] Iteration[300/1116] Loss: 14.560, Acc: 0.009, Base Lr: 5.12e-02
+2026-02-04 05:01:40,710 reid_baseline.train INFO: Epoch[1] Iteration[320/1116] Loss: 14.375, Acc: 0.015, Base Lr: 5.41e-02
+2026-02-04 05:01:52,706 reid_baseline.train INFO: Epoch[1] Iteration[340/1116] Loss: 14.040, Acc: 0.018, Base Lr: 5.70e-02
+2026-02-04 05:02:04,820 reid_baseline.train INFO: Epoch[1] Iteration[360/1116] Loss: 13.911, Acc: 0.016, Base Lr: 5.98e-02
+2026-02-04 05:02:16,811 reid_baseline.train INFO: Epoch[1] Iteration[380/1116] Loss: 13.886, Acc: 0.013, Base Lr: 6.27e-02
+2026-02-04 05:02:28,420 reid_baseline.debug INFO: 
+[Loss Debug] iter=400, domain=0:
+2026-02-04 05:02:28,420 reid_baseline.debug INFO:   loss_cls_expert=5.7370, loss_triplet_expert=1.5625
+2026-02-04 05:02:28,420 reid_baseline.debug INFO:   loss_center=1.7681, loss_metric_F_final=1.2818
+2026-02-04 05:02:28,420 reid_baseline.debug INFO:   loss_cls_agg=8.8797, loss_triplet_agg=0.5564
+2026-02-04 05:02:28,420 reid_baseline.debug INFO:   loss_domain=-3.1022 (used=-3.1022), loss_uniform=-3.9714 (used=-3.9714)
+2026-02-04 05:02:28,420 reid_baseline.debug INFO:   total_loss=12.7119
+
+2026-02-04 05:02:28,616 reid_baseline.train INFO: Epoch[1] Iteration[400/1116] Loss: 13.864, Acc: 0.018, Base Lr: 6.56e-02
+2026-02-04 05:02:40,606 reid_baseline.train INFO: Epoch[1] Iteration[420/1116] Loss: 13.604, Acc: 0.020, Base Lr: 6.85e-02
+2026-02-04 05:02:52,617 reid_baseline.train INFO: Epoch[1] Iteration[440/1116] Loss: 13.437, Acc: 0.019, Base Lr: 7.14e-02
+2026-02-04 05:03:04,512 reid_baseline.train INFO: Epoch[1] Iteration[460/1116] Loss: 13.635, Acc: 0.017, Base Lr: 7.42e-02
+2026-02-04 05:03:16,512 reid_baseline.train INFO: Epoch[1] Iteration[480/1116] Loss: 13.216, Acc: 0.027, Base Lr: 7.71e-02
+2026-02-04 05:03:28,328 reid_baseline.debug INFO: 
+[Loss Debug] iter=500, domain=1:
+2026-02-04 05:03:28,328 reid_baseline.debug INFO:   loss_cls_expert=9.4375, loss_triplet_expert=0.3280
+2026-02-04 05:03:28,328 reid_baseline.debug INFO:   loss_center=1.8144, loss_metric_F_final=1.7938
+2026-02-04 05:03:28,328 reid_baseline.debug INFO:   loss_cls_agg=9.6517, loss_triplet_agg=0.4607
+2026-02-04 05:03:28,328 reid_baseline.debug INFO:   loss_domain=-3.0874 (used=-3.0874), loss_uniform=-3.9453 (used=-3.9453)
+2026-02-04 05:03:28,329 reid_baseline.debug INFO:   total_loss=16.4533
+
+2026-02-04 05:03:28,511 reid_baseline.train INFO: Epoch[1] Iteration[500/1116] Loss: 13.043, Acc: 0.026, Base Lr: 8.00e-02
+2026-02-04 05:03:28,532 reid_baseline.train INFO: 🔓 Backbone UNFROZEN at iter 501)
+2026-02-04 05:03:45,373 reid_baseline.train INFO: Epoch[1] Iteration[520/1116] Loss: 13.466, Acc: 0.017, Base Lr: 8.00e-02
+2026-02-04 05:04:01,533 reid_baseline.train INFO: Epoch[1] Iteration[540/1116] Loss: 13.547, Acc: 0.012, Base Lr: 8.00e-02
+2026-02-04 05:04:17,691 reid_baseline.train INFO: Epoch[1] Iteration[560/1116] Loss: 13.170, Acc: 0.010, Base Lr: 8.00e-02
+2026-02-04 05:04:33,871 reid_baseline.train INFO: Epoch[1] Iteration[580/1116] Loss: 12.515, Acc: 0.008, Base Lr: 8.00e-02
+2026-02-04 05:04:49,677 reid_baseline.debug INFO: 
+[Loss Debug] iter=600, domain=2:
+2026-02-04 05:04:49,677 reid_baseline.debug INFO:   loss_cls_expert=3.5215, loss_triplet_expert=0.3535
+2026-02-04 05:04:49,677 reid_baseline.debug INFO:   loss_center=1.5121, loss_metric_F_final=0.6112
+2026-02-04 05:04:49,678 reid_baseline.debug INFO:   loss_cls_agg=8.3310, loss_triplet_agg=0.3960
+2026-02-04 05:04:49,678 reid_baseline.debug INFO:   loss_domain=-3.2788 (used=-3.2788), loss_uniform=-3.9348 (used=-3.9348)
+2026-02-04 05:04:49,678 reid_baseline.debug INFO:   total_loss=7.5115
+
+2026-02-04 05:04:50,063 reid_baseline.train INFO: Epoch[1] Iteration[600/1116] Loss: 12.015, Acc: 0.005, Base Lr: 8.00e-02
+2026-02-04 05:05:05,991 reid_baseline.train INFO: Epoch[1] Iteration[620/1116] Loss: 12.074, Acc: 0.010, Base Lr: 8.00e-02
+2026-02-04 05:05:22,141 reid_baseline.train INFO: Epoch[1] Iteration[640/1116] Loss: 11.260, Acc: 0.016, Base Lr: 8.00e-02
+2026-02-04 05:05:38,287 reid_baseline.train INFO: Epoch[1] Iteration[660/1116] Loss: 10.944, Acc: 0.014, Base Lr: 8.00e-02
+2026-02-04 05:05:54,429 reid_baseline.train INFO: Epoch[1] Iteration[680/1116] Loss: 10.862, Acc: 0.011, Base Lr: 8.00e-02
+2026-02-04 05:06:10,080 reid_baseline.debug INFO: 
+[Loss Debug] iter=700, domain=0:
+2026-02-04 05:06:10,081 reid_baseline.debug INFO:   loss_cls_expert=4.4012, loss_triplet_expert=0.4357
+2026-02-04 05:06:10,081 reid_baseline.debug INFO:   loss_center=1.4780, loss_metric_F_final=0.4746
+2026-02-04 05:06:10,081 reid_baseline.debug INFO:   loss_cls_agg=8.2992, loss_triplet_agg=0.3724
+2026-02-04 05:06:10,081 reid_baseline.debug INFO:   loss_domain=-3.1208 (used=-3.1208), loss_uniform=-3.9058 (used=-3.9058)
+2026-02-04 05:06:10,081 reid_baseline.debug INFO:   total_loss=8.4344
+
+2026-02-04 05:06:10,468 reid_baseline.train INFO: Epoch[1] Iteration[700/1116] Loss: 10.635, Acc: 0.028, Base Lr: 8.00e-02
+2026-02-04 05:06:26,637 reid_baseline.train INFO: Epoch[1] Iteration[720/1116] Loss: 10.116, Acc: 0.048, Base Lr: 8.00e-02
+2026-02-04 05:06:42,781 reid_baseline.train INFO: Epoch[1] Iteration[740/1116] Loss: 9.698, Acc: 0.049, Base Lr: 8.00e-02
+2026-02-04 05:06:58,941 reid_baseline.train INFO: Epoch[1] Iteration[760/1116] Loss: 9.304, Acc: 0.046, Base Lr: 8.00e-02
+2026-02-04 05:07:15,099 reid_baseline.train INFO: Epoch[1] Iteration[780/1116] Loss: 9.194, Acc: 0.078, Base Lr: 8.00e-02
+2026-02-04 05:07:30,894 reid_baseline.debug INFO: 
+[Loss Debug] iter=800, domain=1:
+2026-02-04 05:07:30,894 reid_baseline.debug INFO:   loss_cls_expert=9.4760, loss_triplet_expert=0.0813
+2026-02-04 05:07:30,894 reid_baseline.debug INFO:   loss_center=1.6171, loss_metric_F_final=1.2096
+2026-02-04 05:07:30,894 reid_baseline.debug INFO:   loss_cls_agg=9.6132, loss_triplet_agg=0.2064
+2026-02-04 05:07:30,894 reid_baseline.debug INFO:   loss_domain=-3.1515 (used=-3.1515), loss_uniform=-3.7999 (used=-3.7999)
+2026-02-04 05:07:30,894 reid_baseline.debug INFO:   total_loss=15.2521
+
+2026-02-04 05:07:31,282 reid_baseline.train INFO: Epoch[1] Iteration[800/1116] Loss: 8.934, Acc: 0.098, Base Lr: 8.00e-02
+2026-02-04 05:07:47,457 reid_baseline.train INFO: Epoch[1] Iteration[820/1116] Loss: 8.592, Acc: 0.117, Base Lr: 8.00e-02
+2026-02-04 05:08:03,619 reid_baseline.train INFO: Epoch[1] Iteration[840/1116] Loss: 8.250, Acc: 0.129, Base Lr: 8.00e-02
+2026-02-04 05:08:19,784 reid_baseline.train INFO: Epoch[1] Iteration[860/1116] Loss: 7.936, Acc: 0.182, Base Lr: 8.00e-02
+2026-02-04 05:08:36,014 reid_baseline.train INFO: Epoch[1] Iteration[880/1116] Loss: 7.524, Acc: 0.212, Base Lr: 8.00e-02
+2026-02-04 05:08:51,804 reid_baseline.debug INFO: 
+[Loss Debug] iter=900, domain=2:
+2026-02-04 05:08:51,804 reid_baseline.debug INFO:   loss_cls_expert=1.6352, loss_triplet_expert=0.1099
+2026-02-04 05:08:51,804 reid_baseline.debug INFO:   loss_center=1.1931, loss_metric_F_final=1.5962
+2026-02-04 05:08:51,804 reid_baseline.debug INFO:   loss_cls_agg=3.5068, loss_triplet_agg=0.2592
+2026-02-04 05:08:51,804 reid_baseline.debug INFO:   loss_domain=-2.9490 (used=-2.9490), loss_uniform=-3.8749 (used=-3.8749)
+2026-02-04 05:08:51,804 reid_baseline.debug INFO:   total_loss=1.4765
+
+2026-02-04 05:08:52,192 reid_baseline.train INFO: Epoch[1] Iteration[900/1116] Loss: 7.453, Acc: 0.224, Base Lr: 8.00e-02
+2026-02-04 05:09:08,392 reid_baseline.train INFO: Epoch[1] Iteration[920/1116] Loss: 7.605, Acc: 0.224, Base Lr: 8.00e-02
+2026-02-04 05:09:24,641 reid_baseline.train INFO: Epoch[1] Iteration[940/1116] Loss: 6.919, Acc: 0.298, Base Lr: 8.00e-02
+2026-02-04 05:09:40,839 reid_baseline.train INFO: Epoch[1] Iteration[960/1116] Loss: 6.687, Acc: 0.329, Base Lr: 8.00e-02
+2026-02-04 05:09:57,023 reid_baseline.train INFO: Epoch[1] Iteration[980/1116] Loss: 6.675, Acc: 0.339, Base Lr: 8.00e-02
+2026-02-04 05:10:12,809 reid_baseline.debug INFO: 
+[Loss Debug] iter=1000, domain=0:
+2026-02-04 05:10:12,809 reid_baseline.debug INFO:   loss_cls_expert=2.8099, loss_triplet_expert=0.4062
+2026-02-04 05:10:12,809 reid_baseline.debug INFO:   loss_center=1.2279, loss_metric_F_final=0.7019
+2026-02-04 05:10:12,809 reid_baseline.debug INFO:   loss_cls_agg=5.5492, loss_triplet_agg=0.3489
+2026-02-04 05:10:12,810 reid_baseline.debug INFO:   loss_domain=-3.0390 (used=-3.0390), loss_uniform=-3.9218 (used=-3.9218)
+2026-02-04 05:10:12,810 reid_baseline.debug INFO:   total_loss=4.0833
+
+2026-02-04 05:10:13,197 reid_baseline.train INFO: Epoch[1] Iteration[1000/1116] Loss: 6.472, Acc: 0.355, Base Lr: 8.00e-02
+2026-02-04 05:10:29,376 reid_baseline.train INFO: Epoch[1] Iteration[1020/1116] Loss: 6.480, Acc: 0.371, Base Lr: 8.00e-02
+2026-02-04 05:10:45,571 reid_baseline.train INFO: Epoch[1] Iteration[1040/1116] Loss: 6.258, Acc: 0.408, Base Lr: 8.00e-02
+2026-02-04 05:11:01,756 reid_baseline.train INFO: Epoch[1] Iteration[1060/1116] Loss: 5.952, Acc: 0.432, Base Lr: 8.00e-02
+2026-02-04 05:11:17,831 reid_baseline.train INFO: Epoch[1] Iteration[1080/1116] Loss: 6.156, Acc: 0.434, Base Lr: 8.00e-02
+2026-02-04 05:11:33,641 reid_baseline.debug INFO: 
+[Loss Debug] iter=1100, domain=1:
+2026-02-04 05:11:33,641 reid_baseline.debug INFO:   loss_cls_expert=9.4645, loss_triplet_expert=0.1570
+2026-02-04 05:11:33,641 reid_baseline.debug INFO:   loss_center=1.4660, loss_metric_F_final=0.7997
+2026-02-04 05:11:33,641 reid_baseline.debug INFO:   loss_cls_agg=9.5921, loss_triplet_agg=0.2603
+2026-02-04 05:11:33,641 reid_baseline.debug INFO:   loss_domain=-3.2292 (used=-3.2292), loss_uniform=-3.8334 (used=-3.8334)
+2026-02-04 05:11:33,641 reid_baseline.debug INFO:   total_loss=14.6769
+
+2026-02-04 05:11:34,028 reid_baseline.train INFO: Epoch[1] Iteration[1100/1116] Loss: 6.008, Acc: 0.442, Base Lr: 8.00e-02
+2026-02-04 05:11:47,152 reid_baseline.train INFO: Epoch 1 done. Time per batch: 779.082[s] Speed: 183.4[samples/s]
+2026-02-04 05:11:47,153 reid_baseline.train INFO: ----------
+2026-02-04 05:12:04,967 reid_baseline.train INFO: Epoch[2] Iteration[20/1116] Loss: 1.787, Acc: 0.701, Base Lr: 8.00e-02
+2026-02-04 05:12:21,119 reid_baseline.train INFO: Epoch[2] Iteration[40/1116] Loss: 2.486, Acc: 0.656, Base Lr: 8.00e-02
+2026-02-04 05:12:37,260 reid_baseline.train INFO: Epoch[2] Iteration[60/1116] Loss: 3.133, Acc: 0.613, Base Lr: 8.00e-02
+2026-02-04 05:12:53,439 reid_baseline.train INFO: Epoch[2] Iteration[80/1116] Loss: 3.682, Acc: 0.574, Base Lr: 8.00e-02
+2026-02-04 05:12:56,273 reid_baseline.debug INFO: 
+[Loss Debug] iter=1200, domain=2:
+2026-02-04 05:12:56,274 reid_baseline.debug INFO:   loss_cls_expert=1.2640, loss_triplet_expert=0.0384
+2026-02-04 05:12:56,274 reid_baseline.debug INFO:   loss_center=0.8983, loss_metric_F_final=1.4771
+2026-02-04 05:12:56,274 reid_baseline.debug INFO:   loss_cls_agg=1.5209, loss_triplet_agg=0.2009
+2026-02-04 05:12:56,274 reid_baseline.debug INFO:   loss_domain=-3.0404 (used=-3.0404), loss_uniform=-3.8666 (used=-3.8666)
+2026-02-04 05:12:56,274 reid_baseline.debug INFO:   total_loss=-1.5074
+
+2026-02-04 05:13:09,581 reid_baseline.train INFO: Epoch[2] Iteration[100/1116] Loss: 3.758, Acc: 0.573, Base Lr: 8.00e-02
+2026-02-04 05:13:25,692 reid_baseline.train INFO: Epoch[2] Iteration[120/1116] Loss: 3.859, Acc: 0.579, Base Lr: 8.00e-02
+2026-02-04 05:13:41,842 reid_baseline.train INFO: Epoch[2] Iteration[140/1116] Loss: 4.083, Acc: 0.562, Base Lr: 8.00e-02
+2026-02-04 05:13:57,856 reid_baseline.train INFO: Epoch[2] Iteration[160/1116] Loss: 4.318, Acc: 0.553, Base Lr: 8.00e-02
+2026-02-04 05:14:14,020 reid_baseline.train INFO: Epoch[2] Iteration[180/1116] Loss: 4.221, Acc: 0.557, Base Lr: 8.00e-02
+2026-02-04 05:14:16,858 reid_baseline.debug INFO: 
+[Loss Debug] iter=1300, domain=0:
+2026-02-04 05:14:16,858 reid_baseline.debug INFO:   loss_cls_expert=2.4167, loss_triplet_expert=0.3050
+2026-02-04 05:14:16,858 reid_baseline.debug INFO:   loss_center=1.0236, loss_metric_F_final=0.6999
+2026-02-04 05:14:16,858 reid_baseline.debug INFO:   loss_cls_agg=3.1713, loss_triplet_agg=0.2986
+2026-02-04 05:14:16,858 reid_baseline.debug INFO:   loss_domain=-2.9937 (used=-2.9937), loss_uniform=-3.8992 (used=-3.8992)
+2026-02-04 05:14:16,859 reid_baseline.debug INFO:   total_loss=1.0222
+
+2026-02-04 05:14:30,175 reid_baseline.train INFO: Epoch[2] Iteration[200/1116] Loss: 4.364, Acc: 0.545, Base Lr: 8.00e-02
+2026-02-04 05:14:46,337 reid_baseline.train INFO: Epoch[2] Iteration[220/1116] Loss: 4.015, Acc: 0.577, Base Lr: 8.00e-02
+2026-02-04 05:15:02,450 reid_baseline.train INFO: Epoch[2] Iteration[240/1116] Loss: 4.322, Acc: 0.567, Base Lr: 8.00e-02
+2026-02-04 05:15:18,679 reid_baseline.train INFO: Epoch[2] Iteration[260/1116] Loss: 4.259, Acc: 0.567, Base Lr: 8.00e-02
+2026-02-04 05:15:34,865 reid_baseline.train INFO: Epoch[2] Iteration[280/1116] Loss: 4.003, Acc: 0.588, Base Lr: 8.00e-02
+2026-02-04 05:15:37,711 reid_baseline.debug INFO: 
+[Loss Debug] iter=1400, domain=1:
+2026-02-04 05:15:37,711 reid_baseline.debug INFO:   loss_cls_expert=7.9883, loss_triplet_expert=0.0615
+2026-02-04 05:15:37,711 reid_baseline.debug INFO:   loss_center=1.3382, loss_metric_F_final=1.3648
+2026-02-04 05:15:37,711 reid_baseline.debug INFO:   loss_cls_agg=8.7797, loss_triplet_agg=0.1540
+2026-02-04 05:15:37,711 reid_baseline.debug INFO:   loss_domain=-3.0897 (used=-3.0897), loss_uniform=-3.7628 (used=-3.7628)
+2026-02-04 05:15:37,711 reid_baseline.debug INFO:   total_loss=12.8340
+
+2026-02-04 05:15:51,052 reid_baseline.train INFO: Epoch[2] Iteration[300/1116] Loss: 4.078, Acc: 0.584, Base Lr: 8.00e-02
+2026-02-04 05:16:07,252 reid_baseline.train INFO: Epoch[2] Iteration[320/1116] Loss: 4.091, Acc: 0.585, Base Lr: 8.00e-02
+2026-02-04 05:16:23,433 reid_baseline.train INFO: Epoch[2] Iteration[340/1116] Loss: 3.799, Acc: 0.605, Base Lr: 8.00e-02
+2026-02-04 05:16:39,579 reid_baseline.train INFO: Epoch[2] Iteration[360/1116] Loss: 3.842, Acc: 0.604, Base Lr: 8.00e-02
+2026-02-04 05:16:55,816 reid_baseline.train INFO: Epoch[2] Iteration[380/1116] Loss: 3.966, Acc: 0.596, Base Lr: 8.00e-02
+2026-02-04 05:16:58,662 reid_baseline.debug INFO: 
+[Loss Debug] iter=1500, domain=2:
+2026-02-04 05:16:58,662 reid_baseline.debug INFO:   loss_cls_expert=1.2030, loss_triplet_expert=0.0423
+2026-02-04 05:16:58,662 reid_baseline.debug INFO:   loss_center=0.6896, loss_metric_F_final=1.4262
+2026-02-04 05:16:58,662 reid_baseline.debug INFO:   loss_cls_agg=1.4087, loss_triplet_agg=0.1746
+2026-02-04 05:16:58,663 reid_baseline.debug INFO:   loss_domain=-3.0974 (used=-3.0974), loss_uniform=-3.8731 (used=-3.8731)
+2026-02-04 05:16:58,663 reid_baseline.debug INFO:   total_loss=-2.0260
+
+2026-02-04 05:17:12,034 reid_baseline.train INFO: Epoch[2] Iteration[400/1116] Loss: 3.847, Acc: 0.605, Base Lr: 8.00e-02
+2026-02-04 05:17:28,158 reid_baseline.train INFO: Epoch[2] Iteration[420/1116] Loss: 4.082, Acc: 0.597, Base Lr: 8.00e-02
+2026-02-04 05:17:44,362 reid_baseline.train INFO: Epoch[2] Iteration[440/1116] Loss: 4.089, Acc: 0.599, Base Lr: 8.00e-02
+2026-02-04 05:18:00,454 reid_baseline.train INFO: Epoch[2] Iteration[460/1116] Loss: 4.204, Acc: 0.600, Base Lr: 8.00e-02
+2026-02-04 05:18:16,587 reid_baseline.train INFO: Epoch[2] Iteration[480/1116] Loss: 3.999, Acc: 0.601, Base Lr: 8.00e-02
+2026-02-04 05:18:19,442 reid_baseline.debug INFO: 
+[Loss Debug] iter=1600, domain=0:
+2026-02-04 05:18:19,442 reid_baseline.debug INFO:   loss_cls_expert=2.0514, loss_triplet_expert=0.1946
+2026-02-04 05:18:19,442 reid_baseline.debug INFO:   loss_center=0.8524, loss_metric_F_final=0.7926
+2026-02-04 05:18:19,442 reid_baseline.debug INFO:   loss_cls_agg=2.2241, loss_triplet_agg=0.2488
+2026-02-04 05:18:19,442 reid_baseline.debug INFO:   loss_domain=-3.0541 (used=-3.0541), loss_uniform=-3.8904 (used=-3.8904)
+2026-02-04 05:18:19,442 reid_baseline.debug INFO:   total_loss=-0.5806
+
+2026-02-04 05:18:32,734 reid_baseline.train INFO: Epoch[2] Iteration[500/1116] Loss: 4.018, Acc: 0.599, Base Lr: 8.00e-02
+2026-02-04 05:18:48,778 reid_baseline.train INFO: Epoch[2] Iteration[520/1116] Loss: 3.978, Acc: 0.606, Base Lr: 8.00e-02
+2026-02-04 05:19:04,980 reid_baseline.train INFO: Epoch[2] Iteration[540/1116] Loss: 3.873, Acc: 0.615, Base Lr: 8.00e-02
+2026-02-04 05:19:21,170 reid_baseline.train INFO: Epoch[2] Iteration[560/1116] Loss: 3.931, Acc: 0.612, Base Lr: 8.00e-02
+2026-02-04 05:19:37,356 reid_baseline.train INFO: Epoch[2] Iteration[580/1116] Loss: 3.708, Acc: 0.629, Base Lr: 8.00e-02
+2026-02-04 05:19:40,197 reid_baseline.debug INFO: 
+[Loss Debug] iter=1700, domain=1:
+2026-02-04 05:19:40,198 reid_baseline.debug INFO:   loss_cls_expert=8.3376, loss_triplet_expert=0.0440
+2026-02-04 05:19:40,198 reid_baseline.debug INFO:   loss_center=1.2787, loss_metric_F_final=1.1626
+2026-02-04 05:19:40,198 reid_baseline.debug INFO:   loss_cls_agg=8.9477, loss_triplet_agg=0.1812
+2026-02-04 05:19:40,198 reid_baseline.debug INFO:   loss_domain=-3.1818 (used=-3.1818), loss_uniform=-3.7869 (used=-3.7869)
+2026-02-04 05:19:40,198 reid_baseline.debug INFO:   total_loss=12.9832
+
+2026-02-04 05:19:53,534 reid_baseline.train INFO: Epoch[2] Iteration[600/1116] Loss: 3.766, Acc: 0.625, Base Lr: 8.00e-02
+2026-02-04 05:20:09,728 reid_baseline.train INFO: Epoch[2] Iteration[620/1116] Loss: 4.019, Acc: 0.605, Base Lr: 8.00e-02
+2026-02-04 05:20:25,913 reid_baseline.train INFO: Epoch[2] Iteration[640/1116] Loss: 3.683, Acc: 0.625, Base Lr: 8.00e-02
+2026-02-04 05:20:42,082 reid_baseline.train INFO: Epoch[2] Iteration[660/1116] Loss: 3.693, Acc: 0.626, Base Lr: 8.00e-02
+2026-02-04 05:20:58,285 reid_baseline.train INFO: Epoch[2] Iteration[680/1116] Loss: 3.796, Acc: 0.621, Base Lr: 8.00e-02
+2026-02-04 05:21:01,157 reid_baseline.debug INFO: 
+[Loss Debug] iter=1800, domain=2:
+2026-02-04 05:21:01,157 reid_baseline.debug INFO:   loss_cls_expert=1.3282, loss_triplet_expert=0.0377
+2026-02-04 05:21:01,157 reid_baseline.debug INFO:   loss_center=0.5633, loss_metric_F_final=1.6456
+2026-02-04 05:21:01,158 reid_baseline.debug INFO:   loss_cls_agg=1.5488, loss_triplet_agg=0.2058
+2026-02-04 05:21:01,158 reid_baseline.debug INFO:   loss_domain=-3.1672 (used=-3.1672), loss_uniform=-3.7448 (used=-3.7448)
+2026-02-04 05:21:01,158 reid_baseline.debug INFO:   total_loss=-1.5826
+
+2026-02-04 05:21:14,462 reid_baseline.train INFO: Epoch[2] Iteration[700/1116] Loss: 3.639, Acc: 0.634, Base Lr: 8.00e-02
+2026-02-04 05:21:30,640 reid_baseline.train INFO: Epoch[2] Iteration[720/1116] Loss: 3.800, Acc: 0.621, Base Lr: 8.00e-02
+2026-02-04 05:21:46,851 reid_baseline.train INFO: Epoch[2] Iteration[740/1116] Loss: 3.792, Acc: 0.620, Base Lr: 8.00e-02
+2026-02-04 05:22:03,054 reid_baseline.train INFO: Epoch[2] Iteration[760/1116] Loss: 3.553, Acc: 0.637, Base Lr: 8.00e-02
+2026-02-04 05:22:19,217 reid_baseline.train INFO: Epoch[2] Iteration[780/1116] Loss: 3.629, Acc: 0.631, Base Lr: 8.00e-02
+2026-02-04 05:22:22,069 reid_baseline.debug INFO: 
+[Loss Debug] iter=1900, domain=0:
+2026-02-04 05:22:22,070 reid_baseline.debug INFO:   loss_cls_expert=1.9584, loss_triplet_expert=0.2054
+2026-02-04 05:22:22,070 reid_baseline.debug INFO:   loss_center=0.7119, loss_metric_F_final=1.0832
+2026-02-04 05:22:22,070 reid_baseline.debug INFO:   loss_cls_agg=2.0646, loss_triplet_agg=0.2766
+2026-02-04 05:22:22,070 reid_baseline.debug INFO:   loss_domain=-3.0971 (used=-3.0971), loss_uniform=-3.9072 (used=-3.9072)
+2026-02-04 05:22:22,070 reid_baseline.debug INFO:   total_loss=-0.7042
+
+2026-02-04 05:22:35,377 reid_baseline.train INFO: Epoch[2] Iteration[800/1116] Loss: 3.735, Acc: 0.625, Base Lr: 8.00e-02
+2026-02-04 05:22:51,533 reid_baseline.train INFO: Epoch[2] Iteration[820/1116] Loss: 3.610, Acc: 0.636, Base Lr: 8.00e-02
+2026-02-04 05:23:07,672 reid_baseline.train INFO: Epoch[2] Iteration[840/1116] Loss: 3.624, Acc: 0.635, Base Lr: 8.00e-02
+2026-02-04 05:23:23,843 reid_baseline.train INFO: Epoch[2] Iteration[860/1116] Loss: 3.707, Acc: 0.630, Base Lr: 8.00e-02
+2026-02-04 05:23:39,977 reid_baseline.train INFO: Epoch[2] Iteration[880/1116] Loss: 3.480, Acc: 0.640, Base Lr: 8.00e-02
+2026-02-04 05:23:42,810 reid_baseline.debug INFO: 
+[Loss Debug] iter=2000, domain=1:
+2026-02-04 05:23:42,810 reid_baseline.debug INFO:   loss_cls_expert=8.6773, loss_triplet_expert=0.0117
+2026-02-04 05:23:42,810 reid_baseline.debug INFO:   loss_center=1.2359, loss_metric_F_final=0.9513
+2026-02-04 05:23:42,810 reid_baseline.debug INFO:   loss_cls_agg=9.2327, loss_triplet_agg=0.1856
+2026-02-04 05:23:42,810 reid_baseline.debug INFO:   loss_domain=-3.2234 (used=-3.2234), loss_uniform=-3.8210 (used=-3.8210)
+2026-02-04 05:23:42,810 reid_baseline.debug INFO:   total_loss=13.2502
+
+2026-02-04 05:23:56,150 reid_baseline.train INFO: Epoch[2] Iteration[900/1116] Loss: 3.584, Acc: 0.636, Base Lr: 8.00e-02
+2026-02-04 05:24:12,196 reid_baseline.train INFO: Epoch[2] Iteration[920/1116] Loss: 4.141, Acc: 0.603, Base Lr: 8.00e-02
+2026-02-04 05:24:28,372 reid_baseline.train INFO: Epoch[2] Iteration[940/1116] Loss: 3.653, Acc: 0.628, Base Lr: 8.00e-02
+2026-02-04 05:24:44,531 reid_baseline.train INFO: Epoch[2] Iteration[960/1116] Loss: 3.581, Acc: 0.629, Base Lr: 8.00e-02
+2026-02-04 05:25:00,724 reid_baseline.train INFO: Epoch[2] Iteration[980/1116] Loss: 3.635, Acc: 0.624, Base Lr: 8.00e-02
+2026-02-04 05:25:03,561 reid_baseline.debug INFO: 
+[Loss Debug] iter=2100, domain=2:
+2026-02-04 05:25:03,561 reid_baseline.debug INFO:   loss_cls_expert=1.3391, loss_triplet_expert=0.0564
+2026-02-04 05:25:03,561 reid_baseline.debug INFO:   loss_center=0.4338, loss_metric_F_final=1.5524
+2026-02-04 05:25:03,561 reid_baseline.debug INFO:   loss_cls_agg=1.4688, loss_triplet_agg=0.1956
+2026-02-04 05:25:03,562 reid_baseline.debug INFO:   loss_domain=-3.2302 (used=-3.2302), loss_uniform=-3.9100 (used=-3.9100)
+2026-02-04 05:25:03,562 reid_baseline.debug INFO:   total_loss=-2.0941
+
+2026-02-04 05:25:16,884 reid_baseline.train INFO: Epoch[2] Iteration[1000/1116] Loss: 3.531, Acc: 0.632, Base Lr: 8.00e-02
+2026-02-04 05:25:33,054 reid_baseline.train INFO: Epoch[2] Iteration[1020/1116] Loss: 3.689, Acc: 0.616, Base Lr: 8.00e-02
+2026-02-04 05:25:49,231 reid_baseline.train INFO: Epoch[2] Iteration[1040/1116] Loss: 3.674, Acc: 0.619, Base Lr: 8.00e-02
+2026-02-04 05:26:05,381 reid_baseline.train INFO: Epoch[2] Iteration[1060/1116] Loss: 3.383, Acc: 0.639, Base Lr: 8.00e-02
+2026-02-04 05:26:21,593 reid_baseline.train INFO: Epoch[2] Iteration[1080/1116] Loss: 3.422, Acc: 0.635, Base Lr: 8.00e-02
+2026-02-04 05:26:24,473 reid_baseline.debug INFO: 
+[Loss Debug] iter=2200, domain=0:
+2026-02-04 05:26:24,473 reid_baseline.debug INFO:   loss_cls_expert=1.8192, loss_triplet_expert=0.1572
+2026-02-04 05:26:24,473 reid_baseline.debug INFO:   loss_center=0.5972, loss_metric_F_final=1.1154
+2026-02-04 05:26:24,473 reid_baseline.debug INFO:   loss_cls_agg=1.8317, loss_triplet_agg=0.2653
+2026-02-04 05:26:24,473 reid_baseline.debug INFO:   loss_domain=-3.1115 (used=-3.1115), loss_uniform=-3.9143 (used=-3.9143)
+2026-02-04 05:26:24,473 reid_baseline.debug INFO:   total_loss=-1.2396
+
+2026-02-04 05:26:37,815 reid_baseline.train INFO: Epoch[2] Iteration[1100/1116] Loss: 3.516, Acc: 0.631, Base Lr: 8.00e-02
+2026-02-04 05:26:51,032 reid_baseline.train INFO: Epoch 2 done. Time per batch: 882.276[s] Speed: 161.9[samples/s]
+2026-02-04 05:26:51,033 reid_baseline.train INFO: ----------
+2026-02-04 05:27:08,845 reid_baseline.train INFO: Epoch[3] Iteration[20/1116] Loss: -0.071, Acc: 0.875, Base Lr: 8.00e-02
+2026-02-04 05:27:25,004 reid_baseline.train INFO: Epoch[3] Iteration[40/1116] Loss: 0.523, Acc: 0.821, Base Lr: 8.00e-02
+2026-02-04 05:27:41,124 reid_baseline.train INFO: Epoch[3] Iteration[60/1116] Loss: 1.081, Acc: 0.772, Base Lr: 8.00e-02
+2026-02-04 05:27:47,184 reid_baseline.debug INFO: 
+[Loss Debug] iter=2300, domain=1:
+2026-02-04 05:27:47,184 reid_baseline.debug INFO:   loss_cls_expert=7.1630, loss_triplet_expert=0.0234
+2026-02-04 05:27:47,184 reid_baseline.debug INFO:   loss_center=1.1290, loss_metric_F_final=0.9602
+2026-02-04 05:27:47,184 reid_baseline.debug INFO:   loss_cls_agg=6.9582, loss_triplet_agg=0.1165
+2026-02-04 05:27:47,184 reid_baseline.debug INFO:   loss_domain=-3.1492 (used=-3.1492), loss_uniform=-3.7378 (used=-3.7378)
+2026-02-04 05:27:47,184 reid_baseline.debug INFO:   total_loss=9.4632
+
+2026-02-04 05:27:57,256 reid_baseline.train INFO: Epoch[3] Iteration[80/1116] Loss: 1.552, Acc: 0.735, Base Lr: 8.00e-02
+2026-02-04 05:28:13,422 reid_baseline.train INFO: Epoch[3] Iteration[100/1116] Loss: 1.806, Acc: 0.715, Base Lr: 8.00e-02
+2026-02-04 05:28:29,644 reid_baseline.train INFO: Epoch[3] Iteration[120/1116] Loss: 1.932, Acc: 0.699, Base Lr: 8.00e-02
+2026-02-04 05:28:45,824 reid_baseline.train INFO: Epoch[3] Iteration[140/1116] Loss: 2.071, Acc: 0.691, Base Lr: 8.00e-02
+2026-02-04 05:29:01,964 reid_baseline.train INFO: Epoch[3] Iteration[160/1116] Loss: 1.991, Acc: 0.696, Base Lr: 8.00e-02
+2026-02-04 05:29:08,047 reid_baseline.debug INFO: 
+[Loss Debug] iter=2400, domain=2:
+2026-02-04 05:29:08,048 reid_baseline.debug INFO:   loss_cls_expert=1.1740, loss_triplet_expert=0.0056
+2026-02-04 05:29:08,048 reid_baseline.debug INFO:   loss_center=0.3203, loss_metric_F_final=1.7629
+2026-02-04 05:29:08,048 reid_baseline.debug INFO:   loss_cls_agg=1.3791, loss_triplet_agg=0.1318
+2026-02-04 05:29:08,048 reid_baseline.debug INFO:   loss_domain=-3.3051 (used=-3.3051), loss_uniform=-3.8985 (used=-3.8985)
+2026-02-04 05:29:08,048 reid_baseline.debug INFO:   total_loss=-2.4298
+
+2026-02-04 05:29:18,112 reid_baseline.train INFO: Epoch[3] Iteration[180/1116] Loss: 2.093, Acc: 0.684, Base Lr: 8.00e-02
+2026-02-04 05:29:34,237 reid_baseline.train INFO: Epoch[3] Iteration[200/1116] Loss: 2.258, Acc: 0.673, Base Lr: 8.00e-02
+2026-02-04 05:29:50,389 reid_baseline.train INFO: Epoch[3] Iteration[220/1116] Loss: 2.166, Acc: 0.673, Base Lr: 8.00e-02
+2026-02-04 05:30:06,569 reid_baseline.train INFO: Epoch[3] Iteration[240/1116] Loss: 2.312, Acc: 0.662, Base Lr: 8.00e-02
+2026-02-04 05:30:22,734 reid_baseline.train INFO: Epoch[3] Iteration[260/1116] Loss: 2.339, Acc: 0.656, Base Lr: 8.00e-02
+2026-02-04 05:30:28,832 reid_baseline.debug INFO: 
+[Loss Debug] iter=2500, domain=0:
+2026-02-04 05:30:28,832 reid_baseline.debug INFO:   loss_cls_expert=1.8413, loss_triplet_expert=0.1242
+2026-02-04 05:30:28,832 reid_baseline.debug INFO:   loss_center=0.5096, loss_metric_F_final=1.2567
+2026-02-04 05:30:28,832 reid_baseline.debug INFO:   loss_cls_agg=1.7588, loss_triplet_agg=0.2470
+2026-02-04 05:30:28,832 reid_baseline.debug INFO:   loss_domain=-3.1275 (used=-3.1275), loss_uniform=-3.9021 (used=-3.9021)
+2026-02-04 05:30:28,833 reid_baseline.debug INFO:   total_loss=-1.2919
+
+2026-02-04 05:30:38,930 reid_baseline.train INFO: Epoch[3] Iteration[280/1116] Loss: 2.167, Acc: 0.670, Base Lr: 8.00e-02
+2026-02-04 05:30:55,136 reid_baseline.train INFO: Epoch[3] Iteration[300/1116] Loss: 2.260, Acc: 0.665, Base Lr: 8.00e-02
+2026-02-04 05:31:11,215 reid_baseline.train INFO: Epoch[3] Iteration[320/1116] Loss: 2.498, Acc: 0.645, Base Lr: 8.00e-02
+2026-02-04 05:31:27,488 reid_baseline.train INFO: Epoch[3] Iteration[340/1116] Loss: 2.255, Acc: 0.662, Base Lr: 8.00e-02
+2026-02-04 05:31:43,656 reid_baseline.train INFO: Epoch[3] Iteration[360/1116] Loss: 2.276, Acc: 0.660, Base Lr: 8.00e-02
+2026-02-04 05:31:49,717 reid_baseline.debug INFO: 
+[Loss Debug] iter=2600, domain=1:
+2026-02-04 05:31:49,717 reid_baseline.debug INFO:   loss_cls_expert=7.6976, loss_triplet_expert=0.0525
+2026-02-04 05:31:49,718 reid_baseline.debug INFO:   loss_center=1.1347, loss_metric_F_final=0.8657
+2026-02-04 05:31:49,718 reid_baseline.debug INFO:   loss_cls_agg=7.5231, loss_triplet_agg=0.1483
+2026-02-04 05:31:49,718 reid_baseline.debug INFO:   loss_domain=-3.1900 (used=-3.1900), loss_uniform=-3.7624 (used=-3.7624)
+2026-02-04 05:31:49,718 reid_baseline.debug INFO:   total_loss=10.4696
+
+2026-02-04 05:31:59,823 reid_baseline.train INFO: Epoch[3] Iteration[380/1116] Loss: 2.350, Acc: 0.654, Base Lr: 8.00e-02
+2026-02-04 05:32:15,982 reid_baseline.train INFO: Epoch[3] Iteration[400/1116] Loss: 2.155, Acc: 0.669, Base Lr: 7.99e-02
+2026-02-04 05:32:32,044 reid_baseline.train INFO: Epoch[3] Iteration[420/1116] Loss: 2.426, Acc: 0.652, Base Lr: 7.99e-02
+2026-02-04 05:32:48,244 reid_baseline.train INFO: Epoch[3] Iteration[440/1116] Loss: 2.404, Acc: 0.649, Base Lr: 7.99e-02
+2026-02-04 05:33:04,418 reid_baseline.train INFO: Epoch[3] Iteration[460/1116] Loss: 2.240, Acc: 0.664, Base Lr: 7.99e-02
+2026-02-04 05:33:10,507 reid_baseline.debug INFO: 
+[Loss Debug] iter=2700, domain=2:
+2026-02-04 05:33:10,507 reid_baseline.debug INFO:   loss_cls_expert=1.1696, loss_triplet_expert=0.0008
+2026-02-04 05:33:10,507 reid_baseline.debug INFO:   loss_center=0.2539, loss_metric_F_final=1.6951
+2026-02-04 05:33:10,508 reid_baseline.debug INFO:   loss_cls_agg=1.3826, loss_triplet_agg=0.1519
+2026-02-04 05:33:10,508 reid_baseline.debug INFO:   loss_domain=-3.3646 (used=-3.3646), loss_uniform=-3.9339 (used=-3.9339)
+2026-02-04 05:33:10,508 reid_baseline.debug INFO:   total_loss=-2.6444
+
+2026-02-04 05:33:20,637 reid_baseline.train INFO: Epoch[3] Iteration[480/1116] Loss: 2.256, Acc: 0.661, Base Lr: 7.99e-02
+2026-02-04 05:33:36,822 reid_baseline.train INFO: Epoch[3] Iteration[500/1116] Loss: 2.348, Acc: 0.655, Base Lr: 7.99e-02
+2026-02-04 05:33:52,988 reid_baseline.train INFO: Epoch[3] Iteration[520/1116] Loss: 2.228, Acc: 0.665, Base Lr: 7.99e-02
+2026-02-04 05:34:09,072 reid_baseline.train INFO: Epoch[3] Iteration[540/1116] Loss: 2.482, Acc: 0.644, Base Lr: 7.99e-02
+2026-02-04 05:34:25,398 reid_baseline.train INFO: Epoch[3] Iteration[560/1116] Loss: 2.369, Acc: 0.644, Base Lr: 7.99e-02
+2026-02-04 05:34:31,476 reid_baseline.debug INFO: 
+[Loss Debug] iter=2800, domain=0:
+2026-02-04 05:34:31,477 reid_baseline.debug INFO:   loss_cls_expert=1.9690, loss_triplet_expert=0.2566
+2026-02-04 05:34:31,477 reid_baseline.debug INFO:   loss_center=0.4323, loss_metric_F_final=0.5945
+2026-02-04 05:34:31,477 reid_baseline.debug INFO:   loss_cls_agg=1.9333, loss_triplet_agg=0.2947
+2026-02-04 05:34:31,477 reid_baseline.debug INFO:   loss_domain=-3.1734 (used=-3.1734), loss_uniform=-3.9196 (used=-3.9196)
+2026-02-04 05:34:31,477 reid_baseline.debug INFO:   total_loss=-1.6127
+
+2026-02-04 05:34:41,572 reid_baseline.train INFO: Epoch[3] Iteration[580/1116] Loss: 2.096, Acc: 0.661, Base Lr: 7.99e-02
+2026-02-04 05:34:57,764 reid_baseline.train INFO: Epoch[3] Iteration[600/1116] Loss: 2.155, Acc: 0.656, Base Lr: 7.99e-02
+2026-02-04 05:35:13,858 reid_baseline.train INFO: Epoch[3] Iteration[620/1116] Loss: 2.620, Acc: 0.627, Base Lr: 7.99e-02
+2026-02-04 05:35:29,985 reid_baseline.train INFO: Epoch[3] Iteration[640/1116] Loss: 2.229, Acc: 0.650, Base Lr: 7.99e-02
+2026-02-04 05:35:46,117 reid_baseline.train INFO: Epoch[3] Iteration[660/1116] Loss: 2.227, Acc: 0.651, Base Lr: 7.99e-02
+2026-02-04 05:35:52,171 reid_baseline.debug INFO: 
+[Loss Debug] iter=2900, domain=1:
+2026-02-04 05:35:52,171 reid_baseline.debug INFO:   loss_cls_expert=8.0297, loss_triplet_expert=0.1363
+2026-02-04 05:35:52,171 reid_baseline.debug INFO:   loss_center=1.1193, loss_metric_F_final=0.8776
+2026-02-04 05:35:52,171 reid_baseline.debug INFO:   loss_cls_agg=7.8922, loss_triplet_agg=0.1884
+2026-02-04 05:35:52,171 reid_baseline.debug INFO:   loss_domain=-3.2314 (used=-3.2314), loss_uniform=-3.8095 (used=-3.8095)
+2026-02-04 05:35:52,171 reid_baseline.debug INFO:   total_loss=11.2026
+
+2026-02-04 05:36:02,268 reid_baseline.train INFO: Epoch[3] Iteration[680/1116] Loss: 2.277, Acc: 0.645, Base Lr: 7.99e-02
+2026-02-04 05:36:18,318 reid_baseline.train INFO: Epoch[3] Iteration[700/1116] Loss: 2.337, Acc: 0.644, Base Lr: 7.99e-02
+2026-02-04 05:36:34,361 reid_baseline.train INFO: Epoch[3] Iteration[720/1116] Loss: 2.583, Acc: 0.630, Base Lr: 7.99e-02
+2026-02-04 05:36:50,550 reid_baseline.train INFO: Epoch[3] Iteration[740/1116] Loss: 2.478, Acc: 0.634, Base Lr: 7.99e-02
+2026-02-04 05:37:06,720 reid_baseline.train INFO: Epoch[3] Iteration[760/1116] Loss: 2.192, Acc: 0.653, Base Lr: 7.99e-02
+2026-02-04 05:37:12,786 reid_baseline.debug INFO: 
+[Loss Debug] iter=3000, domain=2:
+2026-02-04 05:37:12,786 reid_baseline.debug INFO:   loss_cls_expert=1.1745, loss_triplet_expert=0.0055
+2026-02-04 05:37:12,786 reid_baseline.debug INFO:   loss_center=0.2043, loss_metric_F_final=1.4429
+2026-02-04 05:37:12,786 reid_baseline.debug INFO:   loss_cls_agg=1.3838, loss_triplet_agg=0.1211
+2026-02-04 05:37:12,786 reid_baseline.debug INFO:   loss_domain=-3.3711 (used=-3.3711), loss_uniform=-3.9032 (used=-3.9032)
+2026-02-04 05:37:12,786 reid_baseline.debug INFO:   total_loss=-2.9423
+
+2026-02-04 05:37:22,889 reid_baseline.train INFO: Epoch[3] Iteration[780/1116] Loss: 2.344, Acc: 0.649, Base Lr: 7.99e-02
+2026-02-04 05:37:39,085 reid_baseline.train INFO: Epoch[3] Iteration[800/1116] Loss: 2.366, Acc: 0.645, Base Lr: 7.99e-02
+2026-02-04 05:37:55,241 reid_baseline.train INFO: Epoch[3] Iteration[820/1116] Loss: 2.238, Acc: 0.655, Base Lr: 7.99e-02
+2026-02-04 05:38:11,392 reid_baseline.train INFO: Epoch[3] Iteration[840/1116] Loss: 2.257, Acc: 0.651, Base Lr: 7.99e-02
+2026-02-04 05:38:27,631 reid_baseline.train INFO: Epoch[3] Iteration[860/1116] Loss: 2.404, Acc: 0.645, Base Lr: 7.99e-02
+2026-02-04 05:38:33,742 reid_baseline.debug INFO: 
+[Loss Debug] iter=3100, domain=0:
+2026-02-04 05:38:33,742 reid_baseline.debug INFO:   loss_cls_expert=1.7121, loss_triplet_expert=0.1349
+2026-02-04 05:38:33,742 reid_baseline.debug INFO:   loss_center=0.3611, loss_metric_F_final=0.6914
+2026-02-04 05:38:33,742 reid_baseline.debug INFO:   loss_cls_agg=1.7639, loss_triplet_agg=0.2680
+2026-02-04 05:38:33,742 reid_baseline.debug INFO:   loss_domain=-3.2473 (used=-3.2473), loss_uniform=-3.9481 (used=-3.9481)
+2026-02-04 05:38:33,742 reid_baseline.debug INFO:   total_loss=-2.2639
+
+2026-02-04 05:38:43,850 reid_baseline.train INFO: Epoch[3] Iteration[880/1116] Loss: 2.134, Acc: 0.661, Base Lr: 7.99e-02
+2026-02-04 05:39:00,053 reid_baseline.train INFO: Epoch[3] Iteration[900/1116] Loss: 2.204, Acc: 0.656, Base Lr: 7.99e-02
+2026-02-04 05:39:16,239 reid_baseline.train INFO: Epoch[3] Iteration[920/1116] Loss: 2.427, Acc: 0.635, Base Lr: 7.99e-02
+2026-02-04 05:39:32,254 reid_baseline.train INFO: Epoch[3] Iteration[940/1116] Loss: 2.302, Acc: 0.640, Base Lr: 7.99e-02
+2026-02-04 05:39:48,360 reid_baseline.train INFO: Epoch[3] Iteration[960/1116] Loss: 2.212, Acc: 0.641, Base Lr: 7.99e-02
+2026-02-04 05:39:54,454 reid_baseline.debug INFO: 
+[Loss Debug] iter=3200, domain=1:
+2026-02-04 05:39:54,454 reid_baseline.debug INFO:   loss_cls_expert=8.2969, loss_triplet_expert=0.0457
+2026-02-04 05:39:54,454 reid_baseline.debug INFO:   loss_center=1.1140, loss_metric_F_final=0.3259
+2026-02-04 05:39:54,454 reid_baseline.debug INFO:   loss_cls_agg=8.1782, loss_triplet_agg=0.1596
+2026-02-04 05:39:54,454 reid_baseline.debug INFO:   loss_domain=-3.2840 (used=-3.2840), loss_uniform=-3.8256 (used=-3.8256)
+2026-02-04 05:39:54,454 reid_baseline.debug INFO:   total_loss=11.0107
+
+2026-02-04 05:40:04,528 reid_baseline.train INFO: Epoch[3] Iteration[980/1116] Loss: 2.217, Acc: 0.640, Base Lr: 7.99e-02
+2026-02-04 05:40:20,660 reid_baseline.train INFO: Epoch[3] Iteration[1000/1116] Loss: 2.404, Acc: 0.637, Base Lr: 7.99e-02
+2026-02-04 05:40:36,869 reid_baseline.train INFO: Epoch[3] Iteration[1020/1116] Loss: 2.372, Acc: 0.634, Base Lr: 7.99e-02
+2026-02-04 05:40:53,050 reid_baseline.train INFO: Epoch[3] Iteration[1040/1116] Loss: 2.302, Acc: 0.635, Base Lr: 7.99e-02
+2026-02-04 05:41:09,175 reid_baseline.train INFO: Epoch[3] Iteration[1060/1116] Loss: 2.011, Acc: 0.654, Base Lr: 7.99e-02
+2026-02-04 05:41:15,270 reid_baseline.debug INFO: 
+[Loss Debug] iter=3300, domain=2:
+2026-02-04 05:41:15,270 reid_baseline.debug INFO:   loss_cls_expert=1.2113, loss_triplet_expert=0.0052
+2026-02-04 05:41:15,270 reid_baseline.debug INFO:   loss_center=0.1758, loss_metric_F_final=1.1878
+2026-02-04 05:41:15,270 reid_baseline.debug INFO:   loss_cls_agg=1.3825, loss_triplet_agg=0.1531
+2026-02-04 05:41:15,270 reid_baseline.debug INFO:   loss_domain=-3.3955 (used=-3.3955), loss_uniform=-3.9296 (used=-3.9296)
+2026-02-04 05:41:15,270 reid_baseline.debug INFO:   total_loss=-3.2093
+
+2026-02-04 05:41:25,246 reid_baseline.train INFO: Epoch[3] Iteration[1080/1116] Loss: 2.400, Acc: 0.632, Base Lr: 7.99e-02
+2026-02-04 05:41:41,438 reid_baseline.train INFO: Epoch[3] Iteration[1100/1116] Loss: 2.332, Acc: 0.632, Base Lr: 7.99e-02
+2026-02-04 05:41:54,581 reid_baseline.train INFO: Epoch 3 done. Time per batch: 882.005[s] Speed: 162.0[samples/s]
+2026-02-04 05:41:54,582 reid_baseline.train INFO: ----------
+2026-02-04 05:42:12,457 reid_baseline.train INFO: Epoch[4] Iteration[20/1116] Loss: -1.398, Acc: 0.906, Base Lr: 7.99e-02
+2026-02-04 05:42:28,584 reid_baseline.train INFO: Epoch[4] Iteration[40/1116] Loss: -0.809, Acc: 0.882, Base Lr: 7.99e-02
+2026-02-04 05:42:37,900 reid_baseline.debug INFO: 
+[Loss Debug] iter=3400, domain=0:
+2026-02-04 05:42:37,900 reid_baseline.debug INFO:   loss_cls_expert=1.8245, loss_triplet_expert=0.1348
+2026-02-04 05:42:37,900 reid_baseline.debug INFO:   loss_center=0.3116, loss_metric_F_final=0.7676
+2026-02-04 05:42:37,900 reid_baseline.debug INFO:   loss_cls_agg=1.7203, loss_triplet_agg=0.2669
+2026-02-04 05:42:37,900 reid_baseline.debug INFO:   loss_domain=-3.2065 (used=-3.2065), loss_uniform=-3.9319 (used=-3.9319)
+2026-02-04 05:42:37,900 reid_baseline.debug INFO:   total_loss=-2.1127
+
+2026-02-04 05:42:44,756 reid_baseline.train INFO: Epoch[4] Iteration[60/1116] Loss: -0.257, Acc: 0.861, Base Lr: 7.99e-02
+2026-02-04 05:43:00,922 reid_baseline.train INFO: Epoch[4] Iteration[80/1116] Loss: 0.215, Acc: 0.843, Base Lr: 7.99e-02
+2026-02-04 05:43:17,070 reid_baseline.train INFO: Epoch[4] Iteration[100/1116] Loss: 0.431, Acc: 0.832, Base Lr: 7.99e-02
+2026-02-04 05:43:33,232 reid_baseline.train INFO: Epoch[4] Iteration[120/1116] Loss: 0.573, Acc: 0.826, Base Lr: 7.99e-02
+2026-02-04 05:43:49,376 reid_baseline.train INFO: Epoch[4] Iteration[140/1116] Loss: 0.720, Acc: 0.816, Base Lr: 7.99e-02
+2026-02-04 05:43:58,684 reid_baseline.debug INFO: 
+[Loss Debug] iter=3500, domain=1:
+2026-02-04 05:43:58,684 reid_baseline.debug INFO:   loss_cls_expert=7.1913, loss_triplet_expert=0.0539
+2026-02-04 05:43:58,684 reid_baseline.debug INFO:   loss_center=1.0599, loss_metric_F_final=0.4129
+2026-02-04 05:43:58,684 reid_baseline.debug INFO:   loss_cls_agg=5.9216, loss_triplet_agg=0.1000
+2026-02-04 05:43:58,684 reid_baseline.debug INFO:   loss_domain=-3.2234 (used=-3.2234), loss_uniform=-3.7652 (used=-3.7652)
+2026-02-04 05:43:58,684 reid_baseline.debug INFO:   total_loss=7.7510
+
+2026-02-04 05:44:05,548 reid_baseline.train INFO: Epoch[4] Iteration[160/1116] Loss: 0.641, Acc: 0.820, Base Lr: 7.99e-02
+2026-02-04 05:44:21,731 reid_baseline.train INFO: Epoch[4] Iteration[180/1116] Loss: 0.739, Acc: 0.821, Base Lr: 7.99e-02
+2026-02-04 05:44:37,886 reid_baseline.train INFO: Epoch[4] Iteration[200/1116] Loss: 0.922, Acc: 0.811, Base Lr: 7.99e-02
+2026-02-04 05:44:54,081 reid_baseline.train INFO: Epoch[4] Iteration[220/1116] Loss: 0.870, Acc: 0.805, Base Lr: 7.99e-02
+2026-02-04 05:45:10,338 reid_baseline.train INFO: Epoch[4] Iteration[240/1116] Loss: 0.920, Acc: 0.797, Base Lr: 7.99e-02
+2026-02-04 05:45:19,666 reid_baseline.debug INFO: 
+[Loss Debug] iter=3600, domain=2:
+2026-02-04 05:45:19,667 reid_baseline.debug INFO:   loss_cls_expert=1.1607, loss_triplet_expert=0.0005
+2026-02-04 05:45:19,667 reid_baseline.debug INFO:   loss_center=0.1397, loss_metric_F_final=1.3689
+2026-02-04 05:45:19,667 reid_baseline.debug INFO:   loss_cls_agg=1.3957, loss_triplet_agg=0.1125
+2026-02-04 05:45:19,667 reid_baseline.debug INFO:   loss_domain=-3.4238 (used=-3.4238), loss_uniform=-3.9300 (used=-3.9300)
+2026-02-04 05:45:19,667 reid_baseline.debug INFO:   total_loss=-3.1757
+
+2026-02-04 05:45:26,529 reid_baseline.train INFO: Epoch[4] Iteration[260/1116] Loss: 1.013, Acc: 0.788, Base Lr: 7.99e-02
+2026-02-04 05:45:42,676 reid_baseline.train INFO: Epoch[4] Iteration[280/1116] Loss: 0.929, Acc: 0.787, Base Lr: 7.99e-02
+2026-02-04 05:45:58,791 reid_baseline.train INFO: Epoch[4] Iteration[300/1116] Loss: 1.006, Acc: 0.780, Base Lr: 7.99e-02
+2026-02-04 05:46:14,949 reid_baseline.train INFO: Epoch[4] Iteration[320/1116] Loss: 1.226, Acc: 0.769, Base Lr: 7.99e-02
+2026-02-04 05:46:31,078 reid_baseline.train INFO: Epoch[4] Iteration[340/1116] Loss: 0.997, Acc: 0.776, Base Lr: 7.99e-02
+2026-02-04 05:46:40,362 reid_baseline.debug INFO: 
+[Loss Debug] iter=3700, domain=0:
+2026-02-04 05:46:40,363 reid_baseline.debug INFO:   loss_cls_expert=1.8752, loss_triplet_expert=0.2048
+2026-02-04 05:46:40,363 reid_baseline.debug INFO:   loss_center=0.2720, loss_metric_F_final=0.8133
+2026-02-04 05:46:40,363 reid_baseline.debug INFO:   loss_cls_agg=1.8100, loss_triplet_agg=0.2890
+2026-02-04 05:46:40,363 reid_baseline.debug INFO:   loss_domain=-3.2398 (used=-3.2398), loss_uniform=-3.9389 (used=-3.9389)
+2026-02-04 05:46:40,363 reid_baseline.debug INFO:   total_loss=-1.9144
+
+2026-02-04 05:46:47,195 reid_baseline.train INFO: Epoch[4] Iteration[360/1116] Loss: 1.048, Acc: 0.773, Base Lr: 7.99e-02
+2026-02-04 05:47:03,363 reid_baseline.train INFO: Epoch[4] Iteration[380/1116] Loss: 1.191, Acc: 0.769, Base Lr: 7.99e-02
+2026-02-04 05:47:19,541 reid_baseline.train INFO: Epoch[4] Iteration[400/1116] Loss: 1.041, Acc: 0.771, Base Lr: 7.99e-02
+2026-02-04 05:47:35,685 reid_baseline.train INFO: Epoch[4] Iteration[420/1116] Loss: 1.192, Acc: 0.762, Base Lr: 7.99e-02
+2026-02-04 05:47:51,823 reid_baseline.train INFO: Epoch[4] Iteration[440/1116] Loss: 1.221, Acc: 0.752, Base Lr: 7.99e-02
+2026-02-04 05:48:01,095 reid_baseline.debug INFO: 
+[Loss Debug] iter=3800, domain=1:
+2026-02-04 05:48:01,095 reid_baseline.debug INFO:   loss_cls_expert=7.4592, loss_triplet_expert=0.1033
+2026-02-04 05:48:01,095 reid_baseline.debug INFO:   loss_center=1.0526, loss_metric_F_final=0.4490
+2026-02-04 05:48:01,095 reid_baseline.debug INFO:   loss_cls_agg=6.4433, loss_triplet_agg=0.1350
+2026-02-04 05:48:01,095 reid_baseline.debug INFO:   loss_domain=-3.2234 (used=-3.2234), loss_uniform=-3.7693 (used=-3.7693)
+2026-02-04 05:48:01,095 reid_baseline.debug INFO:   total_loss=8.6497
+
+2026-02-04 05:48:07,929 reid_baseline.train INFO: Epoch[4] Iteration[460/1116] Loss: 1.109, Acc: 0.756, Base Lr: 7.99e-02
+2026-02-04 05:48:24,085 reid_baseline.train INFO: Epoch[4] Iteration[480/1116] Loss: 1.180, Acc: 0.746, Base Lr: 7.99e-02
+2026-02-04 05:48:40,273 reid_baseline.train INFO: Epoch[4] Iteration[500/1116] Loss: 1.233, Acc: 0.740, Base Lr: 7.99e-02
+2026-02-04 05:48:56,474 reid_baseline.train INFO: Epoch[4] Iteration[520/1116] Loss: 1.142, Acc: 0.746, Base Lr: 7.99e-02
+2026-02-04 05:49:12,561 reid_baseline.train INFO: Epoch[4] Iteration[540/1116] Loss: 1.451, Acc: 0.726, Base Lr: 7.99e-02
+2026-02-04 05:49:21,904 reid_baseline.debug INFO: 
+[Loss Debug] iter=3900, domain=2:
+2026-02-04 05:49:21,904 reid_baseline.debug INFO:   loss_cls_expert=1.1696, loss_triplet_expert=0.0002
+2026-02-04 05:49:21,904 reid_baseline.debug INFO:   loss_center=0.1221, loss_metric_F_final=1.0178
+2026-02-04 05:49:21,904 reid_baseline.debug INFO:   loss_cls_agg=1.4080, loss_triplet_agg=0.0878
+2026-02-04 05:49:21,904 reid_baseline.debug INFO:   loss_domain=-3.4577 (used=-3.4577), loss_uniform=-3.9481 (used=-3.9481)
+2026-02-04 05:49:21,904 reid_baseline.debug INFO:   total_loss=-3.6004
+
+2026-02-04 05:49:28,752 reid_baseline.train INFO: Epoch[4] Iteration[560/1116] Loss: 1.367, Acc: 0.723, Base Lr: 7.99e-02
+2026-02-04 05:49:44,930 reid_baseline.train INFO: Epoch[4] Iteration[580/1116] Loss: 1.128, Acc: 0.736, Base Lr: 7.99e-02
+2026-02-04 05:50:01,080 reid_baseline.train INFO: Epoch[4] Iteration[600/1116] Loss: 1.195, Acc: 0.725, Base Lr: 7.99e-02
+2026-02-04 05:50:17,250 reid_baseline.train INFO: Epoch[4] Iteration[620/1116] Loss: 1.476, Acc: 0.713, Base Lr: 7.99e-02
+2026-02-04 05:50:33,384 reid_baseline.train INFO: Epoch[4] Iteration[640/1116] Loss: 1.220, Acc: 0.724, Base Lr: 7.99e-02
+2026-02-04 05:50:42,770 reid_baseline.debug INFO: 
+[Loss Debug] iter=4000, domain=0:
+2026-02-04 05:50:42,770 reid_baseline.debug INFO:   loss_cls_expert=1.8958, loss_triplet_expert=0.1945
+2026-02-04 05:50:42,770 reid_baseline.debug INFO:   loss_center=0.2392, loss_metric_F_final=0.7200
+2026-02-04 05:50:42,770 reid_baseline.debug INFO:   loss_cls_agg=1.7911, loss_triplet_agg=0.2777
+2026-02-04 05:50:42,770 reid_baseline.debug INFO:   loss_domain=-3.2581 (used=-3.2581), loss_uniform=-3.9453 (used=-3.9453)
+2026-02-04 05:50:42,770 reid_baseline.debug INFO:   total_loss=-2.0852
+
+2026-02-04 05:50:49,595 reid_baseline.train INFO: Epoch[4] Iteration[660/1116] Loss: 1.210, Acc: 0.722, Base Lr: 7.99e-02
+2026-02-04 05:51:05,702 reid_baseline.train INFO: Epoch[4] Iteration[680/1116] Loss: 1.302, Acc: 0.714, Base Lr: 7.99e-02
+2026-02-04 05:51:21,861 reid_baseline.train INFO: Epoch[4] Iteration[700/1116] Loss: 1.156, Acc: 0.723, Base Lr: 7.99e-02
+2026-02-04 05:51:37,888 reid_baseline.train INFO: Epoch[4] Iteration[720/1116] Loss: 1.546, Acc: 0.699, Base Lr: 7.99e-02
+2026-02-04 05:51:54,086 reid_baseline.train INFO: Epoch[4] Iteration[740/1116] Loss: 1.539, Acc: 0.694, Base Lr: 7.99e-02
+2026-02-04 05:52:03,417 reid_baseline.debug INFO: 
+[Loss Debug] iter=4100, domain=1:
+2026-02-04 05:52:03,417 reid_baseline.debug INFO:   loss_cls_expert=7.8948, loss_triplet_expert=0.0710
+2026-02-04 05:52:03,417 reid_baseline.debug INFO:   loss_center=1.0592, loss_metric_F_final=0.3473
+2026-02-04 05:52:03,417 reid_baseline.debug INFO:   loss_cls_agg=7.0318, loss_triplet_agg=0.1503
+2026-02-04 05:52:03,417 reid_baseline.debug INFO:   loss_domain=-3.2268 (used=-3.2268), loss_uniform=-3.7599 (used=-3.7599)
+2026-02-04 05:52:03,417 reid_baseline.debug INFO:   total_loss=9.5677
+
+2026-02-04 05:52:10,250 reid_baseline.train INFO: Epoch[4] Iteration[760/1116] Loss: 1.332, Acc: 0.706, Base Lr: 7.99e-02
+2026-02-04 05:52:26,366 reid_baseline.train INFO: Epoch[4] Iteration[780/1116] Loss: 1.381, Acc: 0.702, Base Lr: 7.99e-02
+2026-02-04 05:52:42,513 reid_baseline.train INFO: Epoch[4] Iteration[800/1116] Loss: 1.399, Acc: 0.702, Base Lr: 7.99e-02
+2026-02-04 05:52:58,665 reid_baseline.train INFO: Epoch[4] Iteration[820/1116] Loss: 1.357, Acc: 0.710, Base Lr: 7.99e-02
+2026-02-04 05:53:14,692 reid_baseline.train INFO: Epoch[4] Iteration[840/1116] Loss: 1.715, Acc: 0.687, Base Lr: 7.98e-02
+2026-02-04 05:53:24,005 reid_baseline.debug INFO: 
+[Loss Debug] iter=4200, domain=2:
+2026-02-04 05:53:24,005 reid_baseline.debug INFO:   loss_cls_expert=1.1676, loss_triplet_expert=0.0070
+2026-02-04 05:53:24,005 reid_baseline.debug INFO:   loss_center=0.1064, loss_metric_F_final=0.9435
+2026-02-04 05:53:24,005 reid_baseline.debug INFO:   loss_cls_agg=1.3809, loss_triplet_agg=0.1036
+2026-02-04 05:53:24,005 reid_baseline.debug INFO:   loss_domain=-3.4604 (used=-3.4604), loss_uniform=-3.9469 (used=-3.9469)
+2026-02-04 05:53:24,005 reid_baseline.debug INFO:   total_loss=-3.6983
+
+2026-02-04 05:53:30,975 reid_baseline.train INFO: Epoch[4] Iteration[860/1116] Loss: 1.620, Acc: 0.687, Base Lr: 7.98e-02
+2026-02-04 05:53:47,153 reid_baseline.train INFO: Epoch[4] Iteration[880/1116] Loss: 1.342, Acc: 0.702, Base Lr: 7.98e-02
+2026-02-04 05:54:03,343 reid_baseline.train INFO: Epoch[4] Iteration[900/1116] Loss: 1.375, Acc: 0.696, Base Lr: 7.98e-02
+2026-02-04 05:54:19,369 reid_baseline.train INFO: Epoch[4] Iteration[920/1116] Loss: 1.926, Acc: 0.668, Base Lr: 7.98e-02
+2026-02-04 05:54:35,494 reid_baseline.train INFO: Epoch[4] Iteration[940/1116] Loss: 1.501, Acc: 0.687, Base Lr: 7.98e-02
+2026-02-04 05:54:44,832 reid_baseline.debug INFO: 
+[Loss Debug] iter=4300, domain=0:
+2026-02-04 05:54:44,833 reid_baseline.debug INFO:   loss_cls_expert=1.6616, loss_triplet_expert=0.1426
+2026-02-04 05:54:44,833 reid_baseline.debug INFO:   loss_center=0.2086, loss_metric_F_final=0.8606
+2026-02-04 05:54:44,833 reid_baseline.debug INFO:   loss_cls_agg=1.6178, loss_triplet_agg=0.2944
+2026-02-04 05:54:44,833 reid_baseline.debug INFO:   loss_domain=-3.2621 (used=-3.2621), loss_uniform=-3.9371 (used=-3.9371)
+2026-02-04 05:54:44,833 reid_baseline.debug INFO:   total_loss=-2.4135
+
+2026-02-04 05:54:51,685 reid_baseline.train INFO: Epoch[4] Iteration[960/1116] Loss: 1.444, Acc: 0.688, Base Lr: 7.98e-02
+2026-02-04 05:55:07,837 reid_baseline.train INFO: Epoch[4] Iteration[980/1116] Loss: 1.480, Acc: 0.683, Base Lr: 7.98e-02
+2026-02-04 05:55:23,894 reid_baseline.train INFO: Epoch[4] Iteration[1000/1116] Loss: 1.624, Acc: 0.675, Base Lr: 7.98e-02
+2026-02-04 05:55:40,055 reid_baseline.train INFO: Epoch[4] Iteration[1020/1116] Loss: 1.610, Acc: 0.672, Base Lr: 7.98e-02
+2026-02-04 05:55:56,147 reid_baseline.train INFO: Epoch[4] Iteration[1040/1116] Loss: 1.570, Acc: 0.668, Base Lr: 7.98e-02
+2026-02-04 05:56:05,443 reid_baseline.debug INFO: 
+[Loss Debug] iter=4400, domain=1:
+2026-02-04 05:56:05,443 reid_baseline.debug INFO:   loss_cls_expert=8.0846, loss_triplet_expert=0.0267
+2026-02-04 05:56:05,444 reid_baseline.debug INFO:   loss_center=1.0495, loss_metric_F_final=0.3649
+2026-02-04 05:56:05,444 reid_baseline.debug INFO:   loss_cls_agg=7.4108, loss_triplet_agg=0.1406
+2026-02-04 05:56:05,444 reid_baseline.debug INFO:   loss_domain=-3.2449 (used=-3.2449), loss_uniform=-3.8223 (used=-3.8223)
+2026-02-04 05:56:05,444 reid_baseline.debug INFO:   total_loss=10.0099
+
+2026-02-04 05:56:12,269 reid_baseline.train INFO: Epoch[4] Iteration[1060/1116] Loss: 1.321, Acc: 0.684, Base Lr: 7.98e-02
+2026-02-04 05:56:28,489 reid_baseline.train INFO: Epoch[4] Iteration[1080/1116] Loss: 1.395, Acc: 0.677, Base Lr: 7.98e-02
+2026-02-04 05:56:44,612 reid_baseline.train INFO: Epoch[4] Iteration[1100/1116] Loss: 1.457, Acc: 0.674, Base Lr: 7.98e-02
+2026-02-04 05:56:57,693 reid_baseline.train INFO: Epoch 4 done. Time per batch: 881.526[s] Speed: 162.0[samples/s]
+2026-02-04 05:56:57,693 reid_baseline.train INFO: ----------
+2026-02-04 05:57:15,533 reid_baseline.train INFO: Epoch[5] Iteration[20/1116] Loss: -1.627, Acc: 0.971, Base Lr: 7.98e-02
+2026-02-04 05:57:28,104 reid_baseline.debug INFO: 
+[Loss Debug] iter=4500, domain=2:
+2026-02-04 05:57:28,105 reid_baseline.debug INFO:   loss_cls_expert=1.1401, loss_triplet_expert=0.0008
+2026-02-04 05:57:28,105 reid_baseline.debug INFO:   loss_center=0.0898, loss_metric_F_final=1.0025
+2026-02-04 05:57:28,105 reid_baseline.debug INFO:   loss_cls_agg=1.3644, loss_triplet_agg=0.0800
+2026-02-04 05:57:28,105 reid_baseline.debug INFO:   loss_domain=-3.4842 (used=-3.4842), loss_uniform=-3.9472 (used=-3.9472)
+2026-02-04 05:57:28,105 reid_baseline.debug INFO:   total_loss=-3.7539
+
+2026-02-04 05:57:31,727 reid_baseline.train INFO: Epoch[5] Iteration[40/1116] Loss: -1.162, Acc: 0.958, Base Lr: 7.98e-02
+2026-02-04 05:57:47,893 reid_baseline.train INFO: Epoch[5] Iteration[60/1116] Loss: -0.668, Acc: 0.942, Base Lr: 7.98e-02
+2026-02-04 05:58:03,946 reid_baseline.train INFO: Epoch[5] Iteration[80/1116] Loss: 0.022, Acc: 0.917, Base Lr: 7.98e-02
+2026-02-04 05:58:20,112 reid_baseline.train INFO: Epoch[5] Iteration[100/1116] Loss: 0.056, Acc: 0.919, Base Lr: 7.98e-02
+2026-02-04 05:58:36,263 reid_baseline.train INFO: Epoch[5] Iteration[120/1116] Loss: 0.063, Acc: 0.922, Base Lr: 7.98e-02
+2026-02-04 05:58:48,803 reid_baseline.debug INFO: 
+[Loss Debug] iter=4600, domain=0:
+2026-02-04 05:58:48,803 reid_baseline.debug INFO:   loss_cls_expert=1.6061, loss_triplet_expert=0.1260
+2026-02-04 05:58:48,803 reid_baseline.debug INFO:   loss_center=0.1819, loss_metric_F_final=0.8012
+2026-02-04 05:58:48,803 reid_baseline.debug INFO:   loss_cls_agg=1.5805, loss_triplet_agg=0.2445
+2026-02-04 05:58:48,803 reid_baseline.debug INFO:   loss_domain=-3.2737 (used=-3.2737), loss_uniform=-3.9353 (used=-3.9353)
+2026-02-04 05:58:48,803 reid_baseline.debug INFO:   total_loss=-2.6688
+
+2026-02-04 05:58:52,432 reid_baseline.train INFO: Epoch[5] Iteration[140/1116] Loss: 0.136, Acc: 0.917, Base Lr: 7.98e-02
+2026-02-04 05:59:08,584 reid_baseline.train INFO: Epoch[5] Iteration[160/1116] Loss: 0.110, Acc: 0.912, Base Lr: 7.98e-02
+2026-02-04 05:59:24,724 reid_baseline.train INFO: Epoch[5] Iteration[180/1116] Loss: 0.181, Acc: 0.903, Base Lr: 7.98e-02
+2026-02-04 05:59:40,860 reid_baseline.train INFO: Epoch[5] Iteration[200/1116] Loss: 0.315, Acc: 0.896, Base Lr: 7.98e-02
+2026-02-04 05:59:57,022 reid_baseline.train INFO: Epoch[5] Iteration[220/1116] Loss: 0.210, Acc: 0.897, Base Lr: 7.98e-02
+2026-02-04 06:00:09,581 reid_baseline.debug INFO: 
+[Loss Debug] iter=4700, domain=1:
+2026-02-04 06:00:09,581 reid_baseline.debug INFO:   loss_cls_expert=7.1289, loss_triplet_expert=0.0370
+2026-02-04 06:00:09,581 reid_baseline.debug INFO:   loss_center=1.0168, loss_metric_F_final=0.4014
+2026-02-04 06:00:09,582 reid_baseline.debug INFO:   loss_cls_agg=4.9882, loss_triplet_agg=0.1038
+2026-02-04 06:00:09,582 reid_baseline.debug INFO:   loss_domain=-3.1515 (used=-3.1515), loss_uniform=-3.7335 (used=-3.7335)
+2026-02-04 06:00:09,582 reid_baseline.debug INFO:   total_loss=6.7911
+
+2026-02-04 06:00:13,215 reid_baseline.train INFO: Epoch[5] Iteration[240/1116] Loss: 0.268, Acc: 0.898, Base Lr: 7.98e-02
+2026-02-04 06:00:29,384 reid_baseline.train INFO: Epoch[5] Iteration[260/1116] Loss: 0.343, Acc: 0.896, Base Lr: 7.98e-02
+2026-02-04 06:00:45,574 reid_baseline.train INFO: Epoch[5] Iteration[280/1116] Loss: 0.228, Acc: 0.897, Base Lr: 7.98e-02
+2026-02-04 06:01:01,725 reid_baseline.train INFO: Epoch[5] Iteration[300/1116] Loss: 0.286, Acc: 0.895, Base Lr: 7.98e-02
+2026-02-04 06:01:17,735 reid_baseline.train INFO: Epoch[5] Iteration[320/1116] Loss: 0.794, Acc: 0.862, Base Lr: 7.98e-02
+2026-02-04 06:01:30,354 reid_baseline.debug INFO: 
+[Loss Debug] iter=4800, domain=2:
+2026-02-04 06:01:30,354 reid_baseline.debug INFO:   loss_cls_expert=1.1370, loss_triplet_expert=0.0074
+2026-02-04 06:01:30,354 reid_baseline.debug INFO:   loss_center=0.0844, loss_metric_F_final=0.9818
+2026-02-04 06:01:30,354 reid_baseline.debug INFO:   loss_cls_agg=1.3723, loss_triplet_agg=0.0769
+2026-02-04 06:01:30,354 reid_baseline.debug INFO:   loss_domain=-3.4898 (used=-3.4898), loss_uniform=-3.9557 (used=-3.9557)
+2026-02-04 06:01:30,354 reid_baseline.debug INFO:   total_loss=-3.7856
+
+2026-02-04 06:01:33,967 reid_baseline.train INFO: Epoch[5] Iteration[340/1116] Loss: 0.505, Acc: 0.868, Base Lr: 7.98e-02
+2026-02-04 06:01:50,142 reid_baseline.train INFO: Epoch[5] Iteration[360/1116] Loss: 0.474, Acc: 0.869, Base Lr: 7.98e-02
+2026-02-04 06:02:06,296 reid_baseline.train INFO: Epoch[5] Iteration[380/1116] Loss: 0.518, Acc: 0.868, Base Lr: 7.98e-02
+2026-02-04 06:02:22,334 reid_baseline.train INFO: Epoch[5] Iteration[400/1116] Loss: 0.633, Acc: 0.858, Base Lr: 7.98e-02
+2026-02-04 06:02:38,523 reid_baseline.train INFO: Epoch[5] Iteration[420/1116] Loss: 0.742, Acc: 0.849, Base Lr: 7.98e-02
+2026-02-04 06:02:51,050 reid_baseline.debug INFO: 
+[Loss Debug] iter=4900, domain=0:
+2026-02-04 06:02:51,051 reid_baseline.debug INFO:   loss_cls_expert=1.6338, loss_triplet_expert=0.0789
+2026-02-04 06:02:51,051 reid_baseline.debug INFO:   loss_center=0.1624, loss_metric_F_final=0.7623
+2026-02-04 06:02:51,051 reid_baseline.debug INFO:   loss_cls_agg=1.6494, loss_triplet_agg=0.2327
+2026-02-04 06:02:51,051 reid_baseline.debug INFO:   loss_domain=-3.2995 (used=-3.2995), loss_uniform=-3.9279 (used=-3.9279)
+2026-02-04 06:02:51,051 reid_baseline.debug INFO:   total_loss=-2.7079
+
+2026-02-04 06:02:54,670 reid_baseline.train INFO: Epoch[5] Iteration[440/1116] Loss: 0.692, Acc: 0.849, Base Lr: 7.98e-02
+2026-02-04 06:03:10,828 reid_baseline.train INFO: Epoch[5] Iteration[460/1116] Loss: 0.485, Acc: 0.853, Base Lr: 7.98e-02
+2026-02-04 06:03:26,870 reid_baseline.train INFO: Epoch[5] Iteration[480/1116] Loss: 0.785, Acc: 0.834, Base Lr: 7.98e-02
+2026-02-04 06:03:43,065 reid_baseline.train INFO: Epoch[5] Iteration[500/1116] Loss: 0.746, Acc: 0.833, Base Lr: 7.98e-02
+2026-02-04 06:03:59,229 reid_baseline.train INFO: Epoch[5] Iteration[520/1116] Loss: 0.580, Acc: 0.845, Base Lr: 7.98e-02
+2026-02-04 06:04:11,716 reid_baseline.debug INFO: 
+[Loss Debug] iter=5000, domain=1:
+2026-02-04 06:04:11,716 reid_baseline.debug INFO:   loss_cls_expert=7.5032, loss_triplet_expert=0.0535
+2026-02-04 06:04:11,716 reid_baseline.debug INFO:   loss_center=1.0280, loss_metric_F_final=0.4475
+2026-02-04 06:04:11,716 reid_baseline.debug INFO:   loss_cls_agg=5.6947, loss_triplet_agg=0.1261
+2026-02-04 06:04:11,716 reid_baseline.debug INFO:   loss_domain=-3.1777 (used=-3.1777), loss_uniform=-3.8008 (used=-3.8008)
+2026-02-04 06:04:11,716 reid_baseline.debug INFO:   total_loss=7.8744
+
+2026-02-04 06:04:15,439 reid_baseline.train INFO: Epoch[5] Iteration[540/1116] Loss: 0.605, Acc: 0.843, Base Lr: 7.98e-02
+2026-02-04 06:04:31,613 reid_baseline.train INFO: Epoch[5] Iteration[560/1116] Loss: 0.606, Acc: 0.840, Base Lr: 7.98e-02
+2026-02-04 06:04:47,783 reid_baseline.train INFO: Epoch[5] Iteration[580/1116] Loss: 0.434, Acc: 0.845, Base Lr: 7.98e-02
+2026-02-04 06:05:03,943 reid_baseline.train INFO: Epoch[5] Iteration[600/1116] Loss: 0.490, Acc: 0.842, Base Lr: 7.98e-02
+2026-02-04 06:05:20,090 reid_baseline.train INFO: Epoch[5] Iteration[620/1116] Loss: 0.697, Acc: 0.826, Base Lr: 7.98e-02
+2026-02-04 06:05:32,591 reid_baseline.debug INFO: 
+[Loss Debug] iter=5100, domain=2:
+2026-02-04 06:05:32,591 reid_baseline.debug INFO:   loss_cls_expert=1.1313, loss_triplet_expert=0.0010
+2026-02-04 06:05:32,591 reid_baseline.debug INFO:   loss_center=0.0741, loss_metric_F_final=0.9787
+2026-02-04 06:05:32,592 reid_baseline.debug INFO:   loss_cls_agg=1.3666, loss_triplet_agg=0.0668
+2026-02-04 06:05:32,592 reid_baseline.debug INFO:   loss_domain=-3.5017 (used=-3.5017), loss_uniform=-3.9442 (used=-3.9442)
+2026-02-04 06:05:32,592 reid_baseline.debug INFO:   total_loss=-3.8273
+
+2026-02-04 06:05:36,189 reid_baseline.train INFO: Epoch[5] Iteration[640/1116] Loss: 0.503, Acc: 0.836, Base Lr: 7.98e-02
+2026-02-04 06:05:52,320 reid_baseline.train INFO: Epoch[5] Iteration[660/1116] Loss: 0.585, Acc: 0.824, Base Lr: 7.98e-02
+2026-02-04 06:06:08,440 reid_baseline.train INFO: Epoch[5] Iteration[680/1116] Loss: 0.676, Acc: 0.818, Base Lr: 7.98e-02
+2026-02-04 06:06:24,455 reid_baseline.train INFO: Epoch[5] Iteration[700/1116] Loss: 0.862, Acc: 0.806, Base Lr: 7.98e-02
+2026-02-04 06:06:40,521 reid_baseline.train INFO: Epoch[5] Iteration[720/1116] Loss: 1.133, Acc: 0.787, Base Lr: 7.98e-02
+2026-02-04 06:06:53,143 reid_baseline.debug INFO: 
+[Loss Debug] iter=5200, domain=0:
+2026-02-04 06:06:53,143 reid_baseline.debug INFO:   loss_cls_expert=1.6098, loss_triplet_expert=0.1070
+2026-02-04 06:06:53,143 reid_baseline.debug INFO:   loss_center=0.1527, loss_metric_F_final=0.7257
+2026-02-04 06:06:53,143 reid_baseline.debug INFO:   loss_cls_agg=1.5693, loss_triplet_agg=0.2570
+2026-02-04 06:06:53,143 reid_baseline.debug INFO:   loss_domain=-3.2813 (used=-3.2813), loss_uniform=-3.9490 (used=-3.9490)
+2026-02-04 06:06:53,143 reid_baseline.debug INFO:   total_loss=-2.8088
+
+2026-02-04 06:06:56,759 reid_baseline.train INFO: Epoch[5] Iteration[740/1116] Loss: 0.995, Acc: 0.789, Base Lr: 7.98e-02
+2026-02-04 06:07:12,877 reid_baseline.train INFO: Epoch[5] Iteration[760/1116] Loss: 0.729, Acc: 0.801, Base Lr: 7.98e-02
+2026-02-04 06:07:29,025 reid_baseline.train INFO: Epoch[5] Iteration[780/1116] Loss: 0.761, Acc: 0.797, Base Lr: 7.98e-02
+2026-02-04 06:07:45,159 reid_baseline.train INFO: Epoch[5] Iteration[800/1116] Loss: 0.851, Acc: 0.788, Base Lr: 7.97e-02
+2026-02-04 06:08:01,170 reid_baseline.train INFO: Epoch[5] Iteration[820/1116] Loss: 0.996, Acc: 0.782, Base Lr: 7.97e-02
+2026-02-04 06:08:13,694 reid_baseline.debug INFO: 
+[Loss Debug] iter=5300, domain=1:
+2026-02-04 06:08:13,694 reid_baseline.debug INFO:   loss_cls_expert=7.8149, loss_triplet_expert=0.0974
+2026-02-04 06:08:13,694 reid_baseline.debug INFO:   loss_center=1.0199, loss_metric_F_final=0.3286
+2026-02-04 06:08:13,694 reid_baseline.debug INFO:   loss_cls_agg=6.1197, loss_triplet_agg=0.1451
+2026-02-04 06:08:13,694 reid_baseline.debug INFO:   loss_domain=-3.1827 (used=-3.1827), loss_uniform=-3.7670 (used=-3.7670)
+2026-02-04 06:08:13,695 reid_baseline.debug INFO:   total_loss=8.5759
+
+2026-02-04 06:08:17,312 reid_baseline.train INFO: Epoch[5] Iteration[840/1116] Loss: 0.920, Acc: 0.784, Base Lr: 7.97e-02
+2026-02-04 06:08:33,258 reid_baseline.train INFO: Epoch[5] Iteration[860/1116] Loss: 1.210, Acc: 0.763, Base Lr: 7.97e-02
+2026-02-04 06:08:49,325 reid_baseline.train INFO: Epoch[5] Iteration[880/1116] Loss: 0.899, Acc: 0.780, Base Lr: 7.97e-02
+2026-02-04 06:09:05,383 reid_baseline.train INFO: Epoch[5] Iteration[900/1116] Loss: 0.876, Acc: 0.779, Base Lr: 7.97e-02
+2026-02-04 06:09:21,453 reid_baseline.train INFO: Epoch[5] Iteration[920/1116] Loss: 1.041, Acc: 0.767, Base Lr: 7.97e-02
+2026-02-04 06:09:34,006 reid_baseline.debug INFO: 
+[Loss Debug] iter=5400, domain=2:
+2026-02-04 06:09:34,006 reid_baseline.debug INFO:   loss_cls_expert=1.1426, loss_triplet_expert=0.0000
+2026-02-04 06:09:34,006 reid_baseline.debug INFO:   loss_center=0.0721, loss_metric_F_final=1.0540
+2026-02-04 06:09:34,006 reid_baseline.debug INFO:   loss_cls_agg=1.4119, loss_triplet_agg=0.0878
+2026-02-04 06:09:34,006 reid_baseline.debug INFO:   loss_domain=-3.5095 (used=-3.5095), loss_uniform=-3.9575 (used=-3.9575)
+2026-02-04 06:09:34,007 reid_baseline.debug INFO:   total_loss=-3.6986
+
+2026-02-04 06:09:37,620 reid_baseline.train INFO: Epoch[5] Iteration[940/1116] Loss: 0.793, Acc: 0.780, Base Lr: 7.97e-02
+2026-02-04 06:09:53,665 reid_baseline.train INFO: Epoch[5] Iteration[960/1116] Loss: 0.828, Acc: 0.772, Base Lr: 7.97e-02
+2026-02-04 06:10:09,751 reid_baseline.train INFO: Epoch[5] Iteration[980/1116] Loss: 0.937, Acc: 0.761, Base Lr: 7.97e-02
+2026-02-04 06:10:25,875 reid_baseline.train INFO: Epoch[5] Iteration[1000/1116] Loss: 0.777, Acc: 0.771, Base Lr: 7.97e-02
+2026-02-04 06:10:42,039 reid_baseline.train INFO: Epoch[5] Iteration[1020/1116] Loss: 0.937, Acc: 0.761, Base Lr: 7.97e-02
+2026-02-04 06:10:54,567 reid_baseline.debug INFO: 
+[Loss Debug] iter=5500, domain=0:
+2026-02-04 06:10:54,567 reid_baseline.debug INFO:   loss_cls_expert=1.5325, loss_triplet_expert=0.0967
+2026-02-04 06:10:54,567 reid_baseline.debug INFO:   loss_center=0.1379, loss_metric_F_final=0.6943
+2026-02-04 06:10:54,567 reid_baseline.debug INFO:   loss_cls_agg=1.6073, loss_triplet_agg=0.2185
+2026-02-04 06:10:54,567 reid_baseline.debug INFO:   loss_domain=-3.3095 (used=-3.3095), loss_uniform=-3.9439 (used=-3.9439)
+2026-02-04 06:10:54,568 reid_baseline.debug INFO:   total_loss=-2.9662
+
+2026-02-04 06:10:58,192 reid_baseline.train INFO: Epoch[5] Iteration[1040/1116] Loss: 0.981, Acc: 0.756, Base Lr: 7.97e-02
+2026-02-04 06:11:14,361 reid_baseline.train INFO: Epoch[5] Iteration[1060/1116] Loss: 0.799, Acc: 0.764, Base Lr: 7.97e-02
+2026-02-04 06:11:30,419 reid_baseline.train INFO: Epoch[5] Iteration[1080/1116] Loss: 1.184, Acc: 0.737, Base Lr: 7.97e-02
+2026-02-04 06:11:46,560 reid_baseline.train INFO: Epoch[5] Iteration[1100/1116] Loss: 1.176, Acc: 0.735, Base Lr: 7.97e-02
+2026-02-04 06:11:59,677 reid_baseline.train INFO: Epoch 5 done. Time per batch: 880.429[s] Speed: 162.2[samples/s]
+2026-02-04 06:11:59,678 reid_baseline.train INFO: ----------
+2026-02-04 06:12:17,379 reid_baseline.debug INFO: 
+[Loss Debug] iter=5600, domain=1:
+2026-02-04 06:12:17,380 reid_baseline.debug INFO:   loss_cls_expert=6.9840, loss_triplet_expert=0.0166
+2026-02-04 06:12:17,380 reid_baseline.debug INFO:   loss_center=0.9747, loss_metric_F_final=0.4833
+2026-02-04 06:12:17,380 reid_baseline.debug INFO:   loss_cls_agg=3.9718, loss_triplet_agg=0.1070
+2026-02-04 06:12:17,380 reid_baseline.debug INFO:   loss_domain=-3.1384 (used=-3.1384), loss_uniform=-3.7528 (used=-3.7528)
+2026-02-04 06:12:17,380 reid_baseline.debug INFO:   total_loss=5.6463
+
+2026-02-04 06:12:17,767 reid_baseline.train INFO: Epoch[6] Iteration[20/1116] Loss: -2.094, Acc: 0.983, Base Lr: 7.97e-02
+2026-02-04 06:12:33,945 reid_baseline.train INFO: Epoch[6] Iteration[40/1116] Loss: -1.666, Acc: 0.977, Base Lr: 7.97e-02
+2026-02-04 06:12:50,140 reid_baseline.train INFO: Epoch[6] Iteration[60/1116] Loss: -1.214, Acc: 0.974, Base Lr: 7.97e-02
+2026-02-04 06:13:06,156 reid_baseline.train INFO: Epoch[6] Iteration[80/1116] Loss: -0.470, Acc: 0.947, Base Lr: 7.97e-02
+2026-02-04 06:13:22,326 reid_baseline.train INFO: Epoch[6] Iteration[100/1116] Loss: -0.358, Acc: 0.937, Base Lr: 7.97e-02
+2026-02-04 06:13:38,081 reid_baseline.debug INFO: 
+[Loss Debug] iter=5700, domain=2:
+2026-02-04 06:13:38,081 reid_baseline.debug INFO:   loss_cls_expert=1.1422, loss_triplet_expert=0.0009
+2026-02-04 06:13:38,081 reid_baseline.debug INFO:   loss_center=0.0672, loss_metric_F_final=0.8220
+2026-02-04 06:13:38,081 reid_baseline.debug INFO:   loss_cls_agg=1.3547, loss_triplet_agg=0.0488
+2026-02-04 06:13:38,081 reid_baseline.debug INFO:   loss_domain=-3.5122 (used=-3.5122), loss_uniform=-3.9460 (used=-3.9460)
+2026-02-04 06:13:38,081 reid_baseline.debug INFO:   total_loss=-4.0224
+
+2026-02-04 06:13:38,469 reid_baseline.train INFO: Epoch[6] Iteration[120/1116] Loss: -0.346, Acc: 0.941, Base Lr: 7.97e-02
+2026-02-04 06:13:54,586 reid_baseline.train INFO: Epoch[6] Iteration[140/1116] Loss: -0.244, Acc: 0.941, Base Lr: 7.97e-02
+2026-02-04 06:14:10,628 reid_baseline.train INFO: Epoch[6] Iteration[160/1116] Loss: -0.027, Acc: 0.927, Base Lr: 7.97e-02
+2026-02-04 06:14:26,767 reid_baseline.train INFO: Epoch[6] Iteration[180/1116] Loss: -0.097, Acc: 0.933, Base Lr: 7.97e-02
+2026-02-04 06:14:42,974 reid_baseline.train INFO: Epoch[6] Iteration[200/1116] Loss: -0.055, Acc: 0.936, Base Lr: 7.97e-02
+2026-02-04 06:14:58,805 reid_baseline.debug INFO: 
+[Loss Debug] iter=5800, domain=0:
+2026-02-04 06:14:58,805 reid_baseline.debug INFO:   loss_cls_expert=1.5108, loss_triplet_expert=0.0727
+2026-02-04 06:14:58,805 reid_baseline.debug INFO:   loss_center=0.1251, loss_metric_F_final=0.6989
+2026-02-04 06:14:58,805 reid_baseline.debug INFO:   loss_cls_agg=1.5063, loss_triplet_agg=0.1987
+2026-02-04 06:14:58,805 reid_baseline.debug INFO:   loss_domain=-3.2927 (used=-3.2927), loss_uniform=-3.9346 (used=-3.9346)
+2026-02-04 06:14:58,805 reid_baseline.debug INFO:   total_loss=-3.1147
+
+2026-02-04 06:14:59,190 reid_baseline.train INFO: Epoch[6] Iteration[220/1116] Loss: -0.158, Acc: 0.935, Base Lr: 7.97e-02
+2026-02-04 06:15:15,338 reid_baseline.train INFO: Epoch[6] Iteration[240/1116] Loss: -0.114, Acc: 0.936, Base Lr: 7.97e-02
+2026-02-04 06:15:31,428 reid_baseline.train INFO: Epoch[6] Iteration[260/1116] Loss: -0.054, Acc: 0.935, Base Lr: 7.97e-02
+2026-02-04 06:15:47,536 reid_baseline.train INFO: Epoch[6] Iteration[280/1116] Loss: -0.185, Acc: 0.936, Base Lr: 7.97e-02
+2026-02-04 06:16:03,626 reid_baseline.train INFO: Epoch[6] Iteration[300/1116] Loss: -0.131, Acc: 0.936, Base Lr: 7.97e-02
+2026-02-04 06:16:19,409 reid_baseline.debug INFO: 
+[Loss Debug] iter=5900, domain=1:
+2026-02-04 06:16:19,409 reid_baseline.debug INFO:   loss_cls_expert=7.1631, loss_triplet_expert=0.0194
+2026-02-04 06:16:19,409 reid_baseline.debug INFO:   loss_center=0.9854, loss_metric_F_final=0.3928
+2026-02-04 06:16:19,409 reid_baseline.debug INFO:   loss_cls_agg=4.4192, loss_triplet_agg=0.1081
+2026-02-04 06:16:19,409 reid_baseline.debug INFO:   loss_domain=-3.1416 (used=-3.1416), loss_uniform=-3.7569 (used=-3.7569)
+2026-02-04 06:16:19,409 reid_baseline.debug INFO:   total_loss=6.1896
+
+2026-02-04 06:16:19,796 reid_baseline.train INFO: Epoch[6] Iteration[320/1116] Loss: 0.177, Acc: 0.924, Base Lr: 7.97e-02
+2026-02-04 06:16:35,913 reid_baseline.train INFO: Epoch[6] Iteration[340/1116] Loss: -0.044, Acc: 0.926, Base Lr: 7.97e-02
+2026-02-04 06:16:52,036 reid_baseline.train INFO: Epoch[6] Iteration[360/1116] Loss: -0.045, Acc: 0.929, Base Lr: 7.97e-02
+2026-02-04 06:17:08,139 reid_baseline.train INFO: Epoch[6] Iteration[380/1116] Loss: 0.049, Acc: 0.925, Base Lr: 7.97e-02
+2026-02-04 06:17:24,262 reid_baseline.train INFO: Epoch[6] Iteration[400/1116] Loss: -0.064, Acc: 0.926, Base Lr: 7.97e-02
+2026-02-04 06:17:40,003 reid_baseline.debug INFO: 
+[Loss Debug] iter=6000, domain=2:
+2026-02-04 06:17:40,003 reid_baseline.debug INFO:   loss_cls_expert=1.1651, loss_triplet_expert=0.0141
+2026-02-04 06:17:40,003 reid_baseline.debug INFO:   loss_center=0.0642, loss_metric_F_final=1.0105
+2026-02-04 06:17:40,003 reid_baseline.debug INFO:   loss_cls_agg=1.3771, loss_triplet_agg=0.0846
+2026-02-04 06:17:40,003 reid_baseline.debug INFO:   loss_domain=-3.5170 (used=-3.5170), loss_uniform=-3.9583 (used=-3.9583)
+2026-02-04 06:17:40,003 reid_baseline.debug INFO:   total_loss=-3.7599
+
+2026-02-04 06:17:40,389 reid_baseline.train INFO: Epoch[6] Iteration[420/1116] Loss: 0.093, Acc: 0.919, Base Lr: 7.97e-02
+2026-02-04 06:17:56,555 reid_baseline.train INFO: Epoch[6] Iteration[440/1116] Loss: 0.116, Acc: 0.913, Base Lr: 7.97e-02
+2026-02-04 06:18:12,688 reid_baseline.train INFO: Epoch[6] Iteration[460/1116] Loss: -0.023, Acc: 0.916, Base Lr: 7.97e-02
+2026-02-04 06:18:28,857 reid_baseline.train INFO: Epoch[6] Iteration[480/1116] Loss: 0.042, Acc: 0.915, Base Lr: 7.97e-02
+2026-02-04 06:18:44,998 reid_baseline.train INFO: Epoch[6] Iteration[500/1116] Loss: 0.131, Acc: 0.909, Base Lr: 7.97e-02
+2026-02-04 06:19:00,765 reid_baseline.debug INFO: 
+[Loss Debug] iter=6100, domain=0:
+2026-02-04 06:19:00,765 reid_baseline.debug INFO:   loss_cls_expert=1.4831, loss_triplet_expert=0.0643
+2026-02-04 06:19:00,765 reid_baseline.debug INFO:   loss_center=0.1176, loss_metric_F_final=0.8735
+2026-02-04 06:19:00,765 reid_baseline.debug INFO:   loss_cls_agg=1.4792, loss_triplet_agg=0.2066
+2026-02-04 06:19:00,765 reid_baseline.debug INFO:   loss_domain=-3.2946 (used=-3.2946), loss_uniform=-3.9373 (used=-3.9373)
+2026-02-04 06:19:00,766 reid_baseline.debug INFO:   total_loss=-3.0076
+
+2026-02-04 06:19:01,153 reid_baseline.train INFO: Epoch[6] Iteration[520/1116] Loss: 0.142, Acc: 0.907, Base Lr: 7.97e-02
+2026-02-04 06:19:17,169 reid_baseline.train INFO: Epoch[6] Iteration[540/1116] Loss: 0.523, Acc: 0.888, Base Lr: 7.97e-02
+2026-02-04 06:19:33,293 reid_baseline.train INFO: Epoch[6] Iteration[560/1116] Loss: 0.440, Acc: 0.887, Base Lr: 7.96e-02
+2026-02-04 06:19:49,371 reid_baseline.train INFO: Epoch[6] Iteration[580/1116] Loss: 0.202, Acc: 0.897, Base Lr: 7.96e-02
+2026-02-04 06:20:05,492 reid_baseline.train INFO: Epoch[6] Iteration[600/1116] Loss: 0.228, Acc: 0.892, Base Lr: 7.96e-02
+2026-02-04 06:20:21,346 reid_baseline.debug INFO: 
+[Loss Debug] iter=6200, domain=1:
+2026-02-04 06:20:21,346 reid_baseline.debug INFO:   loss_cls_expert=7.4023, loss_triplet_expert=0.0355
+2026-02-04 06:20:21,346 reid_baseline.debug INFO:   loss_center=0.9890, loss_metric_F_final=0.4354
+2026-02-04 06:20:21,347 reid_baseline.debug INFO:   loss_cls_agg=5.0212, loss_triplet_agg=0.0679
+2026-02-04 06:20:21,347 reid_baseline.debug INFO:   loss_domain=-3.1433 (used=-3.1433), loss_uniform=-3.7243 (used=-3.7243)
+2026-02-04 06:20:21,347 reid_baseline.debug INFO:   total_loss=7.0836
+
+2026-02-04 06:20:21,735 reid_baseline.train INFO: Epoch[6] Iteration[620/1116] Loss: 0.427, Acc: 0.880, Base Lr: 7.96e-02
+2026-02-04 06:20:37,919 reid_baseline.train INFO: Epoch[6] Iteration[640/1116] Loss: 0.195, Acc: 0.888, Base Lr: 7.96e-02
+2026-02-04 06:20:54,065 reid_baseline.train INFO: Epoch[6] Iteration[660/1116] Loss: 0.209, Acc: 0.888, Base Lr: 7.96e-02
+2026-02-04 06:21:10,225 reid_baseline.train INFO: Epoch[6] Iteration[680/1116] Loss: 0.282, Acc: 0.886, Base Lr: 7.96e-02
+2026-02-04 06:21:26,365 reid_baseline.train INFO: Epoch[6] Iteration[700/1116] Loss: 0.168, Acc: 0.886, Base Lr: 7.96e-02
+2026-02-04 06:21:42,004 reid_baseline.debug INFO: 
+[Loss Debug] iter=6300, domain=2:
+2026-02-04 06:21:42,004 reid_baseline.debug INFO:   loss_cls_expert=1.1424, loss_triplet_expert=0.0100
+2026-02-04 06:21:42,004 reid_baseline.debug INFO:   loss_center=0.0609, loss_metric_F_final=0.7998
+2026-02-04 06:21:42,004 reid_baseline.debug INFO:   loss_cls_agg=1.3575, loss_triplet_agg=0.0752
+2026-02-04 06:21:42,004 reid_baseline.debug INFO:   loss_domain=-3.5194 (used=-3.5194), loss_uniform=-3.9620 (used=-3.9620)
+2026-02-04 06:21:42,004 reid_baseline.debug INFO:   total_loss=-4.0358
+
+2026-02-04 06:21:42,391 reid_baseline.train INFO: Epoch[6] Iteration[720/1116] Loss: 0.539, Acc: 0.869, Base Lr: 7.96e-02
+2026-02-04 06:21:58,494 reid_baseline.train INFO: Epoch[6] Iteration[740/1116] Loss: 0.552, Acc: 0.861, Base Lr: 7.96e-02
+2026-02-04 06:22:14,569 reid_baseline.train INFO: Epoch[6] Iteration[760/1116] Loss: 0.337, Acc: 0.866, Base Lr: 7.96e-02
+2026-02-04 06:22:30,724 reid_baseline.train INFO: Epoch[6] Iteration[780/1116] Loss: 0.389, Acc: 0.858, Base Lr: 7.96e-02
+2026-02-04 06:22:46,869 reid_baseline.train INFO: Epoch[6] Iteration[800/1116] Loss: 0.467, Acc: 0.855, Base Lr: 7.96e-02
+2026-02-04 06:23:02,600 reid_baseline.debug INFO: 
+[Loss Debug] iter=6400, domain=0:
+2026-02-04 06:23:02,600 reid_baseline.debug INFO:   loss_cls_expert=1.5864, loss_triplet_expert=0.1393
+2026-02-04 06:23:02,601 reid_baseline.debug INFO:   loss_center=0.1152, loss_metric_F_final=0.6739
+2026-02-04 06:23:02,601 reid_baseline.debug INFO:   loss_cls_agg=1.4971, loss_triplet_agg=0.2224
+2026-02-04 06:23:02,601 reid_baseline.debug INFO:   loss_domain=-3.3155 (used=-3.3155), loss_uniform=-3.9433 (used=-3.9433)
+2026-02-04 06:23:02,601 reid_baseline.debug INFO:   total_loss=-3.0246
+
+2026-02-04 06:23:02,987 reid_baseline.train INFO: Epoch[6] Iteration[820/1116] Loss: 0.436, Acc: 0.851, Base Lr: 7.96e-02
+2026-02-04 06:23:19,168 reid_baseline.train INFO: Epoch[6] Iteration[840/1116] Loss: 0.463, Acc: 0.847, Base Lr: 7.96e-02
+2026-02-04 06:23:35,354 reid_baseline.train INFO: Epoch[6] Iteration[860/1116] Loss: 0.505, Acc: 0.843, Base Lr: 7.96e-02
+2026-02-04 06:23:51,527 reid_baseline.train INFO: Epoch[6] Iteration[880/1116] Loss: 0.338, Acc: 0.850, Base Lr: 7.96e-02
+2026-02-04 06:24:07,649 reid_baseline.train INFO: Epoch[6] Iteration[900/1116] Loss: 0.411, Acc: 0.847, Base Lr: 7.96e-02
+2026-02-04 06:24:23,391 reid_baseline.debug INFO: 
+[Loss Debug] iter=6500, domain=1:
+2026-02-04 06:24:23,392 reid_baseline.debug INFO:   loss_cls_expert=7.8301, loss_triplet_expert=0.0100
+2026-02-04 06:24:23,392 reid_baseline.debug INFO:   loss_center=0.9822, loss_metric_F_final=0.4720
+2026-02-04 06:24:23,392 reid_baseline.debug INFO:   loss_cls_agg=5.9110, loss_triplet_agg=0.0970
+2026-02-04 06:24:23,392 reid_baseline.debug INFO:   loss_domain=-3.1585 (used=-3.1585), loss_uniform=-3.7565 (used=-3.7565)
+2026-02-04 06:24:23,392 reid_baseline.debug INFO:   total_loss=8.3872
+
+2026-02-04 06:24:23,779 reid_baseline.train INFO: Epoch[6] Iteration[920/1116] Loss: 0.628, Acc: 0.836, Base Lr: 7.96e-02
+2026-02-04 06:24:39,937 reid_baseline.train INFO: Epoch[6] Iteration[940/1116] Loss: 0.435, Acc: 0.836, Base Lr: 7.96e-02
+2026-02-04 06:24:56,082 reid_baseline.train INFO: Epoch[6] Iteration[960/1116] Loss: 0.486, Acc: 0.834, Base Lr: 7.96e-02
+2026-02-04 06:25:12,244 reid_baseline.train INFO: Epoch[6] Iteration[980/1116] Loss: 0.552, Acc: 0.832, Base Lr: 7.96e-02
+2026-02-04 06:25:28,384 reid_baseline.train INFO: Epoch[6] Iteration[1000/1116] Loss: 0.545, Acc: 0.830, Base Lr: 7.96e-02
+2026-02-04 06:25:44,237 reid_baseline.debug INFO: 
+[Loss Debug] iter=6600, domain=2:
+2026-02-04 06:25:44,237 reid_baseline.debug INFO:   loss_cls_expert=1.1490, loss_triplet_expert=0.0015
+2026-02-04 06:25:44,237 reid_baseline.debug INFO:   loss_center=0.0583, loss_metric_F_final=1.0940
+2026-02-04 06:25:44,237 reid_baseline.debug INFO:   loss_cls_agg=1.4089, loss_triplet_agg=0.0407
+2026-02-04 06:25:44,237 reid_baseline.debug INFO:   loss_domain=-3.5272 (used=-3.5272), loss_uniform=-3.9533 (used=-3.9533)
+2026-02-04 06:25:44,237 reid_baseline.debug INFO:   total_loss=-3.7281
+
+2026-02-04 06:25:44,624 reid_baseline.train INFO: Epoch[6] Iteration[1020/1116] Loss: 0.575, Acc: 0.828, Base Lr: 7.96e-02
+2026-02-04 06:26:00,787 reid_baseline.train INFO: Epoch[6] Iteration[1040/1116] Loss: 0.637, Acc: 0.823, Base Lr: 7.96e-02
+2026-02-04 06:26:16,922 reid_baseline.train INFO: Epoch[6] Iteration[1060/1116] Loss: 0.472, Acc: 0.827, Base Lr: 7.96e-02
+2026-02-04 06:26:32,941 reid_baseline.train INFO: Epoch[6] Iteration[1080/1116] Loss: 0.829, Acc: 0.806, Base Lr: 7.96e-02
+2026-02-04 06:26:49,096 reid_baseline.train INFO: Epoch[6] Iteration[1100/1116] Loss: 0.830, Acc: 0.807, Base Lr: 7.96e-02
+2026-02-04 06:27:02,203 reid_baseline.train INFO: Epoch 6 done. Time per batch: 881.035[s] Speed: 162.1[samples/s]
+2026-02-04 06:27:02,204 reid_baseline.train INFO: ----------
+2026-02-04 06:27:06,809 reid_baseline.debug INFO: 
+[Loss Debug] iter=6700, domain=0:
+2026-02-04 06:27:06,810 reid_baseline.debug INFO:   loss_cls_expert=1.5544, loss_triplet_expert=0.0956
+2026-02-04 06:27:06,810 reid_baseline.debug INFO:   loss_center=0.1091, loss_metric_F_final=0.6701
+2026-02-04 06:27:06,810 reid_baseline.debug INFO:   loss_cls_agg=1.4885, loss_triplet_agg=0.2389
+2026-02-04 06:27:06,811 reid_baseline.debug INFO:   loss_domain=-3.2948 (used=-3.2948), loss_uniform=-3.9415 (used=-3.9415)
+2026-02-04 06:27:06,811 reid_baseline.debug INFO:   total_loss=-3.0797
+
+2026-02-04 06:27:20,115 reid_baseline.train INFO: Epoch[7] Iteration[20/1116] Loss: -2.170, Acc: 0.988, Base Lr: 7.96e-02
+2026-02-04 06:27:36,235 reid_baseline.train INFO: Epoch[7] Iteration[40/1116] Loss: -1.782, Acc: 0.983, Base Lr: 7.96e-02
+2026-02-04 06:27:52,383 reid_baseline.train INFO: Epoch[7] Iteration[60/1116] Loss: -1.382, Acc: 0.983, Base Lr: 7.96e-02
+2026-02-04 06:28:08,486 reid_baseline.train INFO: Epoch[7] Iteration[80/1116] Loss: -1.063, Acc: 0.981, Base Lr: 7.96e-02
+2026-02-04 06:28:24,646 reid_baseline.train INFO: Epoch[7] Iteration[100/1116] Loss: -0.912, Acc: 0.975, Base Lr: 7.96e-02
+2026-02-04 06:28:27,503 reid_baseline.debug INFO: 
+[Loss Debug] iter=6800, domain=1:
+2026-02-04 06:28:27,503 reid_baseline.debug INFO:   loss_cls_expert=6.7544, loss_triplet_expert=0.0153
+2026-02-04 06:28:27,503 reid_baseline.debug INFO:   loss_center=0.9481, loss_metric_F_final=0.3745
+2026-02-04 06:28:27,503 reid_baseline.debug INFO:   loss_cls_agg=3.5255, loss_triplet_agg=0.0732
+2026-02-04 06:28:27,503 reid_baseline.debug INFO:   loss_domain=-3.1458 (used=-3.1458), loss_uniform=-3.7606 (used=-3.7606)
+2026-02-04 06:28:27,503 reid_baseline.debug INFO:   total_loss=4.7846
+
+2026-02-04 06:28:40,782 reid_baseline.train INFO: Epoch[7] Iteration[120/1116] Loss: -0.776, Acc: 0.974, Base Lr: 7.96e-02
+2026-02-04 06:28:56,873 reid_baseline.train INFO: Epoch[7] Iteration[140/1116] Loss: -0.652, Acc: 0.971, Base Lr: 7.96e-02
+2026-02-04 06:29:12,989 reid_baseline.train INFO: Epoch[7] Iteration[160/1116] Loss: -0.712, Acc: 0.971, Base Lr: 7.96e-02
+2026-02-04 06:29:29,130 reid_baseline.train INFO: Epoch[7] Iteration[180/1116] Loss: -0.633, Acc: 0.971, Base Lr: 7.96e-02
+2026-02-04 06:29:45,252 reid_baseline.train INFO: Epoch[7] Iteration[200/1116] Loss: -0.484, Acc: 0.966, Base Lr: 7.95e-02
+2026-02-04 06:29:48,086 reid_baseline.debug INFO: 
+[Loss Debug] iter=6900, domain=2:
+2026-02-04 06:29:48,086 reid_baseline.debug INFO:   loss_cls_expert=1.1651, loss_triplet_expert=0.0068
+2026-02-04 06:29:48,086 reid_baseline.debug INFO:   loss_center=0.0582, loss_metric_F_final=0.8870
+2026-02-04 06:29:48,086 reid_baseline.debug INFO:   loss_cls_agg=1.3908, loss_triplet_agg=0.0706
+2026-02-04 06:29:48,086 reid_baseline.debug INFO:   loss_domain=-3.5473 (used=-3.5473), loss_uniform=-3.9636 (used=-3.9636)
+2026-02-04 06:29:48,086 reid_baseline.debug INFO:   total_loss=-3.9325
+
+2026-02-04 06:30:01,355 reid_baseline.train INFO: Epoch[7] Iteration[220/1116] Loss: -0.543, Acc: 0.964, Base Lr: 7.95e-02
+2026-02-04 06:30:17,514 reid_baseline.train INFO: Epoch[7] Iteration[240/1116] Loss: -0.497, Acc: 0.966, Base Lr: 7.95e-02
+2026-02-04 06:30:33,646 reid_baseline.train INFO: Epoch[7] Iteration[260/1116] Loss: -0.419, Acc: 0.965, Base Lr: 7.95e-02
+2026-02-04 06:30:49,789 reid_baseline.train INFO: Epoch[7] Iteration[280/1116] Loss: -0.503, Acc: 0.962, Base Lr: 7.95e-02
+2026-02-04 06:31:05,991 reid_baseline.train INFO: Epoch[7] Iteration[300/1116] Loss: -0.422, Acc: 0.959, Base Lr: 7.95e-02
+2026-02-04 06:31:08,722 reid_baseline.debug INFO: 
+[Loss Debug] iter=7000, domain=0:
+2026-02-04 06:31:08,723 reid_baseline.debug INFO:   loss_cls_expert=3.7338, loss_triplet_expert=0.1151
+2026-02-04 06:31:08,723 reid_baseline.debug INFO:   loss_center=0.1662, loss_metric_F_final=0.5176
+2026-02-04 06:31:08,723 reid_baseline.debug INFO:   loss_cls_agg=3.8585, loss_triplet_agg=0.1645
+2026-02-04 06:31:08,723 reid_baseline.debug INFO:   loss_domain=-3.3693 (used=-3.3693), loss_uniform=-3.2269 (used=-3.2269)
+2026-02-04 06:31:08,723 reid_baseline.debug INFO:   total_loss=1.9594
+
+2026-02-04 06:31:22,157 reid_baseline.train INFO: Epoch[7] Iteration[320/1116] Loss: -0.010, Acc: 0.937, Base Lr: 7.95e-02
+2026-02-04 06:31:38,309 reid_baseline.train INFO: Epoch[7] Iteration[340/1116] Loss: -0.273, Acc: 0.944, Base Lr: 7.95e-02
+2026-02-04 06:31:54,454 reid_baseline.train INFO: Epoch[7] Iteration[360/1116] Loss: -0.251, Acc: 0.943, Base Lr: 7.95e-02
+2026-02-04 06:32:10,622 reid_baseline.train INFO: Epoch[7] Iteration[380/1116] Loss: -0.220, Acc: 0.944, Base Lr: 7.95e-02
+2026-02-04 06:32:26,766 reid_baseline.train INFO: Epoch[7] Iteration[400/1116] Loss: -0.350, Acc: 0.948, Base Lr: 7.95e-02
+2026-02-04 06:32:29,606 reid_baseline.debug INFO: 
+[Loss Debug] iter=7100, domain=1:
+2026-02-04 06:32:29,606 reid_baseline.debug INFO:   loss_cls_expert=7.0935, loss_triplet_expert=0.0139
+2026-02-04 06:32:29,606 reid_baseline.debug INFO:   loss_center=0.9546, loss_metric_F_final=0.3901
+2026-02-04 06:32:29,606 reid_baseline.debug INFO:   loss_cls_agg=3.9049, loss_triplet_agg=0.0765
+2026-02-04 06:32:29,606 reid_baseline.debug INFO:   loss_domain=-3.1408 (used=-3.1408), loss_uniform=-3.7063 (used=-3.7063)
+2026-02-04 06:32:29,606 reid_baseline.debug INFO:   total_loss=5.5864
+
+2026-02-04 06:32:42,831 reid_baseline.train INFO: Epoch[7] Iteration[420/1116] Loss: -0.029, Acc: 0.928, Base Lr: 7.95e-02
+2026-02-04 06:32:58,945 reid_baseline.train INFO: Epoch[7] Iteration[440/1116] Loss: -0.065, Acc: 0.932, Base Lr: 7.95e-02
+2026-02-04 06:33:15,112 reid_baseline.train INFO: Epoch[7] Iteration[460/1116] Loss: -0.216, Acc: 0.936, Base Lr: 7.95e-02
+2026-02-04 06:33:31,279 reid_baseline.train INFO: Epoch[7] Iteration[480/1116] Loss: -0.195, Acc: 0.932, Base Lr: 7.95e-02
+2026-02-04 06:33:47,430 reid_baseline.train INFO: Epoch[7] Iteration[500/1116] Loss: -0.122, Acc: 0.934, Base Lr: 7.95e-02
+2026-02-04 06:33:50,265 reid_baseline.debug INFO: 
+[Loss Debug] iter=7200, domain=2:
+2026-02-04 06:33:50,266 reid_baseline.debug INFO:   loss_cls_expert=1.1506, loss_triplet_expert=0.0026
+2026-02-04 06:33:50,266 reid_baseline.debug INFO:   loss_center=0.0541, loss_metric_F_final=0.9212
+2026-02-04 06:33:50,266 reid_baseline.debug INFO:   loss_cls_agg=1.3810, loss_triplet_agg=0.0488
+2026-02-04 06:33:50,266 reid_baseline.debug INFO:   loss_domain=-3.5405 (used=-3.5405), loss_uniform=-3.9634 (used=-3.9634)
+2026-02-04 06:33:50,266 reid_baseline.debug INFO:   total_loss=-3.9455
+
+2026-02-04 06:34:03,565 reid_baseline.train INFO: Epoch[7] Iteration[520/1116] Loss: -0.114, Acc: 0.926, Base Lr: 7.95e-02
+2026-02-04 06:34:19,692 reid_baseline.train INFO: Epoch[7] Iteration[540/1116] Loss: -0.093, Acc: 0.928, Base Lr: 7.95e-02
+2026-02-04 06:34:35,835 reid_baseline.train INFO: Epoch[7] Iteration[560/1116] Loss: -0.040, Acc: 0.927, Base Lr: 7.95e-02
+2026-02-04 06:34:51,985 reid_baseline.train INFO: Epoch[7] Iteration[580/1116] Loss: -0.191, Acc: 0.928, Base Lr: 7.95e-02
+2026-02-04 06:35:08,147 reid_baseline.train INFO: Epoch[7] Iteration[600/1116] Loss: -0.122, Acc: 0.931, Base Lr: 7.95e-02
+2026-02-04 06:35:10,978 reid_baseline.debug INFO: 
+[Loss Debug] iter=7300, domain=0:
+2026-02-04 06:35:10,978 reid_baseline.debug INFO:   loss_cls_expert=1.5960, loss_triplet_expert=0.0808
+2026-02-04 06:35:10,978 reid_baseline.debug INFO:   loss_center=0.0955, loss_metric_F_final=0.6764
+2026-02-04 06:35:10,978 reid_baseline.debug INFO:   loss_cls_agg=1.4942, loss_triplet_agg=0.2156
+2026-02-04 06:35:10,978 reid_baseline.debug INFO:   loss_domain=-3.2954 (used=-3.2954), loss_uniform=-3.9355 (used=-3.9355)
+2026-02-04 06:35:10,978 reid_baseline.debug INFO:   total_loss=-3.0724
+
+2026-02-04 06:35:24,287 reid_baseline.train INFO: Epoch[7] Iteration[620/1116] Loss: 0.079, Acc: 0.920, Base Lr: 7.95e-02
+2026-02-04 06:35:40,434 reid_baseline.train INFO: Epoch[7] Iteration[640/1116] Loss: -0.110, Acc: 0.926, Base Lr: 7.95e-02
+2026-02-04 06:35:56,594 reid_baseline.train INFO: Epoch[7] Iteration[660/1116] Loss: -0.061, Acc: 0.925, Base Lr: 7.95e-02
+2026-02-04 06:36:12,732 reid_baseline.train INFO: Epoch[7] Iteration[680/1116] Loss: 0.033, Acc: 0.921, Base Lr: 7.95e-02
+2026-02-04 06:36:28,888 reid_baseline.train INFO: Epoch[7] Iteration[700/1116] Loss: -0.081, Acc: 0.923, Base Lr: 7.95e-02
+2026-02-04 06:36:31,734 reid_baseline.debug INFO: 
+[Loss Debug] iter=7400, domain=1:
+2026-02-04 06:36:31,734 reid_baseline.debug INFO:   loss_cls_expert=7.5237, loss_triplet_expert=0.0304
+2026-02-04 06:36:31,734 reid_baseline.debug INFO:   loss_center=0.9555, loss_metric_F_final=0.3634
+2026-02-04 06:36:31,735 reid_baseline.debug INFO:   loss_cls_agg=4.9581, loss_triplet_agg=0.1045
+2026-02-04 06:36:31,735 reid_baseline.debug INFO:   loss_domain=-3.1368 (used=-3.1368), loss_uniform=-3.7054 (used=-3.7054)
+2026-02-04 06:36:31,735 reid_baseline.debug INFO:   total_loss=7.0933
+
+2026-02-04 06:36:45,149 reid_baseline.train INFO: Epoch[7] Iteration[720/1116] Loss: 0.112, Acc: 0.907, Base Lr: 7.95e-02
+2026-02-04 06:37:01,320 reid_baseline.train INFO: Epoch[7] Iteration[740/1116] Loss: 0.172, Acc: 0.904, Base Lr: 7.95e-02
+2026-02-04 06:37:17,434 reid_baseline.train INFO: Epoch[7] Iteration[760/1116] Loss: 0.026, Acc: 0.905, Base Lr: 7.95e-02
+2026-02-04 06:37:33,553 reid_baseline.train INFO: Epoch[7] Iteration[780/1116] Loss: 0.073, Acc: 0.899, Base Lr: 7.95e-02
+2026-02-04 06:37:49,672 reid_baseline.train INFO: Epoch[7] Iteration[800/1116] Loss: 0.163, Acc: 0.896, Base Lr: 7.95e-02
+2026-02-04 06:37:52,508 reid_baseline.debug INFO: 
+[Loss Debug] iter=7500, domain=2:
+2026-02-04 06:37:52,508 reid_baseline.debug INFO:   loss_cls_expert=1.1560, loss_triplet_expert=0.0020
+2026-02-04 06:37:52,508 reid_baseline.debug INFO:   loss_center=0.0528, loss_metric_F_final=0.7073
+2026-02-04 06:37:52,508 reid_baseline.debug INFO:   loss_cls_agg=1.3672, loss_triplet_agg=0.0576
+2026-02-04 06:37:52,508 reid_baseline.debug INFO:   loss_domain=-3.5501 (used=-3.5501), loss_uniform=-3.9569 (used=-3.9569)
+2026-02-04 06:37:52,509 reid_baseline.debug INFO:   total_loss=-4.1640
+
+2026-02-04 06:38:05,691 reid_baseline.train INFO: Epoch[7] Iteration[820/1116] Loss: 0.345, Acc: 0.877, Base Lr: 7.95e-02
+2026-02-04 06:38:21,863 reid_baseline.train INFO: Epoch[7] Iteration[840/1116] Loss: 0.293, Acc: 0.890, Base Lr: 7.95e-02
+2026-02-04 06:38:37,999 reid_baseline.train INFO: Epoch[7] Iteration[860/1116] Loss: 0.317, Acc: 0.886, Base Lr: 7.94e-02
+2026-02-04 06:38:54,174 reid_baseline.train INFO: Epoch[7] Iteration[880/1116] Loss: 0.142, Acc: 0.892, Base Lr: 7.94e-02
+2026-02-04 06:39:10,342 reid_baseline.train INFO: Epoch[7] Iteration[900/1116] Loss: 0.222, Acc: 0.888, Base Lr: 7.94e-02
+2026-02-04 06:39:13,168 reid_baseline.debug INFO: 
+[Loss Debug] iter=7600, domain=0:
+2026-02-04 06:39:13,168 reid_baseline.debug INFO:   loss_cls_expert=1.5116, loss_triplet_expert=0.0366
+2026-02-04 06:39:13,168 reid_baseline.debug INFO:   loss_center=0.0886, loss_metric_F_final=0.7596
+2026-02-04 06:39:13,168 reid_baseline.debug INFO:   loss_cls_agg=1.4329, loss_triplet_agg=0.1598
+2026-02-04 06:39:13,168 reid_baseline.debug INFO:   loss_domain=-3.2916 (used=-3.2916), loss_uniform=-3.9164 (used=-3.9164)
+2026-02-04 06:39:13,168 reid_baseline.debug INFO:   total_loss=-3.2189
+
+2026-02-04 06:39:26,413 reid_baseline.train INFO: Epoch[7] Iteration[920/1116] Loss: 0.485, Acc: 0.878, Base Lr: 7.94e-02
+2026-02-04 06:39:42,516 reid_baseline.train INFO: Epoch[7] Iteration[940/1116] Loss: 0.273, Acc: 0.880, Base Lr: 7.94e-02
+2026-02-04 06:39:58,622 reid_baseline.train INFO: Epoch[7] Iteration[960/1116] Loss: 0.286, Acc: 0.876, Base Lr: 7.94e-02
+2026-02-04 06:40:14,789 reid_baseline.train INFO: Epoch[7] Iteration[980/1116] Loss: 0.358, Acc: 0.876, Base Lr: 7.94e-02
+2026-02-04 06:40:30,922 reid_baseline.train INFO: Epoch[7] Iteration[1000/1116] Loss: 0.227, Acc: 0.877, Base Lr: 7.94e-02
+2026-02-04 06:40:33,751 reid_baseline.debug INFO: 
+[Loss Debug] iter=7700, domain=1:
+2026-02-04 06:40:33,751 reid_baseline.debug INFO:   loss_cls_expert=7.7701, loss_triplet_expert=0.0617
+2026-02-04 06:40:33,751 reid_baseline.debug INFO:   loss_center=0.9591, loss_metric_F_final=0.3334
+2026-02-04 06:40:33,751 reid_baseline.debug INFO:   loss_cls_agg=5.4191, loss_triplet_agg=0.0899
+2026-02-04 06:40:33,751 reid_baseline.debug INFO:   loss_domain=-3.1274 (used=-3.1274), loss_uniform=-3.6997 (used=-3.6997)
+2026-02-04 06:40:33,751 reid_baseline.debug INFO:   total_loss=7.8062
+
+2026-02-04 06:40:47,067 reid_baseline.train INFO: Epoch[7] Iteration[1020/1116] Loss: 0.411, Acc: 0.871, Base Lr: 7.94e-02
+2026-02-04 06:41:03,184 reid_baseline.train INFO: Epoch[7] Iteration[1040/1116] Loss: 0.431, Acc: 0.866, Base Lr: 7.94e-02
+2026-02-04 06:41:19,226 reid_baseline.train INFO: Epoch[7] Iteration[1060/1116] Loss: 0.649, Acc: 0.845, Base Lr: 7.94e-02
+2026-02-04 06:41:35,348 reid_baseline.train INFO: Epoch[7] Iteration[1080/1116] Loss: 0.567, Acc: 0.843, Base Lr: 7.94e-02
+2026-02-04 06:41:51,471 reid_baseline.train INFO: Epoch[7] Iteration[1100/1116] Loss: 0.607, Acc: 0.840, Base Lr: 7.94e-02
+2026-02-04 06:41:54,301 reid_baseline.debug INFO: 
+[Loss Debug] iter=7800, domain=2:
+2026-02-04 06:41:54,301 reid_baseline.debug INFO:   loss_cls_expert=1.1335, loss_triplet_expert=0.0038
+2026-02-04 06:41:54,301 reid_baseline.debug INFO:   loss_center=0.0532, loss_metric_F_final=0.8136
+2026-02-04 06:41:54,301 reid_baseline.debug INFO:   loss_cls_agg=1.3639, loss_triplet_agg=0.0486
+2026-02-04 06:41:54,301 reid_baseline.debug INFO:   loss_domain=-3.5508 (used=-3.5508), loss_uniform=-3.9690 (used=-3.9690)
+2026-02-04 06:41:54,302 reid_baseline.debug INFO:   total_loss=-4.1033
+
+2026-02-04 06:42:04,549 reid_baseline.train INFO: Epoch 7 done. Time per batch: 880.839[s] Speed: 162.2[samples/s]
+2026-02-04 06:42:04,550 reid_baseline.train INFO: ----------
+2026-02-04 06:42:22,698 reid_baseline.train INFO: Epoch[8] Iteration[20/1116] Loss: -2.371, Acc: 0.996, Base Lr: 7.94e-02
+2026-02-04 06:42:38,780 reid_baseline.train INFO: Epoch[8] Iteration[40/1116] Loss: -1.973, Acc: 0.993, Base Lr: 7.94e-02
+2026-02-04 06:42:54,882 reid_baseline.train INFO: Epoch[8] Iteration[60/1116] Loss: -1.603, Acc: 0.990, Base Lr: 7.94e-02
+2026-02-04 06:43:10,967 reid_baseline.train INFO: Epoch[8] Iteration[80/1116] Loss: -1.269, Acc: 0.985, Base Lr: 7.94e-02
+2026-02-04 06:43:17,005 reid_baseline.debug INFO: 
+[Loss Debug] iter=7900, domain=0:
+2026-02-04 06:43:17,006 reid_baseline.debug INFO:   loss_cls_expert=1.7863, loss_triplet_expert=0.1236
+2026-02-04 06:43:17,006 reid_baseline.debug INFO:   loss_center=0.0974, loss_metric_F_final=0.6144
+2026-02-04 06:43:17,006 reid_baseline.debug INFO:   loss_cls_agg=1.6077, loss_triplet_agg=0.2598
+2026-02-04 06:43:17,006 reid_baseline.debug INFO:   loss_domain=-3.3086 (used=-3.3086), loss_uniform=-3.9581 (used=-3.9581)
+2026-02-04 06:43:17,006 reid_baseline.debug INFO:   total_loss=-2.7776
+
+2026-02-04 06:43:27,033 reid_baseline.train INFO: Epoch[8] Iteration[100/1116] Loss: -1.016, Acc: 0.970, Base Lr: 7.94e-02
+2026-02-04 06:43:43,156 reid_baseline.train INFO: Epoch[8] Iteration[120/1116] Loss: -0.923, Acc: 0.972, Base Lr: 7.94e-02
+2026-02-04 06:43:59,298 reid_baseline.train INFO: Epoch[8] Iteration[140/1116] Loss: -0.863, Acc: 0.977, Base Lr: 7.94e-02
+2026-02-04 06:44:15,458 reid_baseline.train INFO: Epoch[8] Iteration[160/1116] Loss: -0.926, Acc: 0.978, Base Lr: 7.94e-02
+2026-02-04 06:44:31,727 reid_baseline.train INFO: Epoch[8] Iteration[180/1116] Loss: -0.823, Acc: 0.976, Base Lr: 7.94e-02
+2026-02-04 06:44:37,778 reid_baseline.debug INFO: 
+[Loss Debug] iter=8000, domain=1:
+2026-02-04 06:44:37,778 reid_baseline.debug INFO:   loss_cls_expert=6.9659, loss_triplet_expert=0.0692
+2026-02-04 06:44:37,778 reid_baseline.debug INFO:   loss_center=0.9116, loss_metric_F_final=0.4613
+2026-02-04 06:44:37,778 reid_baseline.debug INFO:   loss_cls_agg=3.4226, loss_triplet_agg=0.1013
+2026-02-04 06:44:37,778 reid_baseline.debug INFO:   loss_domain=-3.1162 (used=-3.1162), loss_uniform=-3.7083 (used=-3.7083)
+2026-02-04 06:44:37,779 reid_baseline.debug INFO:   total_loss=5.1074
+
+2026-02-04 06:44:47,873 reid_baseline.train INFO: Epoch[8] Iteration[200/1116] Loss: -0.690, Acc: 0.973, Base Lr: 7.94e-02
+2026-02-04 06:45:03,992 reid_baseline.train INFO: Epoch[8] Iteration[220/1116] Loss: -0.731, Acc: 0.967, Base Lr: 7.94e-02
+2026-02-04 06:45:20,013 reid_baseline.train INFO: Epoch[8] Iteration[240/1116] Loss: -0.413, Acc: 0.951, Base Lr: 7.94e-02
+2026-02-04 06:45:36,132 reid_baseline.train INFO: Epoch[8] Iteration[260/1116] Loss: -0.451, Acc: 0.958, Base Lr: 7.94e-02
+2026-02-04 06:45:52,243 reid_baseline.train INFO: Epoch[8] Iteration[280/1116] Loss: -0.640, Acc: 0.963, Base Lr: 7.94e-02
+2026-02-04 06:45:58,284 reid_baseline.debug INFO: 
+[Loss Debug] iter=8100, domain=2:
+2026-02-04 06:45:58,284 reid_baseline.debug INFO:   loss_cls_expert=1.1267, loss_triplet_expert=0.0000
+2026-02-04 06:45:58,284 reid_baseline.debug INFO:   loss_center=0.0499, loss_metric_F_final=0.7951
+2026-02-04 06:45:58,285 reid_baseline.debug INFO:   loss_cls_agg=1.3748, loss_triplet_agg=0.0569
+2026-02-04 06:45:58,285 reid_baseline.debug INFO:   loss_domain=-3.5369 (used=-3.5369), loss_uniform=-3.9603 (used=-3.9603)
+2026-02-04 06:45:58,285 reid_baseline.debug INFO:   total_loss=-4.0938
+
+2026-02-04 06:46:08,342 reid_baseline.train INFO: Epoch[8] Iteration[300/1116] Loss: -0.600, Acc: 0.965, Base Lr: 7.94e-02
+2026-02-04 06:46:24,339 reid_baseline.train INFO: Epoch[8] Iteration[320/1116] Loss: -0.215, Acc: 0.950, Base Lr: 7.94e-02
+2026-02-04 06:46:40,441 reid_baseline.train INFO: Epoch[8] Iteration[340/1116] Loss: -0.440, Acc: 0.954, Base Lr: 7.94e-02
+2026-02-04 06:46:56,574 reid_baseline.train INFO: Epoch[8] Iteration[360/1116] Loss: -0.444, Acc: 0.957, Base Lr: 7.93e-02
+2026-02-04 06:47:12,836 reid_baseline.train INFO: Epoch[8] Iteration[380/1116] Loss: -0.407, Acc: 0.958, Base Lr: 7.93e-02
+2026-02-04 06:47:18,789 reid_baseline.debug INFO: 
+[Loss Debug] iter=8200, domain=0:
+2026-02-04 06:47:18,789 reid_baseline.debug INFO:   loss_cls_expert=1.6508, loss_triplet_expert=0.1359
+2026-02-04 06:47:18,789 reid_baseline.debug INFO:   loss_center=0.0870, loss_metric_F_final=0.5743
+2026-02-04 06:47:18,789 reid_baseline.debug INFO:   loss_cls_agg=1.5409, loss_triplet_agg=0.2180
+2026-02-04 06:47:18,790 reid_baseline.debug INFO:   loss_domain=-3.3136 (used=-3.3136), loss_uniform=-3.9366 (used=-3.9366)
+2026-02-04 06:47:18,790 reid_baseline.debug INFO:   total_loss=-3.0434
+
+2026-02-04 06:47:28,856 reid_baseline.train INFO: Epoch[8] Iteration[400/1116] Loss: -0.256, Acc: 0.942, Base Lr: 7.93e-02
+2026-02-04 06:47:44,988 reid_baseline.train INFO: Epoch[8] Iteration[420/1116] Loss: -0.213, Acc: 0.948, Base Lr: 7.93e-02
+2026-02-04 06:48:01,120 reid_baseline.train INFO: Epoch[8] Iteration[440/1116] Loss: -0.231, Acc: 0.951, Base Lr: 7.93e-02
+2026-02-04 06:48:17,239 reid_baseline.train INFO: Epoch[8] Iteration[460/1116] Loss: -0.383, Acc: 0.955, Base Lr: 7.93e-02
+2026-02-04 06:48:33,400 reid_baseline.train INFO: Epoch[8] Iteration[480/1116] Loss: -0.274, Acc: 0.952, Base Lr: 7.93e-02
+2026-02-04 06:48:39,469 reid_baseline.debug INFO: 
+[Loss Debug] iter=8300, domain=1:
+2026-02-04 06:48:39,470 reid_baseline.debug INFO:   loss_cls_expert=7.1652, loss_triplet_expert=0.0208
+2026-02-04 06:48:39,470 reid_baseline.debug INFO:   loss_center=0.9201, loss_metric_F_final=0.5879
+2026-02-04 06:48:39,470 reid_baseline.debug INFO:   loss_cls_agg=4.0324, loss_triplet_agg=0.0667
+2026-02-04 06:48:39,470 reid_baseline.debug INFO:   loss_domain=-3.1145 (used=-3.1145), loss_uniform=-3.7169 (used=-3.7169)
+2026-02-04 06:48:39,470 reid_baseline.debug INFO:   total_loss=5.9617
+
+2026-02-04 06:48:49,549 reid_baseline.train INFO: Epoch[8] Iteration[500/1116] Loss: -0.250, Acc: 0.951, Base Lr: 7.93e-02
+2026-02-04 06:49:05,626 reid_baseline.train INFO: Epoch[8] Iteration[520/1116] Loss: -0.267, Acc: 0.944, Base Lr: 7.93e-02
+2026-02-04 06:49:21,727 reid_baseline.train INFO: Epoch[8] Iteration[540/1116] Loss: -0.274, Acc: 0.943, Base Lr: 7.93e-02
+2026-02-04 06:49:37,839 reid_baseline.train INFO: Epoch[8] Iteration[560/1116] Loss: -0.208, Acc: 0.939, Base Lr: 7.93e-02
+2026-02-04 06:49:53,983 reid_baseline.train INFO: Epoch[8] Iteration[580/1116] Loss: -0.370, Acc: 0.943, Base Lr: 7.93e-02
+2026-02-04 06:50:00,056 reid_baseline.debug INFO: 
+[Loss Debug] iter=8400, domain=2:
+2026-02-04 06:50:00,056 reid_baseline.debug INFO:   loss_cls_expert=1.1286, loss_triplet_expert=0.0000
+2026-02-04 06:50:00,056 reid_baseline.debug INFO:   loss_center=0.0496, loss_metric_F_final=0.8382
+2026-02-04 06:50:00,057 reid_baseline.debug INFO:   loss_cls_agg=1.3534, loss_triplet_agg=0.0495
+2026-02-04 06:50:00,057 reid_baseline.debug INFO:   loss_domain=-3.5497 (used=-3.5497), loss_uniform=-3.9593 (used=-3.9593)
+2026-02-04 06:50:00,057 reid_baseline.debug INFO:   total_loss=-4.0896
+
+2026-02-04 06:50:10,116 reid_baseline.train INFO: Epoch[8] Iteration[600/1116] Loss: -0.311, Acc: 0.943, Base Lr: 7.93e-02

@@ -59,4 +59,4 @@ class ImageDataset(Dataset):
         else:
             # ✅ 5-tuple: (img, pid_original, pid_global, camid, domain)
             # Note: img_path not included to avoid dataloader issues
-            return img, pid, pid_agg, camid, domain
+            return img, pid, pid_agg, camid, domain, img_path

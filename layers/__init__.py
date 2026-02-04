@@ -225,7 +225,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
     grl = GradientReverseLayer(lambda_=1.0)
 
     def loss_func(score_expert, score_final, score_agg,
-                  feat_expert, feat_final, feat_agg,
+                  feat_expert, feat_final, feat_agg, memory_features, memory_bank_old, 
                   target, target_agg, domain_label=None,
                   feat_expert_before_bn=None, feat_final_before_bn=None,
                   feat_agg_before_bn=None):
@@ -292,6 +292,17 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 loss_cls_agg = torch.tensor(0.0, device=score_expert.device)
                 loss_triplet_agg = torch.tensor(0.0, device=score_expert.device)
                 
+                # 对memory_features进行L2归一化
+                memory_features_normalized = torch.nn.functional.normalize(memory_features, p=2, dim=1)
+                
+                # 计算 domain_loss 和 uniform_loss，只有值 > -4 时才使用
+                loss_domain_raw = domain_loss(f = memory_features_normalized, memory_bank_old = memory_bank_old, dids = domain_label)
+                loss_uniform_raw = uniform_loss(memory_features_normalized)
+                
+                # 检查并过滤异常值
+                loss_domain = loss_domain_raw if loss_domain_raw.item() > -4.0 else torch.tensor(0.0, device=score_expert.device)
+                loss_uniform = loss_uniform_raw if loss_uniform_raw.item() > -4.0 else torch.tensor(0.0, device=score_expert.device)
+                
                 if score_final is not None and feat_final is not None:
                     # ⭐ 修复：使用BN前的特征计算metric loss (与META原始代码NECK_FEAT:before一致)
                     feat_for_metric_expert = feat_expert_before_bn if feat_expert_before_bn is not None else feat_expert
@@ -329,7 +340,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                              loss_center +
                              loss_metric_F_final +
                              loss_cls_agg +
-                             loss_triplet_agg)
+                             loss_triplet_agg+
+                             loss_domain+
+                             loss_uniform)
                 
                 # 调试：定期打印各个loss的数值（每100个batch打印一次）
                 global _loss_debug_counter
@@ -340,6 +353,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
+                    logger.info(f"  loss_domain={loss_domain_raw.item():.4f} (used={loss_domain.item():.4f}), loss_uniform={loss_uniform_raw.item():.4f} (used={loss_uniform.item():.4f})")
                     logger.info(f"  total_loss={total_loss.item():.4f}\n")
                 
                 return total_loss
@@ -385,6 +399,87 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
         else:
             print('expected METRIC_LOSS_TYPE with center should be center, triplet_center'
                   'but got {}'.format(cfg.MODEL.METRIC_LOSS_TYPE))
+    
+    def domain_loss(f, memory_bank_old, dids):
+        """
+        Domain内的uniform loss：让同域内不同类别的样本分散
+        
+        Args:
+            f: 当前batch特征 (m, D)
+            c: memory bank特征 (n, D) - 包含所有domain的样本
+            dids: 当前batch的domain标签 (m,) - META sampler保证都是同一个domain
+        """
+        c = memory_bank_old.features
+        m, n = f.size(0), c.size(0)
+          # (n, D)
+        # 🔧 安全检查：确保有足够的样本
+        if m == 0 or n == 0:
+            return torch.tensor(0.0, device=f.device, requires_grad=True)
+        
+        # 计算欧氏距离矩阵 (m, n)
+        xx = torch.pow(f, 2).sum(1, keepdim=True).expand(m, n)
+        yy = torch.pow(c, 2).sum(1, keepdim=True).expand(n, m).t()
+        dist = xx + yy - 2 * f @ c.t()
+        
+        # 🔧 因为每个batch只有一个domain，直接用第一个样本的domain ID
+        current_domain = dids[0].item()
+        
+        # 创建同域mask：只选择memory bank中与当前domain相同的样本
+        # memory_bank.labels应该在初始化时包含所有domain的样本
+        domain_mask = (memory_bank_old.labels == current_domain).float()  # (n,)
+        
+        # 检查同域样本数量
+        same_domain_count = domain_mask.sum().item()
+        if same_domain_count < 2:
+            # 同域样本太少，无法计算uniform loss
+            logger.warning(f"Domain {current_domain} has only {same_domain_count} samples in memory bank")
+            return torch.tensor(0.0, device=f.device, requires_grad=True)
+        
+        # 给不同domain的位置加巨大惩罚，排序时会被排到最后
+        masked_dist = dist + (9999999.) * (1 - domain_mask.unsqueeze(0))  # (m, n)
+        
+        # 升序排序：距离最近的在前
+        sorted_dist, indices = torch.sort(masked_dist, dim=1, descending=False)
+        
+        # 取前k个邻居（跳过自己），只保留同域样本
+        # ⚠️ 关键：不要取太多，否则会包含被mask的大距离样本
+        k = min(10, same_domain_count - 1, m)  # 最多取10个邻居
+        if k < 1:
+            return torch.tensor(0.0, device=f.device, requires_grad=True)
+        
+        sorted_dist = sorted_dist[:, 1:k+1]  # 跳过自己(第0个)，取前k个
+        
+        # 🔧 数值稳定性修复：限制距离范围，防止exp下溢
+        sorted_dist = torch.clamp(sorted_dist, min=0.0, max=50.0)  # 限制最大距离
+        
+        # Uniform loss: -log(mean(exp(-2*dist)))
+        # 添加epsilon防止log(0)
+        loss = sorted_dist.mul(-2).exp().mean().add(1e-8).log()
+        
+        return loss
+    
+    def uniform_loss(f):
+        """
+        Uniform loss: 让batch内的样本尽可能分散
+        
+        Args:
+            f: batch特征 (m, D)
+        """
+        m = f.size(0)
+        if m < 2:
+            return torch.tensor(0.0, device=f.device, requires_grad=True)
+        
+        # 计算batch内所有样本对的距离
+        dist = torch.pdist(f, p=2)  # (m*(m-1)/2,) 所有pair的距离
+        
+        # 🔧 数值稳定性修复：限制距离范围
+        dist = torch.clamp(dist, min=0.0, max=50.0)
+        
+        # Uniform loss: -log(mean(exp(-2*dist)))
+        # 添加epsilon防止log(0)
+        loss = dist.pow(2).mul(-2).exp().mean().add(1e-8).log()
+        
+        return loss
     
     # Helper function for metric loss
     def _get_pair_distances(features, targets):
