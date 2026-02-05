@@ -32,8 +32,22 @@ DATALOADER:
   NUM_WORKERS: 8
 
 SOLVER:
-  UNIFORM_LOSS_WEIGHT: 0.1
-  DOMAIN_LOSS_WEIGHT: 0.1
+  # ============ BAU风格的特征分布Loss ============
+  # 🔑 设计思想：
+  # - Uniform Loss (负数): 让batch内所有特征分散 → 防止特征坍塌
+  # - Domain Loss (负数): 让同域内不同ID特征分散 → 增强域内判别性
+  # - Alignment Loss (正数): 让同ID特征聚合 → 保持类内紧凑
+  # 
+  # ⚠️ 权重调参指南：
+  # - Uniform/Domain是负数，加入total_loss会减少总loss
+  # - 最小化负值 = 让它更负 = 让距离变大 = 分散
+  # - Alignment是正数，需要足够大的权重来平衡分散效果
+  #
+  # BAU原始: uniform=1.0, domain=1.0, align=1.5
+  # 我们的配置需要根据META框架调整
+  UNIFORM_LOSS_WEIGHT: 1.0    # BAU原始权重
+  DOMAIN_LOSS_WEIGHT: 1.0     # BAU原始权重  
+  ALIGNMENT_LOSS_WEIGHT: 1.5  # BAU原始权重，平衡分散效果
   # ============ META原始优化器配置 (SGD + CosineAnnealingLR) ============
   OPTIMIZER_NAME: 'SGD'
   MAX_EPOCHS: 120  # ⭐ META原始120 epochs

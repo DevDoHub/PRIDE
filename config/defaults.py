@@ -129,12 +129,15 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 # META-specific loss weights
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
-# Alignment Loss: 让同ID样本聚合（平衡 uniform 和 domain 的分散效果）
-_C.SOLVER.ALIGNMENT_LOSS_WEIGHT = 0.5
-# Uniform Loss: 让batch内特征分散
-_C.SOLVER.UNIFORM_LOSS_WEIGHT = 0.1
-# Domain Loss: 让同域内不同ID特征分散
-_C.SOLVER.DOMAIN_LOSS_WEIGHT = 0.1
+
+# ============ BAU风格的特征分布Loss ============
+# 这些loss帮助学习更好的特征分布：
+# - Alignment: 同ID聚合（正数loss）
+# - Uniform: batch内分散（负数loss）
+# - Domain: 同域内不同ID分散（负数loss）
+_C.SOLVER.ALIGNMENT_LOSS_WEIGHT = 1.5  # BAU原始权重
+_C.SOLVER.UNIFORM_LOSS_WEIGHT = 1.0    # BAU原始权重
+_C.SOLVER.DOMAIN_LOSS_WEIGHT = 1.0     # BAU原始权重
 
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone

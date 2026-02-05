@@ -15576,3 +15576,5 @@ TEST:
 
 2026-02-05 17:12:19,840 reid_baseline.train INFO: Epoch[92] Iteration[60/1116] Loss: 4.206, Acc: 0.996, Base Lr: 1.11e-02
 2026-02-05 17:12:35,978 reid_baseline.train INFO: Epoch[92] Iteration[80/1116] Loss: 4.747, Acc: 0.979, Base Lr: 1.10e-02
+2026-02-05 17:12:52,285 reid_baseline.train INFO: Epoch[92] Iteration[100/1116] Loss: 4.779, Acc: 0.983, Base Lr: 1.10e-02
+2026-02-05 17:13:08,601 reid_baseline.train INFO: Epoch[92] Iteration[120/1116] Loss: 4.801, Acc: 0.988, Base Lr: 1.10e-02

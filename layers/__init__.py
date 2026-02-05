@@ -295,25 +295,30 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 # 对memory_features进行L2归一化
                 memory_features_normalized = torch.nn.functional.normalize(memory_features, p=2, dim=1)
                 
-                # 计算 domain_loss 和 uniform_loss，只有值 > -4 时才使用
-                loss_domain_raw = domain_loss(f = memory_features_normalized, memory_bank_old = memory_bank_old, dids = domain_label)
+                # ============ BAU风格的特征分布Loss ============
+                # 🔑 设计思想：
+                # - Uniform Loss (负数): 让batch内所有特征分散 → 防止特征坍塌
+                # - Domain Loss (负数): 让同域内不同ID特征分散 → 增强域内判别性  
+                # - Alignment Loss (正数): 让同ID特征聚合 → 保持类内紧凑
+                #
+                # 数学原理：
+                # total_loss = ... + alignment(正) + uniform(负) + domain(负)
+                # 最小化时：alignment被减小(聚合)，负值被更负(分散)
+                
+                # 获取权重
+                alignment_loss_weight = getattr(cfg.SOLVER, 'ALIGNMENT_LOSS_WEIGHT', 1.5)
+                uniform_loss_weight = getattr(cfg.SOLVER, 'UNIFORM_LOSS_WEIGHT', 1.0)
+                domain_loss_weight = getattr(cfg.SOLVER, 'DOMAIN_LOSS_WEIGHT', 1.0)
+                
+                # 计算三个loss
                 loss_uniform_raw = uniform_loss(memory_features_normalized)
-                
-                # ============ Alignment Loss（平衡分散效果）============
-                # 🔑 关键：添加 alignment loss 来平衡 uniform 和 domain 的分散效果
-                # - uniform/domain loss: 负数，让特征分散
-                # - alignment loss: 正数，让同ID特征聚合
-                # - 两者平衡 = 既保持类间分离，又保持类内紧凑
-                alignment_loss_weight = getattr(cfg.SOLVER, 'ALIGNMENT_LOSS_WEIGHT', 0.5)
+                loss_domain_raw = domain_loss(f=memory_features_normalized, memory_bank_old=memory_bank_old, dids=domain_label)
                 loss_alignment_raw = alignment_loss(memory_features_normalized, target_agg)
-                loss_alignment = alignment_loss_weight * loss_alignment_raw
                 
-                # 使用权重控制这两个loss的贡献
-                uniform_loss_weight = getattr(cfg.SOLVER, 'UNIFORM_LOSS_WEIGHT', 0.0)
-                domain_loss_weight = getattr(cfg.SOLVER, 'DOMAIN_LOSS_WEIGHT', 0.0)
-                
-                loss_domain = domain_loss_weight * loss_domain_raw
-                loss_uniform = uniform_loss_weight * loss_uniform_raw
+                # 应用权重
+                loss_uniform = uniform_loss_weight * loss_uniform_raw      # 负数
+                loss_domain = domain_loss_weight * loss_domain_raw         # 负数
+                loss_alignment = alignment_loss_weight * loss_alignment_raw # 正数
                 
                 if score_final is not None and feat_final is not None:
                     # ⭐ 修复：使用BN前的特征计算metric loss (与META原始代码NECK_FEAT:before一致)
@@ -506,10 +511,15 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
         """
         Alignment Loss: 让同ID的样本特征接近（平衡 uniform 和 domain 的分散效果）
         
-        这是 BAU Alignment Loss 的简化版本，不需要双增强：
+        这是适配META框架的Alignment Loss：
         - 在 batch 内计算所有样本对的距离
         - 只对同ID的样本对计算loss（正样本对）
         - 最小化同ID样本之间的距离 = 聚合效果
+        
+        与Triplet Loss的区别：
+        - Triplet只关注hardest positive/negative
+        - Alignment关注所有同ID样本对的平均距离
+        - 更强的聚合约束
         
         Args:
             f: batch特征 (m, D)，已归一化
@@ -522,14 +532,16 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
         if m < 2:
             return torch.tensor(0.0, device=f.device, requires_grad=True)
         
-        # 计算欧氏距离矩阵 (m, m)
+        # 🔧 修复：使用sqrt后的欧氏距离，而不是距离的平方
+        # 归一化特征的欧氏距离范围是 [0, 2]，比距离平方 [0, 4] 更有意义
         xx = torch.pow(f, 2).sum(1, keepdim=True).expand(m, m)
         yy = torch.pow(f, 2).sum(1, keepdim=True).expand(m, m).t()
-        dist = xx + yy - 2 * f @ f.t()  # (m, m)
+        dist_sq = xx + yy - 2 * f @ f.t()  # (m, m) 距离的平方
+        dist = torch.clamp(dist_sq, min=1e-12).sqrt()  # 欧氏距离
         
         # 创建同ID mask：只选择同ID的样本对
-        target = target.unsqueeze(-1)  # (m, 1)
-        mask = torch.eq(target, target.T).float()  # (m, m)
+        target_expand = target.unsqueeze(-1)  # (m, 1)
+        mask = torch.eq(target_expand, target_expand.T).float()  # (m, m)
         
         # 去除对角线（自己和自己）
         mask = mask - torch.eye(m, device=f.device)
