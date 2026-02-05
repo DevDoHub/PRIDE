@@ -14,7 +14,8 @@ class MemoryBank(nn.Module):
         self.momentum = momentum
 
         self.register_buffer('features', torch.zeros(num_samples, num_features, dtype=torch.float))
-        self.register_buffer('labels', torch.zeros(num_samples, num_features, dtype=torch.long))
+        # 🔧 修复：labels是每个样本的domain标签，维度应该是 (num_samples,) 而不是 (num_samples, num_features)
+        self.register_buffer('labels', torch.zeros(num_samples, dtype=torch.long))
 
     def momentum_update(self, inputs, targets):
         for x, y in zip(inputs, targets):

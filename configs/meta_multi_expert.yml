@@ -32,6 +32,8 @@ DATALOADER:
   NUM_WORKERS: 8
 
 SOLVER:
+  UNIFORM_LOSS_WEIGHT: 0.1
+  DOMAIN_LOSS_WEIGHT: 0.1
   # ============ META原始优化器配置 (SGD + CosineAnnealingLR) ============
   OPTIMIZER_NAME: 'SGD'
   MAX_EPOCHS: 120  # ⭐ META原始120 epochs

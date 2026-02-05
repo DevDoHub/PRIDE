@@ -129,6 +129,12 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 # META-specific loss weights
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
+# Alignment Loss: 让同ID样本聚合（平衡 uniform 和 domain 的分散效果）
+_C.SOLVER.ALIGNMENT_LOSS_WEIGHT = 0.5
+# Uniform Loss: 让batch内特征分散
+_C.SOLVER.UNIFORM_LOSS_WEIGHT = 0.1
+# Domain Loss: 让同域内不同ID特征分散
+_C.SOLVER.DOMAIN_LOSS_WEIGHT = 0.1
 
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone

@@ -98,7 +98,7 @@ def train(cfg):
 
     num_iters_per_epoch = len(train_loader)
 
-    memory_bank = MemoryBank(2048, num_classes).cuda()
+    memory_bank = MemoryBank(4096, num_classes).cuda()
 
 
     # prepare model

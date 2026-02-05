@@ -299,9 +299,21 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 loss_domain_raw = domain_loss(f = memory_features_normalized, memory_bank_old = memory_bank_old, dids = domain_label)
                 loss_uniform_raw = uniform_loss(memory_features_normalized)
                 
-                # 检查并过滤异常值
-                loss_domain = loss_domain_raw if loss_domain_raw.item() > -4.0 else torch.tensor(0.0, device=score_expert.device)
-                loss_uniform = loss_uniform_raw if loss_uniform_raw.item() > -4.0 else torch.tensor(0.0, device=score_expert.device)
+                # ============ Alignment Loss（平衡分散效果）============
+                # 🔑 关键：添加 alignment loss 来平衡 uniform 和 domain 的分散效果
+                # - uniform/domain loss: 负数，让特征分散
+                # - alignment loss: 正数，让同ID特征聚合
+                # - 两者平衡 = 既保持类间分离，又保持类内紧凑
+                alignment_loss_weight = getattr(cfg.SOLVER, 'ALIGNMENT_LOSS_WEIGHT', 0.5)
+                loss_alignment_raw = alignment_loss(memory_features_normalized, target_agg)
+                loss_alignment = alignment_loss_weight * loss_alignment_raw
+                
+                # 使用权重控制这两个loss的贡献
+                uniform_loss_weight = getattr(cfg.SOLVER, 'UNIFORM_LOSS_WEIGHT', 0.0)
+                domain_loss_weight = getattr(cfg.SOLVER, 'DOMAIN_LOSS_WEIGHT', 0.0)
+                
+                loss_domain = domain_loss_weight * loss_domain_raw
+                loss_uniform = uniform_loss_weight * loss_uniform_raw
                 
                 if score_final is not None and feat_final is not None:
                     # ⭐ 修复：使用BN前的特征计算metric loss (与META原始代码NECK_FEAT:before一致)
@@ -341,6 +353,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                              loss_metric_F_final +
                              loss_cls_agg +
                              loss_triplet_agg+
+                             loss_alignment+
                              loss_domain+
                              loss_uniform)
                 
@@ -353,7 +366,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
-                    logger.info(f"  loss_domain={loss_domain_raw.item():.4f} (used={loss_domain.item():.4f}), loss_uniform={loss_uniform_raw.item():.4f} (used={loss_uniform.item():.4f})")
+                    logger.info(f"  loss_alignment={loss_alignment_raw.item():.4f} (used={loss_alignment.item():.4f}) [聚合]")
+                    logger.info(f"  loss_domain={loss_domain_raw.item():.4f} (used={loss_domain.item():.4f}) [分散]")
+                    logger.info(f"  loss_uniform={loss_uniform_raw.item():.4f} (used={loss_uniform.item():.4f}) [分散]")
                     logger.info(f"  total_loss={total_loss.item():.4f}\n")
                 
                 return total_loss
@@ -452,8 +467,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
         # 🔧 数值稳定性修复：限制距离范围，防止exp下溢
         sorted_dist = torch.clamp(sorted_dist, min=0.0, max=50.0)  # 限制最大距离
         
-        # Uniform loss: -log(mean(exp(-2*dist)))
-        # 添加epsilon防止log(0)
+        # ✅ BAU原始公式（负数是正确的！）
+        # loss = log(mean(exp(-2*dist))) 输出负值 ∈ (-∞, 0)
+        # 最小化负值 = 让它更负 = 让exp更小 = 让dist变大 = 特征分散 ✓
         loss = sorted_dist.mul(-2).exp().mean().add(1e-8).log()
         
         return loss
@@ -461,6 +477,10 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
     def uniform_loss(f):
         """
         Uniform loss: 让batch内的样本尽可能分散
+        
+        公式修正: loss = -log(mean(exp(-t*||zi-zj||^2)))
+        这个公式本身会产生负值(因为exp的结果<1)，我们取负号使其为正值
+        最小化 -loss = 最大化 log(mean(exp(-t*dist^2))) = 让dist变大 = 让特征分散
         
         Args:
             f: batch特征 (m, D)
@@ -475,9 +495,53 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
         # 🔧 数值稳定性修复：限制距离范围
         dist = torch.clamp(dist, min=0.0, max=50.0)
         
-        # Uniform loss: -log(mean(exp(-2*dist)))
-        # 添加epsilon防止log(0)
+        # ✅ BAU原始公式（负数是正确的！）
+        # loss = log(mean(exp(-2*dist²))) 输出负值 ∈ (-∞, 0)
+        # 最小化负值 = 让它更负 = 让exp更小 = 让dist变大 = 特征分散 ✓
         loss = dist.pow(2).mul(-2).exp().mean().add(1e-8).log()
+        
+        return loss
+    
+    def alignment_loss(f, target):
+        """
+        Alignment Loss: 让同ID的样本特征接近（平衡 uniform 和 domain 的分散效果）
+        
+        这是 BAU Alignment Loss 的简化版本，不需要双增强：
+        - 在 batch 内计算所有样本对的距离
+        - 只对同ID的样本对计算loss（正样本对）
+        - 最小化同ID样本之间的距离 = 聚合效果
+        
+        Args:
+            f: batch特征 (m, D)，已归一化
+            target: person ID 标签 (m,)
+        
+        Returns:
+            对同ID样本对的平均距离（正数）
+        """
+        m = f.size(0)
+        if m < 2:
+            return torch.tensor(0.0, device=f.device, requires_grad=True)
+        
+        # 计算欧氏距离矩阵 (m, m)
+        xx = torch.pow(f, 2).sum(1, keepdim=True).expand(m, m)
+        yy = torch.pow(f, 2).sum(1, keepdim=True).expand(m, m).t()
+        dist = xx + yy - 2 * f @ f.t()  # (m, m)
+        
+        # 创建同ID mask：只选择同ID的样本对
+        target = target.unsqueeze(-1)  # (m, 1)
+        mask = torch.eq(target, target.T).float()  # (m, m)
+        
+        # 去除对角线（自己和自己）
+        mask = mask - torch.eye(m, device=f.device)
+        
+        # 检查是否有同ID的样本对
+        num_positive_pairs = mask.sum()
+        if num_positive_pairs < 1:
+            return torch.tensor(0.0, device=f.device, requires_grad=True)
+        
+        # 只对同ID的样本对计算平均距离
+        # 这是正数，最小化它 = 让同ID特征接近 = 聚合效果
+        loss = (dist * mask).sum() / num_positive_pairs
         
         return loss
     
