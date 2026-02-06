@@ -391,6 +391,16 @@ def do_train_with_center(
     logger = logging.getLogger("reid_baseline.train")
     logger.info("Start training")
     
+    # ========== CF-W₂模式日志 ==========
+    emd_logger = logging.getLogger("reid_baseline.emd")
+    if hasattr(model, '_cf_skew_thresh'):
+        emd_logger.info("="*60)
+        emd_logger.info("[CF-W\u2082] Cornish-Fisher Wasserstein-2\u8ddd\u79bb\u5df2\u542f\u7528")
+        emd_logger.info(f"  \u504f\u5ea6\u53ef\u9760\u6027\u9608\u503c: n >= {model._cf_skew_thresh}")
+        emd_logger.info(f"  \u5cf0\u5ea6\u53ef\u9760\u6027\u9608\u503c: n >= {model._cf_kurt_thresh}")
+        emd_logger.info(f"  \u7406\u8bba\u7cfb\u6570: skew=1/18\u22480.056, kurt=1/96\u22480.010")
+        emd_logger.info("="*60)
+    
     # Enable mixed precision training with Apex if specified in config
     use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
     # ⭐ META关键: Backbone Freeze Warmup

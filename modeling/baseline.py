@@ -273,6 +273,15 @@ class Baseline(nn.Module):
         self.mse_loss = nn.MSELoss(reduce=True, size_average=True)
         self.ranking_loss = nn.MarginRankingLoss(margin=0.0)
         
+        # ============ CF-W₂ 可靠性阈值 (固定常数, 不可学习) ============
+        # Cornish-Fisher展开的高阶矩系数由理论推导得出:
+        #   偏度系数 = 1/18, 峰度系数 = 1/96
+        # 可靠性阈值: 当空间像素数 n < threshold 时, 降低高阶矩的贡献
+        #   Var(skew) ≈ 6/n → 需要 n≥200 才有合理的SNR
+        #   Var(kurt) ≈ 24/n → 需要 n≥1000 才有合理的SNR
+        self._cf_skew_thresh = 200    # 偏度可靠性阈值
+        self._cf_kurt_thresh = 1000   # 峰度可靠性阈值
+        
         # Pixel normalization (in-model normalization)
         pixel_mean = torch.tensor([0.485, 0.456, 0.406]).view(1, -1, 1, 1)
         pixel_std = torch.tensor([0.229, 0.224, 0.225]).view(1, -1, 1, 1)
@@ -548,50 +557,91 @@ class Baseline(nn.Module):
             return features
     
     def _calculate_emd_distance_training(self, expert_id):
-        """Calculate EMD distance for training (per-sample, returns (N, 53))
+        """Calculate CF-W₂ distance for expert routing (per-sample, returns (N, num_layers))
         
-        与META原始代码一致：
-        for i in range(len(self.bn_mean_Expert2)):
-            EMD_ = self.EMD(self.bn_mean_Expert2[i], self.bn_var_Expert2[i],
-                           self.in_mean_Expert2[i], self.in_var_Expert2[i])
-            if i==0:
-                EMD_Expert2 = EMD_
-            else:
-                EMD_Expert2 = torch.cat((EMD_Expert2, EMD_), dim=-1)
+        Cornish-Fisher Wasserstein-2距离:
+        1. 每层BN/IN独立计算CF-W₂
+        2. 高阶矩(偏度/峰度)的贡献基于该层空间分辨率自动调节
+        3. 最后concatenate所有层的距离
         
         Args:
             expert_id: 1, 2, or 3
         
         Returns:
-            EMD distance tensor (N, num_bn_layers) - per-sample, per-layer distance
+            EMD distance tensor (N, num_layers) - per-sample, per-layer distance
         """
         if expert_id == 1:
             bn_mean, bn_var = self.bn_mean_expert1, self.bn_var_expert1
             in_mean, in_var = self.in_mean_expert1, self.in_var_expert1
+            bn_skew, bn_kurt = self.bn_skew_expert1, self.bn_kurt_expert1
+            in_skew, in_kurt = self.in_skew_expert1, self.in_kurt_expert1
+            in_spatial = self.in_spatial_expert1
         elif expert_id == 2:
             bn_mean, bn_var = self.bn_mean_expert2, self.bn_var_expert2
             in_mean, in_var = self.in_mean_expert2, self.in_var_expert2
+            bn_skew, bn_kurt = self.bn_skew_expert2, self.bn_kurt_expert2
+            in_skew, in_kurt = self.in_skew_expert2, self.in_kurt_expert2
+            in_spatial = self.in_spatial_expert2
         else:
             bn_mean, bn_var = self.bn_mean_expert3, self.bn_var_expert3
             in_mean, in_var = self.in_mean_expert3, self.in_var_expert3
+            bn_skew, bn_kurt = self.bn_skew_expert3, self.bn_kurt_expert3
+            in_skew, in_kurt = self.in_skew_expert3, self.in_kurt_expert3
+            in_spatial = self.in_spatial_expert3
         
         device = next(self.parameters()).device
         
         if len(bn_mean) == 0 or len(in_mean) == 0:
-            # 如果统计量未收集，返回零张量
-            # 假设batch_size为64，但实际会在forward时覆盖
-            return torch.zeros(64, 53).to(device)
+            batch_size = in_mean[0].shape[0] if len(in_mean) > 0 and in_mean[0].dim() > 1 else 64
+            return torch.zeros(batch_size, 53).to(device)
+        
+        # 检查高阶矩是否全部可用
+        has_high_order = (len(bn_skew) == len(bn_mean) and 
+                         len(bn_kurt) == len(bn_mean) and
+                         len(in_skew) == len(in_mean) and 
+                         len(in_kurt) == len(in_mean) and
+                         len(bn_skew) > 0 and
+                         len(in_spatial) == len(in_mean))
+        
+        # 仅首次打印
+        if not hasattr(self, '_emd_mode_logged'):
+            self._emd_mode_logged = True
+            import logging
+            logger = logging.getLogger('reid_baseline.emd')
+            if has_high_order:
+                spatial_str = ', '.join([str(s) for s in in_spatial[:6]]) + '...'
+                logger.info(f"[CF-W₂] Cornish-Fisher Wasserstein-2距离已启用")
+                logger.info(f"[CF-W₂] 层数={len(bn_mean)}, spatial_sizes=[{spatial_str}]")
+                logger.info(f"[CF-W₂] 可靠性阈值: skew_thresh={self._cf_skew_thresh}, kurt_thresh={self._cf_kurt_thresh}")
+            else:
+                logger.warning(f"[CF-W₂] 降级到纯2阶矩W₂")
+                logger.warning(f"[CF-W₂] bn_skew={len(bn_skew)}, in_skew={len(in_skew)}, in_spatial={len(in_spatial)}")
         
         EMD_list = []
-        for i in range(len(bn_mean)):
-            if i < len(in_mean):
-                EMD_ = self.EMD(bn_mean[i], bn_var[i], in_mean[i], in_var[i])  # (N, 1)
-                EMD_list.append(EMD_)
+        num_layers = min(len(bn_mean), len(in_mean))
+        
+        for i in range(num_layers):
+            if has_high_order and in_skew[i] is not None and in_kurt[i] is not None:
+                spatial = in_spatial[i] if i < len(in_spatial) else 0
+                EMD_ = self.EMD_CF_W2(
+                    bn_mean[i], bn_var[i], bn_skew[i], bn_kurt[i],
+                    in_mean[i], in_var[i], in_skew[i], in_kurt[i],
+                    spatial_size=spatial
+                )
+            else:
+                # 降级: 纯2阶矩
+                EMD_ = self.EMD_CF_W2(
+                    bn_mean[i], bn_var[i], None, None,
+                    in_mean[i], in_var[i], None, None,
+                    spatial_size=0
+                )
+            EMD_list.append(EMD_)
         
         if EMD_list:
-            return torch.cat(EMD_list, dim=-1)  # (N, num_layers)
+            return torch.cat(EMD_list, dim=-1)
         else:
-            return torch.zeros(64, len(bn_mean)).to(device)
+            batch_size = in_mean[0].shape[0] if len(in_mean) > 0 and in_mean[0].dim() > 1 else 64
+            return torch.zeros(batch_size, len(bn_mean)).to(device)
             
 
     def load_param(self, trained_path):
@@ -635,147 +685,290 @@ class Baseline(nn.Module):
     def init_bn_lists(self):
         """Initialize BN statistics lists for each expert"""
         self.bn_mean_expert1 = []
-        self.bn_mean_expert2 = []   
-        self.bn_mean_expert3 = []
         self.bn_var_expert1 = []
-        self.bn_var_expert2 = []   
+        self.bn_skew_expert1 = []  # 新增
+        self.bn_kurt_expert1 = []  # 新增
+        
+        self.bn_mean_expert2 = []
+        self.bn_var_expert2 = []
+        self.bn_skew_expert2 = []
+        self.bn_kurt_expert2 = []
+        
+        self.bn_mean_expert3 = []
         self.bn_var_expert3 = []
+        self.bn_skew_expert3 = []
+        self.bn_kurt_expert3 = []
 
     def init_in_lists(self):
         """Initialize Instance Norm statistics lists for each expert"""
         self.in_mean_expert1 = []  
         self.in_var_expert1 = []
+        self.in_skew_expert1 = []
+        self.in_kurt_expert1 = []
+        self.in_spatial_expert1 = []  # IN层的空间分辨率 H×W
+        
         self.in_mean_expert2 = []  
         self.in_var_expert2 = []
+        self.in_skew_expert2 = []
+        self.in_kurt_expert2 = []
+        self.in_spatial_expert2 = []
+        
         self.in_mean_expert3 = []  
         self.in_var_expert3 = []
+        self.in_skew_expert3 = []
+        self.in_kurt_expert3 = []
+        self.in_spatial_expert3 = []
     
     def get_bn_list(self):
-        """Collect BN running statistics from backbone for EMD calculation"""
+        """Collect BN running statistics from backbone for EMD calculation
+        
+        收集策略与META原始代码一致：
+        - 非downsample层: bn{position}{expert_id} 对应 Expert{expert_id}
+          - bn11, bn21, bn31 -> Expert1
+          - bn12, bn22, bn32 -> Expert2
+          - bn13, bn23, bn33 -> Expert3
+        - downsample层: .{expert_id+1} 对应 Expert{expert_id}
+          - .2 -> Expert1, .3 -> Expert2, .4 -> Expert3
+        
+        收集的统计量:
+        - running_mean: 1阶矩（均值）
+        - running_var: 2阶矩（方差）
+        - running_skew: 3阶矩（偏度）
+        - running_kurt: 4阶矩（峰度）
+        """
         self.init_bn_lists()
+        
         for module_name, value in self.base.state_dict().items():
+            # 跳过None值（理论上不应该发生，因为已修复初始化）
+            if value is None:
+                continue
+                
             if 'downsample' not in module_name:
-                # Collect bn11, bn21, bn31 for Expert1
+                # ============ Non-downsample layers ============
+                # Expert1: bn11, bn21, bn31
                 if ('bn11.running_mean' in module_name or 'bn21.running_mean' in module_name or 
                     'bn31.running_mean' in module_name):
                     self.bn_mean_expert1.append(value)
                 elif ('bn11.running_var' in module_name or 'bn21.running_var' in module_name or 
                       'bn31.running_var' in module_name):
                     self.bn_var_expert1.append(value)
-                # Collect bn12, bn22, bn32 for Expert2
+                elif ('bn11.running_skew' in module_name or 'bn21.running_skew' in module_name or 
+                      'bn31.running_skew' in module_name):
+                    self.bn_skew_expert1.append(value)
+                elif ('bn11.running_kurt' in module_name or 'bn21.running_kurt' in module_name or 
+                      'bn31.running_kurt' in module_name):
+                    self.bn_kurt_expert1.append(value)
+                    
+                # Expert2: bn12, bn22, bn32
                 elif ('bn12.running_mean' in module_name or 'bn22.running_mean' in module_name or 
                       'bn32.running_mean' in module_name):
                     self.bn_mean_expert2.append(value)
                 elif ('bn12.running_var' in module_name or 'bn22.running_var' in module_name or 
                       'bn32.running_var' in module_name):
                     self.bn_var_expert2.append(value)
-                # Collect bn13, bn23, bn33 for Expert3
+                elif ('bn12.running_skew' in module_name or 'bn22.running_skew' in module_name or 
+                      'bn32.running_skew' in module_name):
+                    self.bn_skew_expert2.append(value)
+                elif ('bn12.running_kurt' in module_name or 'bn22.running_kurt' in module_name or 
+                      'bn32.running_kurt' in module_name):
+                    self.bn_kurt_expert2.append(value)
+                    
+                # Expert3: bn13, bn23, bn33
                 elif ('bn13.running_mean' in module_name or 'bn23.running_mean' in module_name or 
                       'bn33.running_mean' in module_name):
                     self.bn_mean_expert3.append(value)
                 elif ('bn13.running_var' in module_name or 'bn23.running_var' in module_name or 
                       'bn33.running_var' in module_name):
                     self.bn_var_expert3.append(value)
+                elif ('bn13.running_skew' in module_name or 'bn23.running_skew' in module_name or 
+                      'bn33.running_skew' in module_name):
+                    self.bn_skew_expert3.append(value)
+                elif ('bn13.running_kurt' in module_name or 'bn23.running_kurt' in module_name or 
+                      'bn33.running_kurt' in module_name):
+                    self.bn_kurt_expert3.append(value)
             else:
-                # Downsample layers: .2=expert1, .3=expert2, .4=expert3
+                # ============ Downsample layers ============
+                # 命名格式: layer{x}.{y}.downsample.{idx}.running_{stat}
+                # idx=2 -> Expert1, idx=3 -> Expert2, idx=4 -> Expert3
+                
+                # Expert1: downsample.2
                 if '.2.running_mean' in module_name:
                     self.bn_mean_expert1.append(value)
                 elif '.2.running_var' in module_name:
                     self.bn_var_expert1.append(value)
+                elif '.2.running_skew' in module_name:
+                    self.bn_skew_expert1.append(value)
+                elif '.2.running_kurt' in module_name:
+                    self.bn_kurt_expert1.append(value)
+                    
+                # Expert2: downsample.3
                 elif '.3.running_mean' in module_name:
                     self.bn_mean_expert2.append(value)
                 elif '.3.running_var' in module_name:
                     self.bn_var_expert2.append(value)
+                elif '.3.running_skew' in module_name:
+                    self.bn_skew_expert2.append(value)
+                elif '.3.running_kurt' in module_name:
+                    self.bn_kurt_expert2.append(value)
+                    
+                # Expert3: downsample.4
                 elif '.4.running_mean' in module_name:
                     self.bn_mean_expert3.append(value)
                 elif '.4.running_var' in module_name:
                     self.bn_var_expert3.append(value)
-                elif '.4.running_mean' in module_name:
-                    self.bn_mean_expert3.append(value)
-                elif '.4.running_var' in module_name:
-                    self.bn_var_expert3.append(value)
+                elif '.4.running_skew' in module_name:
+                    self.bn_skew_expert3.append(value)
+                elif '.4.running_kurt' in module_name:
+                    self.bn_kurt_expert3.append(value)
     
     def get_in_expert_list(self, expert_id):
-        """Collect Instance Norm statistics for specific expert
+        """Collect Instance Norm statistics: mean, var, skewness, kurtosis, spatial_size
         
-        修复：直接从IN_cal模块获取属性，而不是从state_dict
-        因为IN统计量现在是普通属性而不是registered buffer
+        遍历backbone中所有IN_cal模块, 按顺序收集统计量.
+        spatial_size记录该层的H×W, 用于CF-W₂可靠性加权.
         """
         if expert_id == 1:
-            self.in_mean_expert1 = []
-            self.in_var_expert1 = []
+            self.in_mean_expert1, self.in_var_expert1 = [], []
+            self.in_skew_expert1, self.in_kurt_expert1 = [], []
+            self.in_spatial_expert1 = []
         elif expert_id == 2:
-            self.in_mean_expert2 = []
-            self.in_var_expert2 = []
+            self.in_mean_expert2, self.in_var_expert2 = [], []
+            self.in_skew_expert2, self.in_kurt_expert2 = [], []
+            self.in_spatial_expert2 = []
         elif expert_id == 3:
-            self.in_mean_expert3 = []
-            self.in_var_expert3 = []
+            self.in_mean_expert3, self.in_var_expert3 = [], []
+            self.in_skew_expert3, self.in_kurt_expert3 = [], []
+            self.in_spatial_expert3 = []
         
-        # 遍历所有IN_cal模块收集统计量
         for name, module in self.base.named_modules():
             if module.__class__.__name__ == 'IN_cal':
                 if hasattr(module, 'mean_in') and module.mean_in is not None:
+                    m = module.mean_in.detach().clone()
+                    v = module.var_in.detach().clone() if module.var_in is not None else None
+                    s = module.skew_in.detach().clone() if hasattr(module, 'skew_in') and module.skew_in is not None else None
+                    k = module.kurt_in.detach().clone() if hasattr(module, 'kurt_in') and module.kurt_in is not None else None
+                    sp = module.spatial_size if hasattr(module, 'spatial_size') and module.spatial_size is not None else 0
+                    
                     if expert_id == 1:
-                        self.in_mean_expert1.append(module.mean_in.detach().clone())
+                        self.in_mean_expert1.append(m)
+                        self.in_var_expert1.append(v)
+                        self.in_skew_expert1.append(s)
+                        self.in_kurt_expert1.append(k)
+                        self.in_spatial_expert1.append(sp)
                     elif expert_id == 2:
-                        self.in_mean_expert2.append(module.mean_in.detach().clone())
+                        self.in_mean_expert2.append(m)
+                        self.in_var_expert2.append(v)
+                        self.in_skew_expert2.append(s)
+                        self.in_kurt_expert2.append(k)
+                        self.in_spatial_expert2.append(sp)
                     elif expert_id == 3:
-                        self.in_mean_expert3.append(module.mean_in.detach().clone())
-                
-                if hasattr(module, 'var_in') and module.var_in is not None:
-                    if expert_id == 1:
-                        self.in_var_expert1.append(module.var_in.detach().clone())
-                    elif expert_id == 2:
-                        self.in_var_expert2.append(module.var_in.detach().clone())
-                    elif expert_id == 3:
-                        self.in_var_expert3.append(module.var_in.detach().clone())
-    
-    def EMD(self, u1, c1_squ, u2, c2_squ):
-        """Calculate Earth Mover's Distance between BN statistics and IN statistics
+                        self.in_mean_expert3.append(m)
+                        self.in_var_expert3.append(v)
+                        self.in_skew_expert3.append(s)
+                        self.in_kurt_expert3.append(k)
+                        self.in_spatial_expert3.append(sp)
         
-        与META原始代码一致：
-        def EMD(self, u1, c1_squ, u2, c2_squ):  # u1,c1_squ [C] | u2, c2_squ [N,C]
-            u1 = u1.repeat(u2.shape[0], 1)
-            c1_squ = c1_squ.repeat(c2_squ.shape[0], 1)
-            W = ((u1 - u2).pow(2).sum(dim=-1) + (c1_squ.pow(1/2) - c2_squ.pow(1/2)).pow(2).sum(dim=-1)).pow(1/2)
-            return W.unsqueeze(-1)
+    def EMD_CF_W2(self, u1, v1, s1, k1, u2, v2, s2, k2, spatial_size=0):
+        """Cornish-Fisher Wasserstein-2 distance between BN and IN distributions
+        
+        数学推导 (Cornish-Fisher展开):
+        ────────────────────────────────────
+        对非高斯分布P, Cornish-Fisher逼近其分位数函数:
+          F_P^{-1}(u) = μ + σ·g(z),  z = Φ^{-1}(u)
+          g(z) = z + (γ₁/6)(z²-1) + (γ₂/24)(z³-3z)
+        
+        代入 W₂² = ∫[F_P^{-1}(u) - F_Q^{-1}(u)]² du 并利用高斯矩, 得:
+        
+        W₂²(P,Q) = Σ_c [ (Δμ_c)² + (Δσ_c)² 
+                        + (1/18)·r₃·(σ_P·γ₁_P - σ_Q·γ₁_Q)_c²
+                        + (1/96)·r₄·(σ_P·γ₂_P - σ_Q·γ₂_Q)_c² ]
+        
+        其中 r₃, r₄ 是基于空间像素数n的可靠性系数:
+          r₃ = min(1, n/n_thresh_skew)
+          r₄ = min(1, n/n_thresh_kurt)
+        
+        当γ₁=γ₂=0或spatial_size过小时, 自动退化为META原始W₂距离.
+        ────────────────────────────────────
         
         Args:
-            u1, c1_squ: mean and variance of expert's BN running statistics (shape: (C,))
-            u2, c2_squ: mean and variance of current batch's IN statistics (shape: (N, C))
+            u1: BN running mean (C,)
+            v1: BN running variance (C,)
+            s1: BN running skewness (C,) or None
+            k1: BN running kurtosis (C,) or None
+            u2: IN mean (N, C)
+            v2: IN variance (N, C)
+            s2: IN skewness (N, C) or None
+            k2: IN kurtosis (N, C) or None
+            spatial_size: H×W of the feature map at this layer (int)
         
         Returns:
-            EMD distance tensor (shape: (N, 1)) - per-sample distance to this expert
+            W₂ distance tensor (N, 1) - per-sample distance
         """
         device = u1.device if isinstance(u1, torch.Tensor) else next(self.parameters()).device
         
         u1 = u1.to(device)
+        v1 = v1.to(device)
         u2 = u2.to(device)
-        c1_squ = c1_squ.to(device)
-        c2_squ = c2_squ.to(device)
+        v2 = v2.to(device)
         
-        # 确保形状正确
-        # BN统计量: (C,) -> 扩展到 (N, C)
-        # IN统计量: (N, C)
+        # ---- 特殊情况: IN统计量是1D (不该发生, 但兼容) ----
         if u2.dim() == 1:
-            # 如果IN统计量意外地是1D (旧的错误情况)，按旧逻辑处理
             W = ((u1 - u2).pow(2).sum() + 
-                 (c1_squ.pow(0.5) - c2_squ.pow(0.5)).pow(2).sum()).pow(0.5)
-            return W.unsqueeze(0)  # Shape: (1,)
+                (v1.pow(0.5) - v2.pow(0.5)).pow(2).sum()).pow(0.5)
+            return W.unsqueeze(0)
         
-        # 正确的META实现：
-        # 扩展BN统计量以匹配batch size
         N = u2.shape[0]
-        u1_expanded = u1.unsqueeze(0).expand(N, -1)  # (C,) -> (N, C)
-        c1_expanded = c1_squ.unsqueeze(0).expand(N, -1)  # (C,) -> (N, C)
         
-        # 计算Wasserstein距离 (EMD for Gaussian distributions)
-        # W_2 = sqrt(||mu1-mu2||^2 + ||sigma1 - sigma2||^2)
-        # 这里sigma = sqrt(variance)
-        W = ((u1_expanded - u2).pow(2).sum(dim=-1) + 
-             (c1_expanded.pow(0.5) - c2_squ.pow(0.5)).pow(2).sum(dim=-1)).pow(0.5)
+        # ---- 标准差 (σ = √v, 避免除零) ----
+        eps = 1e-6
+        sigma1 = (v1 + eps).pow(0.5)          # (C,)
+        sigma2 = (v2 + eps).pow(0.5)          # (N, C)
         
-        return W.unsqueeze(-1)  # Shape: (N, 1)
+        # 扩展BN统计量以匹配batch size
+        u1_exp = u1.unsqueeze(0).expand(N, -1)     # (N, C)
+        sigma1_exp = sigma1.unsqueeze(0).expand(N, -1)  # (N, C)
+        
+        # ---- 第1项 + 第2项: 原始W₂距离 (均值差 + 标准差差) ----
+        W2_sq = (u1_exp - u2).pow(2).sum(dim=-1) + \
+                (sigma1_exp - sigma2).pow(2).sum(dim=-1)   # (N,)
+        
+        # ---- 高阶矩修正项 (CF展开) ----
+        W3_sq = torch.zeros(N, device=device)
+        W4_sq = torch.zeros(N, device=device)
+        
+        use_skew = (s1 is not None and s2 is not None and spatial_size > 0)
+        use_kurt = (k1 is not None and k2 is not None and spatial_size > 0)
+        
+        if use_skew:
+            s1 = s1.to(device)
+            s2 = s2.to(device)
+            # 可靠性系数 r₃ = min(1, n / n_thresh)
+            r3 = min(1.0, spatial_size / self._cf_skew_thresh)
+            
+            # σ-缩放的偏度差: Δ(σγ₁)_c = σ_P·γ₁_P - σ_Q·γ₁_Q
+            s1_exp = s1.unsqueeze(0).expand(N, -1)    # (N, C)
+            delta_sg = sigma1_exp * s1_exp - sigma2 * s2  # (N, C)
+            
+            # 理论系数 1/18, 乘以可靠性 r₃
+            W3_sq = (r3 / 18.0) * delta_sg.pow(2).sum(dim=-1)  # (N,)
+        
+        if use_kurt:
+            k1 = k1.to(device)
+            k2 = k2.to(device)
+            # 可靠性系数 r₄ = min(1, n / n_thresh)
+            r4 = min(1.0, spatial_size / self._cf_kurt_thresh)
+            
+            # σ-缩放的峰度差: Δ(σγ₂)_c = σ_P·γ₂_P - σ_Q·γ₂_Q
+            k1_exp = k1.unsqueeze(0).expand(N, -1)    # (N, C)
+            delta_kg = sigma1_exp * k1_exp - sigma2 * k2  # (N, C)
+            
+            # 理论系数 1/96, 乘以可靠性 r₄
+            W4_sq = (r4 / 96.0) * delta_kg.pow(2).sum(dim=-1)  # (N,)
+        
+        # ---- 合并: W₂ = √(W₂² + W₃² + W₄²) ----
+        W = (W2_sq + W3_sq + W4_sq).pow(0.5)  # (N,)
+        
+        return W.unsqueeze(-1)  # (N, 1)
     
     def get_pair(self, features, targets):
         """Get anchor-positive and anchor-negative distances for metric loss

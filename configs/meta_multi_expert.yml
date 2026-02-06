@@ -66,7 +66,7 @@ SOLVER:
   LR_SCHEDULER: 'CosineAnnealingLR'  # ⭐ META原始用Cosine
   STEPS: [40, 70]  # 用于WarmupMultiStepLR fallback
   GAMMA: 0.1
-  ETA_MIN_LR: 0.00004  # Cosine最低学习率
+  ETA_MIN_LR: 0.00004  # Cosine最低学习率 (0.00004 * 128/128)
 
   WARMUP_FACTOR: 0.1  # META原始warmup factor
   WARMUP_ITERS: 500  # ⭐ META原始500 iters warmup (per-iteration调用)

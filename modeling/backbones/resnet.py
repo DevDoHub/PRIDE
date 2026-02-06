@@ -8,9 +8,8 @@ import math
 import os
 import pdb
 import torch
-from torch import nn
+import torch.nn as nn
 import torch.nn.functional as F
-import matplotlib.pyplot as plt
 
 
 def conv3x3(in_planes, out_planes, stride=1):
@@ -18,7 +17,105 @@ def conv3x3(in_planes, out_planes, stride=1):
     return nn.Conv2d(in_planes, out_planes, kernel_size=3, stride=stride,
                      padding=1, bias=False)
 
+class BatchNormWithMoments(nn.BatchNorm2d):
+    """Extended BatchNorm that tracks skewness and kurtosis
+    
+    高阶矩扩展的BatchNorm：
+    - running_skew: 偏度（3阶矩），反映分布的非对称性
+    - running_kurt: 峰度（4阶矩），反映分布的尾部厚度
+    
+    这些高阶统计量用于更精确的域差异度量（EMD计算）
+    """
+    
+    def __init__(self, num_features, eps=1e-5, momentum=0.1, affine=True, 
+                 track_running_stats=True):
+        super().__init__(num_features, eps, momentum, affine, track_running_stats)
+        
+        if track_running_stats:
+            # ⭐ 修复：使用零张量初始化，与running_mean/running_var保持一致
+            # 正态分布的偏度=0，峰度=0（excess kurtosis）
+            self.register_buffer('running_skew', torch.zeros(num_features))
+            self.register_buffer('running_kurt', torch.zeros(num_features))
+            # 标记是否已初始化（用于首次forward时的特殊处理）
+            self.register_buffer('_moments_initialized', torch.tensor(False))
+        else:
+            self.register_buffer('running_skew', None)
+            self.register_buffer('running_kurt', None)
+            self.register_buffer('_moments_initialized', None)
+    
+    def forward(self, input):
+        """
+        Args:
+            input: (N, C, H, W)
+        """
+        self._check_input_dim(input)
+        
+        # exponential_average_factor is set to self.momentum
+        if self.momentum is None:
+            exponential_average_factor = 0.0
+        else:
+            exponential_average_factor = self.momentum
 
+        if self.training and self.track_running_stats:
+            if self.num_batches_tracked is not None:
+                self.num_batches_tracked.add_(1)
+                if self.momentum is None:  # use cumulative moving average
+                    exponential_average_factor = 1.0 / float(self.num_batches_tracked)
+                else:  # use exponential moving average
+                    exponential_average_factor = self.momentum
+
+        if self.training:
+            bn_training = True
+        else:
+            bn_training = (self.running_mean is None) and (self.running_var is None)
+
+        # ===== 计算高阶矩 (在no_grad下) =====
+        if self.training and self.track_running_stats:
+            with torch.no_grad():
+                N, C, H, W = input.size()
+                
+                # 重塑为 (C, N*H*W) - 计算整个batch的统计量
+                x_reshaped = input.permute(1, 0, 2, 3).contiguous().view(C, -1)
+                
+                # 计算均值和方差
+                mean = x_reshaped.mean(1)  # (C,)
+                var = x_reshaped.var(1, unbiased=False)  # (C,)
+                
+                # 标准化
+                std = torch.sqrt(var + self.eps)
+                x_normalized = (x_reshaped - mean.unsqueeze(1)) / (std.unsqueeze(1) + self.eps)
+                
+                # 计算偏度 (skewness): E[(X-μ)³/σ³]
+                # skew = 0: 对称分布 (如正态分布)
+                # skew > 0: 右偏 (长尾在右侧)
+                # skew < 0: 左偏 (长尾在左侧)
+                skew = (x_normalized ** 3).mean(1)  # (C,)
+                
+                # 计算峰度 (excess kurtosis): E[(X-μ)⁴/σ⁴] - 3
+                # kurt = 0: 正态分布
+                # kurt > 0: 尖峰分布 (重尾)
+                # kurt < 0: 平坦分布 (轻尾)
+                kurt = (x_normalized ** 4).mean(1) - 3.0  # (C,)
+                
+                # 指数移动平均更新
+                # 由于现在初始化为零张量而非None，直接更新即可
+                self.running_skew = (1 - exponential_average_factor) * self.running_skew + \
+                                   exponential_average_factor * skew
+                self.running_kurt = (1 - exponential_average_factor) * self.running_kurt + \
+                                   exponential_average_factor * kurt
+
+        # ===== 调用标准的batch_norm =====
+        return F.batch_norm(
+            input,
+            self.running_mean if not self.training or self.track_running_stats else None,
+            self.running_var if not self.training or self.track_running_stats else None,
+            self.weight,
+            self.bias,
+            bn_training,
+            exponential_average_factor,
+            self.eps,
+        )
+        
 class BasicBlock(nn.Module):
     expansion = 1
 
@@ -52,41 +149,48 @@ class BasicBlock(nn.Module):
 
 
 class IN_cal(nn.Module):
-    """
-    Instance Normalization Statistics Calculator for META
-    
-    关键：保存per-sample的统计量，形状为(N, C)
-    这样EMD可以计算每个样本与Expert的匹配度，实现动态权重
-    
-    META原始代码:
-        self.mean_in = x_in.mean(-1)  # Shape: (N, C)
-        self.var_in = x_in.var(-1)    # Shape: (N, C)
-    
-    注意：不使用register_buffer因为batch_size可能变化
-    直接用属性存储统计量即可
-    """
     def __init__(self, num_features, eps=1e-5, momentum=0.9, using_moving_average=True, using_bn=True,
                  last_gamma=False):
         super().__init__()
-        self.num_features = num_features
-        # 不使用register_buffer，因为batch_size可能变化
-        # 直接用属性存储，每次forward时更新
+
+        # 原有的均值和方差
         self.mean_in = None
         self.var_in = None
+        self.skew_in = None
+        self.kurt_in = None
+        self.spatial_size = None  # ⭐ H×W, 用于CF-W₂可靠性加权
+        
+        self.eps = eps
 
     def forward(self, x):
         N, C, H, W = x.size()
-        x_in = x.view(N, C, -1)
+        self.spatial_size = H * W  # ⭐ 记录空间分辨率
+        x_in = x.view(N, C, -1)  # (N, C, H*W)
+
+        # 计算均值 (N, C)
+        self.mean_in = x_in.mean(-1)
         
-        # 关键修复：保持per-sample的统计量，形状为(N, C)
-        # 这与META原始代码一致：
-        #   self.mean_in = x_in.mean(-1)  # (N, C)
-        #   self.var_in = x_in.var(-1)    # (N, C)
+        # 计算方差 (N, C)
+        self.var_in = x_in.var(-1, unbiased=False)  # 使用总体方差
         
-        # 计算每个样本在每个channel上的mean和var
-        # mean over spatial dimensions only, keep batch dimension
-        self.mean_in = x_in.mean(-1).detach()  # Shape: (N, C)
-        self.var_in = x_in.var(-1).detach()    # Shape: (N, C)
+        # 计算标准差 (避免除零)
+        std_in = torch.sqrt(self.var_in + self.eps)  # (N, C)
+        
+        # 标准化数据: (X - μ) / σ
+        x_centered = x_in - self.mean_in.unsqueeze(-1)  # (N, C, H*W)
+        x_normalized = x_centered / (std_in.unsqueeze(-1) + self.eps)  # (N, C, H*W)
+        
+        # 计算偏度 (skewness): E[(X-μ)³/σ³]
+        # skew = 0: 对称分布
+        # skew > 0: 右偏 (长尾在右)
+        # skew < 0: 左偏 (长尾在左)
+        self.skew_in = (x_normalized ** 3).mean(-1)  # (N, C)
+        
+        # 计算峰度 (kurtosis): E[(X-μ)⁴/σ⁴] - 3 (excess kurtosis)
+        # kurt = 0: 与正态分布相同
+        # kurt > 0: 重尾分布 (比正态分布更尖锐)
+        # kurt < 0: 轻尾分布 (比正态分布更平坦)
+        self.kurt_in = (x_normalized ** 4).mean(-1) - 3.0  # (N, C)
         
         return x
     
@@ -97,23 +201,23 @@ class Bottleneck(nn.Module):
         super(Bottleneck, self).__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.in1 = IN_cal(planes)
-        self.bn11 = nn.BatchNorm2d(planes)
-        self.bn12 = nn.BatchNorm2d(planes)
-        self.bn13 = nn.BatchNorm2d(planes)
-        self.bn14 = nn.BatchNorm2d(planes)
+        self.bn11 = BatchNormWithMoments(planes)
+        self.bn12 = BatchNormWithMoments(planes)
+        self.bn13 = BatchNormWithMoments(planes)
+        self.bn14 = BatchNormWithMoments(planes)
         self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
                                padding=1, bias=False)
         self.in2 = IN_cal(planes)
-        self.bn21 = nn.BatchNorm2d(planes)
-        self.bn22 = nn.BatchNorm2d(planes)
-        self.bn23 = nn.BatchNorm2d(planes)
-        self.bn24 = nn.BatchNorm2d(planes)
+        self.bn21 = BatchNormWithMoments(planes)
+        self.bn22 = BatchNormWithMoments(planes)
+        self.bn23 = BatchNormWithMoments(planes)
+        self.bn24 = BatchNormWithMoments(planes)
         self.conv3 = nn.Conv2d(planes, planes * self.expansion, kernel_size=1, bias=False)
         self.in3 = IN_cal(planes * self.expansion)
-        self.bn31 = nn.BatchNorm2d(planes * self.expansion)
-        self.bn32 = nn.BatchNorm2d(planes * self.expansion)
-        self.bn33 = nn.BatchNorm2d(planes * self.expansion)
-        self.bn34 = nn.BatchNorm2d(planes * self.expansion)
+        self.bn31 = BatchNormWithMoments    (planes * self.expansion)
+        self.bn32 = BatchNormWithMoments(planes * self.expansion)
+        self.bn33 = BatchNormWithMoments(planes * self.expansion)
+        self.bn34 = BatchNormWithMoments(planes * self.expansion)
         self.relu = nn.ReLU(inplace=False)
 
         self.se = nn.Identity()
@@ -275,10 +379,10 @@ class ResNet(nn.Module):
         self.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3,
                                bias=False)
         self.in1 = IN_cal(64)
-        self.bn11 = nn.BatchNorm2d(64) 
-        self.bn12 = nn.BatchNorm2d(64)
-        self.bn13 = nn.BatchNorm2d(64)
-        self.bn14 = nn.BatchNorm2d(64)
+        self.bn11 = BatchNormWithMoments(64) 
+        self.bn12 = BatchNormWithMoments(64)
+        self.bn13 = BatchNormWithMoments(64)
+        self.bn14 = BatchNormWithMoments(64)
         self.relu = nn.ReLU(inplace=False)
         # self.relu = nn.ReLU(inplace=True)   # add missed relu
         self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
@@ -299,10 +403,10 @@ class ResNet(nn.Module):
                 nn.Conv2d(self.inplanes, planes * block.expansion,
                           kernel_size=1, stride=stride, bias=False),
                 IN_cal(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion), 
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
+                BatchNormWithMoments(planes * block.expansion), 
+                BatchNormWithMoments(planes * block.expansion),
+                BatchNormWithMoments(planes * block.expansion),
+                BatchNormWithMoments(planes * block.expansion),
             ])
 
         layers = []
@@ -320,9 +424,9 @@ class ResNet(nn.Module):
                 nn.Conv2d(self.inplanes, planes * block.expansion,
                           kernel_size=1, stride=stride, bias=False),
                 IN_cal(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
+                BatchNormWithMoments(planes * block.expansion),
+                BatchNormWithMoments(planes * block.expansion),
+                BatchNormWithMoments(planes * block.expansion),
             ])
 
         layers = []
@@ -694,9 +798,9 @@ class ResNet_agg(nn.Module):
 
             if 'layer' in name_t:
                 if 'bn' in name_t:
-                    name_t = name_t
+                    name_t = name_t.split('.')[0] + '.' + name_t.split('.')[1][-1] + '.' + name_t.split('.')[-2][:-1] + '.' + name_t.split('.')[-1]
                 elif 'downsample' in name_t:
-                    name_t = name_t
+                    name_t = name_t.split('.')[0] + '.' + name_t.split('.')[1][-1] + '.' + name_t.split('.')[2]  + '.' + name_t.split('.')[3]  + '.' + name_t.split('.')[4]
                     if '2.weight' in name_t or '3.weight' in name_t or '4.weight' in name_t or '5.weight' in name_t or '2.bias' in name_t or '3.bias' in name_t or '4.bias' in name_t  or '5.bias' in name_t or '2.running' in name_t or '3.running' in name_t or '4.running' in name_t or '5.running' in name_t:
                         name_t = name_t.split('downsample')[0] + 'downsample.1.' + name_t.split('.')[-1]
 
