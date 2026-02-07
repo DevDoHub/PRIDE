@@ -1,6 +1,6 @@
 MODEL:
-  PRETRAIN_CHOICE: 'imagenet'
-  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'
+  PRETRAIN_CHOICE: 'self'  # Changed from 'imagenet' to resume from checkpoint
+  PRETRAIN_PATH: './logs/meta_multi_expert-20260206-1506/resnet50_model_110.pth'
   METRIC_LOSS_TYPE: 'triplet_center'
   IF_LABELSMOOTH: 'on'
   IF_WITH_CENTER: 'yes'

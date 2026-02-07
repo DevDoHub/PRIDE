@@ -366,6 +366,19 @@ def do_train(
             for r in [1, 5, 10]:
                 logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
 
+    # ⭐ 如果从checkpoint恢复，先运行一次验证展示checkpoint性能
+    if start_epoch > 0:
+        logger.info(f"Evaluating checkpoint at epoch {start_epoch}...")
+        evaluator.run(val_loader)
+        cmc, mAP = evaluator.state.metrics['r1_mAP']
+        logger.info("=" * 50)
+        logger.info(f"Checkpoint Validation Results - Epoch: {start_epoch}")
+        logger.info("mAP: {:.1%}".format(mAP))
+        for r in [1, 5, 10]:
+            logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
+        logger.info("=" * 50)
+        logger.info(f"Resuming training from epoch {start_epoch + 1} to {epochs}...")
+
     trainer.run(train_loader, max_epochs=epochs)
 
 
@@ -455,4 +468,18 @@ def do_train_with_center(
             for r in [1, 5, 10]:
                 logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
 
+    # ⭐ 如果从checkpoint恢复，先运行一次验证展示checkpoint性能
+    if start_epoch > 0:
+        logger.info(f"Evaluating checkpoint at epoch {start_epoch}...")
+        evaluator.run(val_loader)
+        cmc, mAP = evaluator.state.metrics['r1_mAP']
+        logger.info("=" * 50)
+        logger.info(f"Checkpoint Validation Results - Epoch: {start_epoch}")
+        logger.info("mAP: {:.1%}".format(mAP))
+        for r in [1, 5, 10]:
+            logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
+        logger.info("=" * 50)
+        logger.info(f"Resuming training from epoch {start_epoch + 1} to {epochs}...")
+
     trainer.run(train_loader, max_epochs=epochs)
+

@@ -22,6 +22,22 @@ from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR
 from utils.logger import setup_logger
 
 
+def move_optimizer_to_device(optimizer, device):
+    """Move optimizer state to specified device
+    
+    When loading optimizer from checkpoint, its state (momentum buffers, etc.)
+    might be on CPU. This function moves them to the target device.
+    
+    Args:
+        optimizer: PyTorch optimizer
+        device: target device (e.g., 'cuda:0')
+    """
+    for state in optimizer.state.values():
+        for k, v in state.items():
+            if isinstance(v, torch.Tensor):
+                state[k] = v.to(device)
+
+
 def make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch=0):
     """Create learning rate scheduler based on config
     
@@ -120,10 +136,45 @@ def train(cfg):
             print('Path to the checkpoint of center_param:', path_to_center_param)
             path_to_optimizer_center = cfg.MODEL.PRETRAIN_PATH.replace('model', 'optimizer_center')
             print('Path to the checkpoint of optimizer_center:', path_to_optimizer_center)
-            model.load_state_dict(torch.load(cfg.MODEL.PRETRAIN_PATH))
-            optimizer.load_state_dict(torch.load(path_to_optimizer))
-            center_criterion.load_state_dict(torch.load(path_to_center_param))
-            optimizer_center.load_state_dict(torch.load(path_to_optimizer_center))
+            
+            # Load model checkpoint (handle both full model and state_dict)
+            model_checkpoint = torch.load(cfg.MODEL.PRETRAIN_PATH)
+            if isinstance(model_checkpoint, dict):
+                model.load_state_dict(model_checkpoint)
+            else:
+                # Loaded a full model object, extract state_dict
+                model.load_state_dict(model_checkpoint.state_dict())
+            
+            # Load optimizer checkpoint
+            optimizer_checkpoint = torch.load(path_to_optimizer)
+            if isinstance(optimizer_checkpoint, dict):
+                optimizer.load_state_dict(optimizer_checkpoint)
+            else:
+                optimizer.load_state_dict(optimizer_checkpoint.state_dict())
+            
+            # Load center_param checkpoint
+            center_checkpoint = torch.load(path_to_center_param)
+            if isinstance(center_checkpoint, dict):
+                center_criterion.load_state_dict(center_checkpoint)
+            else:
+                center_criterion.load_state_dict(center_checkpoint.state_dict())
+            
+            # Load optimizer_center checkpoint
+            optimizer_center_checkpoint = torch.load(path_to_optimizer_center)
+            if isinstance(optimizer_center_checkpoint, dict):
+                optimizer_center.load_state_dict(optimizer_center_checkpoint)
+            else:
+                optimizer_center.load_state_dict(optimizer_center_checkpoint.state_dict())
+            
+            # Move optimizer states to GPU (fix device mismatch error)
+            device = cfg.MODEL.DEVICE
+            if device == 'cuda':
+                print('Moving optimizer states to GPU...')
+                move_optimizer_to_device(optimizer, device)
+                move_optimizer_to_device(optimizer_center, device)
+                # Also move center_criterion to GPU
+                center_criterion.to(device)
+            
             scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch)
         elif cfg.MODEL.PRETRAIN_CHOICE == 'imagenet':
             start_epoch = 0
