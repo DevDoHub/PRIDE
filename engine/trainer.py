@@ -194,7 +194,8 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         # ⭐⭐⭐ 关键修复：清除被冻结参数的momentum buffer ⭐⭐⭐
         # 当Expert切换时，被冻结的BN层的旧momentum会干扰下次训练
         # META原始代码没有处理这个问题，这是一个潜在的优化点
-        _clear_momentum_for_frozen_params(optimizer, model)
+        # [对比实验] 禁用momentum buffer清除功能
+        # _clear_momentum_for_frozen_params(optimizer, model)
         
         # Extract outputs
         score_expert = output_dict['score_expert']
