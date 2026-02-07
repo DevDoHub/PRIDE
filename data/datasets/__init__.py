@@ -12,6 +12,7 @@ from .cuhksysu import CUHKSYSU
 from .veri import VeRi
 from .msmt17_cuhk03_market1501 import MSMT17CUHK03Market1501
 from .msmt17_cuhksysu_cuhk03_market1501 import MSMT17_CUHKSYSU_CUHK03_Market1501
+from .msmt17_market1501_cuhk03_cuhksysu import MSMT17_Market1501_CUHK03_CUHKSYSU
 from .dataset_loader import ImageDataset
 
 __factory = {
@@ -23,6 +24,7 @@ __factory = {
     'veri': VeRi,
     'msmt17_cuhk03_market1501': MSMT17CUHK03Market1501,
     'msmt17_cuhksysu_cuhk03_market1501': MSMT17_CUHKSYSU_CUHK03_Market1501,
+    'msmt17_market1501_cuhk03_cuhksysu': MSMT17_Market1501_CUHK03_CUHKSYSU,
 }
 
 
