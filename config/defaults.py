@@ -192,6 +192,23 @@ _C.TEST.NECK_FEAT = 'after'
 _C.TEST.FEAT_NORM = 'yes'
 
 # ---------------------------------------------------------------------------- #
+# TT-AFC: Test-Time Adaptive Feature Calibration
+# ---------------------------------------------------------------------------- #
+# Master switch for TT-AFC
+_C.TEST.TT_AFC_ENABLED = False
+# Beta controls BN calibration sensitivity: alpha_c = exp(-beta * |d_c|)
+# Larger beta → more aggressive calibration toward test domain
+_C.TEST.TT_AFC_BETA = 1.0
+# Number of gallery nearest neighbors for query expansion
+_C.TEST.TT_AFC_TOP_K = 10
+# Query expansion strength: q' = (1-alpha)*q + alpha*weighted_mean(neighbors)
+# 0.0 = no expansion, 1.0 = full neighbor average
+_C.TEST.TT_AFC_QE_ALPHA = 0.3
+# Sub-module switches for ablation study
+_C.TEST.TT_AFC_BN_CALIBRATION = True
+_C.TEST.TT_AFC_NEIGHBOR_REFINE = True
+
+# ---------------------------------------------------------------------------- #
 # Misc options
 # ---------------------------------------------------------------------------- #
 # Path to checkpoint and saved log of trained model

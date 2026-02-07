@@ -86,5 +86,12 @@ TEST:
   WEIGHT: "path"
   NECK_FEAT: 'before'  # ⭐ META原始配置：使用BN前特征进行测试
   FEAT_NORM: 'yes'
+  # TT-AFC: Test-Time Adaptive Feature Calibration (创新点3)
+  TT_AFC_ENABLED: False        # 总开关 (设为True启用TT-AFC推理)
+  TT_AFC_BETA: 1.0             # BN校准灵敏度: alpha_c = exp(-beta * |d_c|)
+  TT_AFC_TOP_K: 10             # Query Expansion / BN Calibration 的近邻数
+  TT_AFC_QE_ALPHA: 0.3         # Query Expansion强度: q'=(1-α)*q + α*neighbors
+  TT_AFC_BN_CALIBRATION: True  # Step1: Gallery BN Calibration (消融开关)
+  TT_AFC_NEIGHBOR_REFINE: True # Step2: Adaptive Query Expansion (消融开关)
 
 OUTPUT_DIR: "/root/reid-strong-baseline/logs/meta_multi_expert"

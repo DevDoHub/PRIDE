@@ -823,6 +823,241 @@ class Baseline(nn.Module):
         an_loss = self.ranking_loss(dist_combine_an, dist_oral_an, y)
         return ap_loss + an_loss
     
+    # ============ TT-AFC Methods: Test-Time Adaptive Feature Calibration ============
+    
+    def save_original_bn_stats(self):
+        """Deep copy all Expert BN layers' running_mean/running_var for later restoration.
+        Call this BEFORE calibrate_bn_with_gallery().
+        """
+        self._original_bn_stats = {}
+        for name, module in self.base.named_modules():
+            if isinstance(module, nn.BatchNorm2d):
+                last_name = name.split('.')[-1]
+                is_expert_bn = False
+                for eid in [1, 2, 3]:
+                    suffixes = [f'bn1{eid}', f'bn2{eid}', f'bn3{eid}']
+                    ds_idx = eid + 1
+                    if last_name in suffixes:
+                        is_expert_bn = True
+                        break
+                    if 'downsample' in name and last_name == str(ds_idx):
+                        is_expert_bn = True
+                        break
+                if is_expert_bn:
+                    self._original_bn_stats[name] = {
+                        'running_mean': module.running_mean.clone(),
+                        'running_var': module.running_var.clone(),
+                    }
+    
+    def restore_original_bn_stats(self):
+        """Restore all Expert BN stats from the saved copy."""
+        if not hasattr(self, '_original_bn_stats') or not self._original_bn_stats:
+            return
+        for name, module in self.base.named_modules():
+            if name in self._original_bn_stats:
+                module.running_mean.copy_(self._original_bn_stats[name]['running_mean'])
+                module.running_var.copy_(self._original_bn_stats[name]['running_var'])
+        self._original_bn_stats = {}
+    
+    def _get_bn_modules_by_expert(self):
+        """Return dict: expert_id -> list of (name, bn_module).
+        Layer ordering matches get_bn_list() — state_dict traversal order,
+        where downsample BN is interleaved right after bn3{k} in each block.
+        
+        Single-pass iteration over named_modules to preserve correct ordering.
+        """
+        expert_bns = {1: [], 2: [], 3: []}
+        
+        for name, module in self.base.named_modules():
+            if isinstance(module, nn.BatchNorm2d):
+                last_name = name.split('.')[-1]
+                for eid in [1, 2, 3]:
+                    suffixes = [f'bn1{eid}', f'bn2{eid}', f'bn3{eid}']
+                    ds_idx = eid + 1
+                    if 'downsample' not in name and last_name in suffixes:
+                        expert_bns[eid].append((name, module))
+                        break
+                    elif 'downsample' in name and last_name == str(ds_idx):
+                        expert_bns[eid].append((name, module))
+                        break
+        
+        return expert_bns
+    
+    def calibrate_bn_with_gallery(self, gallery_in_means, gallery_in_vars, beta):
+        """Gallery-Aware BN Calibration (TT-AFC Step 1).
+        
+        Per-channel adaptive calibration for each Expert k, layer l, channel c:
+            alpha_c = exp(-beta * |mu_k^bn(l,c) - mu_gallery^in(l,c)|)
+            hat_mu_c = alpha_c * mu_bn_c + (1 - alpha_c) * mu_gallery_c
+            hat_var_c = alpha_c * var_bn_c + (1 - alpha_c) * var_gallery_c
+        
+        Per-channel granularity avoids the dimension-scaling issue of L2 norm:
+        channels close to gallery stay unchanged, distant channels shift.
+        
+        Args:
+            gallery_in_means: list of L tensors, each (C_l,) — gallery average IN mean per layer
+            gallery_in_vars:  list of L tensors, each (C_l,) — gallery average IN var per layer
+            beta: float — calibration sensitivity
+        """
+        expert_bns = self._get_bn_modules_by_expert()
+        
+        total_calibrated = 0
+        alpha_stats = []  # for logging
+        
+        for eid in [1, 2, 3]:
+            bn_modules = expert_bns[eid]
+            for layer_idx, (bn_name, bn_module) in enumerate(bn_modules):
+                if layer_idx >= len(gallery_in_means):
+                    break
+                
+                mu_bn = bn_module.running_mean
+                var_bn = bn_module.running_var
+                mu_gal = gallery_in_means[layer_idx].to(mu_bn.device)
+                var_gal = gallery_in_vars[layer_idx].to(var_bn.device)
+                
+                # Per-channel adaptive blending
+                # d_c small -> alpha_c~1 (keep BN), d_c large -> alpha_c~0 (use gallery)
+                d_c = (mu_bn - mu_gal).abs()  # (C,)
+                alpha_c = torch.exp(-beta * d_c)  # (C,)
+                
+                bn_module.running_mean.copy_(alpha_c * mu_bn + (1 - alpha_c) * mu_gal)
+                bn_module.running_var.copy_(alpha_c * var_bn + (1 - alpha_c) * var_gal)
+                
+                alpha_stats.append(alpha_c.mean().item())
+                total_calibrated += 1
+        
+        if alpha_stats:
+            import logging
+            logger = logging.getLogger("reid_baseline.inference_ttafc")
+            avg_alpha = sum(alpha_stats) / len(alpha_stats)
+            min_alpha = min(alpha_stats)
+            max_alpha = max(alpha_stats)
+            logger.info(f"BN calibration stats: {total_calibrated} layers, "
+                        f"avg_alpha={avg_alpha:.4f}, min={min_alpha:.4f}, max={max_alpha:.4f}")
+    
+    def forward_collect_gallery_in_stats(self, x):
+        """Run all 3 experts to collect IN_cal statistics for a gallery batch.
+        
+        Returns:
+            dict {expert_id: (means_list, vars_list)}
+            Each means_list has L entries of shape (N, C_l).
+        """
+        x = (x - self.pixel_mean) / self.pixel_std
+        with torch.no_grad():
+            for eid in [1, 2, 3]:
+                _ = self.base(x, ids=eid)
+                self.get_in_expert_list(eid)
+        
+        result = {}
+        for eid in [1, 2, 3]:
+            if eid == 1:
+                result[eid] = (list(self.in_mean_expert1), list(self.in_var_expert1))
+            elif eid == 2:
+                result[eid] = (list(self.in_mean_expert2), list(self.in_var_expert2))
+            else:
+                result[eid] = (list(self.in_mean_expert3), list(self.in_var_expert3))
+        return result
+    
+    def forward_with_emd_storage(self, x):
+        """Inference forward that also returns per-expert features and EMD vectors.
+        
+        Returns dict:
+            'features':     (N, 4096) — standard cat(feat_final, feat_agg)
+            'expert_feats': (N, 3, 2048) — per-expert GAP features (before BN)
+            'emd_vectors':  (N, 3, L) — per-expert EMD distance vectors
+            'feat_agg':     (N, 2048) — aggregation features (after BN)
+        """
+        x = (x - self.pixel_mean) / self.pixel_std
+        batch_size = x.size(0)
+        
+        x_expert1 = self.base(x, ids=1)
+        self.get_in_expert_list(1)
+        x_expert2 = self.base(x, ids=2)
+        self.get_in_expert_list(2)
+        x_expert3 = self.base(x, ids=3)
+        self.get_in_expert_list(3)
+        
+        x_agg = self.base_agg(self.base(x, ids=4))
+        self.get_bn_list()
+        
+        EMD_expert1 = self._calculate_emd_distance_training(1)
+        EMD_expert2 = self._calculate_emd_distance_training(2)
+        EMD_expert3 = self._calculate_emd_distance_training(3)
+        
+        # Standard META inference aggregation (for features output)
+        n1 = EMD_expert2.sum(-1, keepdim=True)
+        n2 = EMD_expert3.sum(-1, keepdim=True)
+        n3 = EMD_expert1.sum(-1, keepdim=True)
+        aff = F.softmax(torch.cat((n1, n2, n3), dim=-1), dim=-1)
+        
+        x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2 + \
+                  aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3 + \
+                  aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1
+        
+        feat_final = self.gap(x_final).view(batch_size, -1)
+        feat_agg = self.gap(x_agg).view(batch_size, -1)
+        
+        # Per-expert GAP features (before bottleneck BN)
+        feat_e1 = self.gap(x_expert1).view(batch_size, -1)
+        feat_e2 = self.gap(x_expert2).view(batch_size, -1)
+        feat_e3 = self.gap(x_expert3).view(batch_size, -1)
+        
+        if self.neck == 'bnneck':
+            feat_final = self.bottleneck_f_final_test(feat_final)
+            feat_agg = self.bottleneck_agg(feat_agg)
+        
+        features = torch.cat((feat_final, feat_agg), dim=-1)
+        
+        expert_feats = torch.stack([feat_e1, feat_e2, feat_e3], dim=1)  # (N, 3, 2048)
+        emd_vectors = torch.stack([EMD_expert1, EMD_expert2, EMD_expert3], dim=1)  # (N, 3, L)
+        
+        return {
+            'features': features,
+            'expert_feats': expert_feats,
+            'emd_vectors': emd_vectors,
+            'feat_agg': feat_agg,
+        }
+    
+    def refine_query_features(self, expert_feats, neighbor_emd_avg, feat_agg):
+        """Neighbor-Consistent Expert Weight Refinement (TT-AFC Step 2).
+        
+        Re-computes expert aggregation weights using neighbor-averaged EMD vectors
+        instead of noisy single-sample EMD, then re-aggregates expert features.
+        
+        Args:
+            expert_feats:     (Q, 3, 2048) — per-expert GAP features
+                              dim1: 0=Expert1, 1=Expert2, 2=Expert3
+            neighbor_emd_avg: (Q, 3, L) — neighbor-averaged EMD vectors
+                              dim1: 0=Expert1, 1=Expert2, 2=Expert3
+            feat_agg:         (Q, 2048) — aggregation features (already BN'd)
+        
+        Returns:
+            refined_features: (Q, 4096) — refined cat(feat_final_refined, feat_agg)
+        """
+        # META inference order: n1=Expert2, n2=Expert3, n3=Expert1
+        emd_e1 = neighbor_emd_avg[:, 0, :]  # (Q, L) Expert1
+        emd_e2 = neighbor_emd_avg[:, 1, :]  # (Q, L) Expert2
+        emd_e3 = neighbor_emd_avg[:, 2, :]  # (Q, L) Expert3
+        
+        n1 = emd_e2.sum(-1, keepdim=True)  # Expert2
+        n2 = emd_e3.sum(-1, keepdim=True)  # Expert3
+        n3 = emd_e1.sum(-1, keepdim=True)  # Expert1
+        aff = F.softmax(torch.cat((n1, n2, n3), dim=-1), dim=-1)  # (Q, 3)
+        
+        # aff[:,0] -> Expert2, aff[:,1] -> Expert3, aff[:,2] -> Expert1
+        feat_e1 = expert_feats[:, 0, :]
+        feat_e2 = expert_feats[:, 1, :]
+        feat_e3 = expert_feats[:, 2, :]
+        
+        feat_final = aff[:, 0].unsqueeze(-1) * feat_e2 + \
+                     aff[:, 1].unsqueeze(-1) * feat_e3 + \
+                     aff[:, 2].unsqueeze(-1) * feat_e1  # (Q, 2048)
+        
+        if self.neck == 'bnneck':
+            feat_final = self.bottleneck_f_final_test(feat_final)
+        
+        return torch.cat((feat_final, feat_agg), dim=-1)  # (Q, 4096)
+    
     def _set_expert_bn_mode(self, dominant_domain):
         """Set BN layers train/eval mode based on current domain
         

@@ -16,6 +16,7 @@ sys.path.append('.')
 from config import cfg
 from data import make_data_loader
 from engine.inference import inference
+from engine.inference_ttafc import inference_ttafc
 from modeling import build_model
 from utils.logger import setup_logger
 
@@ -60,7 +61,12 @@ def main():
     model = build_model(cfg, num_classes, num_domains=num_domains, domain_num_classes=domain_num_classes)
     model.load_param(cfg.TEST.WEIGHT)
 
-    inference(cfg, model, val_loader, num_query)
+    # Use TT-AFC inference if enabled, otherwise standard inference
+    if cfg.TEST.TT_AFC_ENABLED:
+        logger.info("TT-AFC inference enabled")
+        inference_ttafc(cfg, model, val_loader, num_query)
+    else:
+        inference(cfg, model, val_loader, num_query)
 
 
 if __name__ == '__main__':
