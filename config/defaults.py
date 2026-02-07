@@ -135,6 +135,13 @@ _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
 # 防止早期训练时backbone被大梯度破坏，让head先学习
 _C.SOLVER.FREEZE_BACKBONE_ITERS = 500  # META default: 500
 
+# ⭐⭐⭐ 创新点1: Expert-Aware Momentum Decoupling (EAMD) ⭐⭐⭐
+# Momentum策略选项:
+#   'eamd'  - Expert-Aware Momentum Decoupling: 每个Expert独立维护momentum buffer
+#   'clear' - 简单清除被冻结参数的momentum buffer (之前的方法)
+#   'none'  - 标准SGD，不做任何momentum操作
+_C.SOLVER.MOMENTUM_STRATEGY = 'eamd'
+
 # Mixed Precision Training (PyTorch native AMP)
 _C.SOLVER.FP16_ENABLED = False
 
