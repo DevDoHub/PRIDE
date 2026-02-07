@@ -1,4 +1,4 @@
-2026-02-01 18:06:19,063 reid_baseline INFO: Using 1 GPUS
+  2026-02-01 18:06:19,063 reid_baseline INFO: Using 1 GPUS
 2026-02-01 18:06:19,063 reid_baseline INFO: Namespace(config_file='configs/meta_multi_expert.yml', opts=['MODEL.DEVICE_ID', "('0')", 'DATASETS.NAMES', "('msmt17_cuhksysu_cuhk03_market1501')", 'OUTPUT_DIR', './logs/meta_multi_expert-20260202-0206/'])
 2026-02-01 18:06:19,063 reid_baseline INFO: Loaded configuration file configs/meta_multi_expert.yml
 2026-02-01 18:06:19,063 reid_baseline INFO: 
