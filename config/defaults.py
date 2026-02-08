@@ -130,6 +130,16 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
 
+# ⭐ ASP: Adversarial Statistics Perturbation ⭐
+# 对抗性统计量扰动 — 在BN统计量空间中寻找最难虚拟域来增强泛化
+_C.SOLVER.ASP_ENABLED = False
+_C.SOLVER.ASP_EPSILON_MU = 0.1       # BN mean 扰动幅度上界 (最终目标值)
+_C.SOLVER.ASP_EPSILON_SIGMA = 0.1    # BN variance 扰动幅度上界 (最终目标值)
+_C.SOLVER.ASP_ALPHA = 1.0            # 内层max的FGSM步长因子
+_C.SOLVER.ASP_LAMBDA = 0.2           # 对抗loss权重
+_C.SOLVER.ASP_START_EPOCH = 10       # ASP启动epoch (让模型先稳定)
+_C.SOLVER.ASP_WARMUP_EPOCHS = 30     # 渐进式扰动warmup时长 (epoch)
+
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone
 # 防止早期训练时backbone被大梯度破坏，让head先学习

@@ -48,6 +48,15 @@ SOLVER:
   META_LOSS_WEIGHT: 1.0  # Weight for metric loss in META
   EMD_LOSS_WEIGHT: 0.1   # Weight for EMD-based aggregation
 
+  # ⭐ ASP: Adversarial Statistics Perturbation (渐进式扰动) ⭐
+  ASP_ENABLED: True
+  ASP_EPSILON_MU: 0.1        # 最终目标epsilon (渐进式从0→此值)
+  ASP_EPSILON_SIGMA: 0.1     # 最终目标epsilon (渐进式从0→此值)
+  ASP_ALPHA: 1.0
+  ASP_LAMBDA: 0.2            # ✅ 降低ASP权重 (0.5→0.2)，防止主导训练
+  ASP_START_EPOCH: 10        # ✅ 延后启动 (2→10)，让模型先稳定
+  ASP_WARMUP_EPOCHS: 30      # ✅ 渐进式warmup: epoch 10→40 epsilon从0线性增长到max
+
   # Mixed Precision Training (PyTorch native AMP)
   FP16_ENABLED: True  # Enable PyTorch AMP for memory savings
 
@@ -60,7 +69,7 @@ SOLVER:
   BIAS_LR_FACTOR: 1
   WEIGHT_DECAY: 0.0005
   WEIGHT_DECAY_BIAS: 0.0  # META原始对bias不加weight decay
-  IMS_PER_BATCH: 128  # batch_size=128，LR已线性缩放到0.08
+  IMS_PER_BATCH: 128  # ✅ 恢复batch_size=128（与baseline一致）
 
   # ============ META原始 LR 调度 (CosineAnnealingLR) ============
   LR_SCHEDULER: 'CosineAnnealingLR'  # ⭐ META原始用Cosine

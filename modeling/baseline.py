@@ -918,3 +918,156 @@ class Baseline(nn.Module):
                     module.eval()
                     for p in module.parameters():
                         p.requires_grad_(False)
+
+    # ============ ASP: Adversarial Statistics Perturbation ============
+    
+    def _get_expert_bn_modules(self, expert_id):
+        """收集指定expert的所有BN层模块
+        
+        Args:
+            expert_id: 1, 2, 或 3
+            
+        Returns:
+            list of (name, module) tuples for this expert's BN layers
+        """
+        bn_suffixes = [f'bn1{expert_id}', f'bn2{expert_id}', f'bn3{expert_id}']
+        downsample_idx = str(expert_id + 1)  # expert1->2, expert2->3, expert3->4
+        
+        bn_modules = []
+        for name, module in self.base.named_modules():
+            if isinstance(module, nn.BatchNorm2d):
+                last_name = name.split('.')[-1]
+                if last_name in bn_suffixes:
+                    bn_modules.append((name, module))
+                elif 'downsample' in name and last_name == downsample_idx:
+                    bn_modules.append((name, module))
+        return bn_modules
+    
+    def _create_asp_perturbations(self, expert_id, device):
+        """为指定expert的每个BN层创建可学习的扰动张量
+        
+        ✅ 对BN统计量(running_mean, running_var)的直接扰动:
+        - delta_mu: 对running_mean的加性扰动
+        - delta_sigma: 对running_var的乘性扰动（log空间）
+        
+        数学：
+        μ_perturbed = μ_bn + δ_μ
+        σ²_perturbed = σ²_bn * exp(δ_σ)
+        
+        Args:
+            expert_id: 1, 2, 或 3
+            device: torch device
+            
+        Returns:
+            dict: {module_name: (delta_mu, delta_sigma)}, 每个都是requires_grad=True
+        """
+        bn_modules = self._get_expert_bn_modules(expert_id)
+        perturbations = {}
+        for name, module in bn_modules:
+            C = module.num_features
+            # ✅ delta_mu: 对running_mean的加性扰动
+            delta_mu = torch.zeros(C, device=device, requires_grad=True)
+            # ✅ delta_sigma: 对running_var的乘性扰动（log空间，避免负值）
+            delta_sigma = torch.zeros(C, device=device, requires_grad=True)
+            perturbations[name] = (delta_mu, delta_sigma)
+        return perturbations
+    
+    def _register_asp_hooks(self, expert_id, perturbations):
+        """在指定expert的BN层上注册forward hook来施加扰动
+        
+        ✅ 修复：手动实现BN forward，支持对统计量求梯度
+        
+        BN公式: y = γ * (x - μ) / sqrt(σ² + ε) + β
+        扰动后: y = γ * (x - (μ + δ_μ)) / sqrt(σ² * exp(δ_σ) + ε) + β
+        
+        Args:
+            expert_id: 1, 2, 或 3
+            perturbations: dict from _create_asp_perturbations
+            
+        Returns:
+            list of hook handles (用于后续移除)
+        """
+        bn_modules = self._get_expert_bn_modules(expert_id)
+        handles = []
+        
+        for name, module in bn_modules:
+            if name in perturbations:
+                delta_mu, delta_sigma = perturbations[name]
+                
+                def make_hook(m, dmu, dsig):
+                    """闭包捕获当前层的BN模块和扰动张量"""
+                    def hook_fn(module, input, output):
+                        # ✅ 手动实现BN forward，支持对统计量求梯度
+                        x = input[0]  # (N, C, H, W)
+                        
+                        # 扰动后的统计量
+                        perturbed_mean = m.running_mean + dmu  # (C,)
+                        perturbed_var = m.running_var * torch.exp(dsig)  # (C,)
+                        
+                        # 手动BN: y = γ * (x - μ) / sqrt(σ² + ε) + β
+                        # Reshape for broadcasting: (C,) → (1, C, 1, 1)
+                        mean = perturbed_mean.view(1, -1, 1, 1)
+                        var = perturbed_var.view(1, -1, 1, 1)
+                        gamma = m.weight.view(1, -1, 1, 1) if m.weight is not None else 1.0
+                        beta = m.bias.view(1, -1, 1, 1) if m.bias is not None else 0.0
+                        
+                        # 归一化 + 仿射变换
+                        x_normalized = (x - mean) / torch.sqrt(var + m.eps)
+                        y = gamma * x_normalized + beta
+                        
+                        return y
+                    return hook_fn
+                
+                handle = module.register_forward_hook(make_hook(module, delta_mu, delta_sigma))
+                handles.append(handle)
+        
+        return handles
+    
+    def _remove_asp_hooks(self, handles):
+        """移除所有ASP hook"""
+        for h in handles:
+            h.remove()
+    
+    def asp_forward(self, x, expert_id, perturbations):
+        """ASP专用前向传播
+        
+        ✅ 优化：减少显存占用
+        1. pixel normalize在此处完成
+        2. BN设为eval mode (使用running stats)
+        3. 使用扰动后的统计量
+        4. 不保留不必要的中间激活
+        
+        Args:
+            x: 输入图像 (原始图像，未normalize)
+            expert_id: 1, 2, 或 3
+            perturbations: 扰动字典
+            
+        Returns:
+            feat_before_bn: 对抗扰动后的特征 (N, 2048), BN前
+        """
+        # Step 0: Pixel normalize
+        x = (x - self.pixel_mean) / self.pixel_std
+        
+        # Step 1: 保存当前BN训练状态, 然后全部设为eval (防止污染running stats)
+        bn_modules = self._get_expert_bn_modules(expert_id)
+        saved_training_states = {}
+        for name, module in bn_modules:
+            saved_training_states[name] = module.training
+            module.eval()
+        
+        # Step 2: 注册扰动hooks
+        handles = self._register_asp_hooks(expert_id, perturbations)
+        
+        # Step 3: 前向传播 (只通过backbone)
+        x_feat = self.base(x, ids=expert_id)
+        feat_before_bn = self.gap(x_feat).view(x.size(0), -1)
+        
+        # Step 4: 移除hooks
+        self._remove_asp_hooks(handles)
+        
+        # Step 5: 恢复BN模式
+        for name, module in bn_modules:
+            if saved_training_states.get(name, False):
+                module.train()
+        
+        return feat_before_bn
