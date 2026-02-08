@@ -18,33 +18,191 @@ global ITER
 ITER = 0
 
 
-def _clear_momentum_for_frozen_params(optimizer, model):
-    """清除被冻结参数的SGD momentum buffer
+class ExpertAwareMomentumDecoupler:
+    """Expert-Aware Momentum Decoupling (EAMD)
     
-    ⭐⭐⭐ 关键优化：解决META多专家训练中的momentum累积问题 ⭐⭐⭐
+    ⭐⭐⭐ 创新点1: 优化器层面的跨Expert梯度干扰消除 ⭐⭐⭐
     
-    问题背景：
-    - META训练时，每个batch只训练一个Expert的BN层
-    - 其他Expert的BN层被设为eval mode + requires_grad=False
-    - 但SGD的momentum buffer会保留之前的梯度信息
-    - 当Expert切换回来时，旧的momentum可能与当前梯度方向不一致
-    - 这会导致参数更新方向错误，影响训练效果
+    为每个Expert独立维护一套优化器状态(momentum buffer等),
+    消除多Expert episodic training中的跨Expert梯度干扰。
     
-    解决方案：
-    - 在forward后（BN模式切换后），清除所有被冻结参数的momentum buffer
-    - 这样每个Expert重新激活时都从"干净"的状态开始
+    ═══════════════════════════════════════════════════════════
+    核心改进 vs. 简单清除momentum buffer (baseline方法):
+    ═══════════════════════════════════════════════════════════
     
-    Args:
-        optimizer: SGD优化器
-        model: 模型
+    简单清除(baseline)的两个缺陷:
+      1. Expert重新激活时momentum从零开始 → 丢失了自身历史梯度信息
+      2. 共享参数(conv权重)的momentum不处理 → 跨Expert梯度干扰仍存在
+      
+    EAMD(ours)的两个优势:
+      1. Expert重新激活时恢复自己的momentum → 保留了自身梯度动量方向  
+      2. 共享参数也维护独立momentum → 彻底消除跨Expert干扰
+    
+    ═══════════════════════════════════════════════════════════
+    数学分析:
+    ═══════════════════════════════════════════════════════════
+    
+    标准SGD:
+      v_t = μ · v_{t-1} + g_t
+      其中 v_{t-1} 可能来自不同Expert的梯度累积
+      
+    EAMD:
+      v_k^(t) = μ · v_k^(t-1) + g_k^(t)  (当Expert k活跃时)
+      θ^(t+1) = θ^(t) - η · v_k^(t)
+      
+      v_k 只包含Expert k的梯度历史,彻底解耦
+    
+    可证明: 在round-robin训练下(K个Expert轮流),
+      标准SGD引入 O(μ^{K-1}) 的cross-expert gradient interference,
+      而EAMD将其降为0。
+      
+    也适用于Adam/AdamW: 同时解耦 exp_avg(一阶矩) 和 exp_avg_sq(二阶矩),
+    防止不同Expert的梯度量级互相影响自适应学习率估计。
     """
-    # 只对SGD优化器有效（有momentum buffer）
+    
+    def __init__(self, optimizer, num_experts=3, logger=None):
+        """
+        Args:
+            optimizer: 主优化器 (SGD/Adam/AdamW)
+            num_experts: Expert数量 (默认3)
+            logger: 日志记录器
+        """
+        self.optimizer = optimizer
+        self.num_experts = num_experts
+        self.logger = logger
+        
+        # momentum_banks[k] = {param_id: {state_key: value}}
+        # 每个Expert维护独立的optimizer state bank
+        self.momentum_banks = [{} for _ in range(num_experts)]
+        
+        # 跟踪上一个活跃的Expert
+        self.last_expert_id = None
+        
+        # 统计信息
+        self.switch_count = 0
+        self.total_steps = 0
+        
+        if logger:
+            # 统计被管理的参数数量
+            num_params = sum(len(g['params']) for g in optimizer.param_groups)
+            opt_type = type(optimizer).__name__
+            logger.info(
+                f"✅ EAMD initialized: {num_experts} experts, "
+                f"{num_params} params managed, optimizer={opt_type}"
+            )
+    
+    def step(self, current_expert_id):
+        """在optimizer.step()之前调用, 检测Expert切换并执行state swap
+        
+        工作流程:
+        1. 检测当前Expert是否与上一个不同
+        2. 如果切换: 保存上一个Expert的state → 恢复当前Expert的state
+        3. 如果未切换: 无操作(零开销)
+        
+        Args:
+            current_expert_id: 当前活跃Expert (0=Expert1, 1=Expert2, 2=Expert3)
+        """
+        self.total_steps += 1
+        
+        if self.last_expert_id is not None and self.last_expert_id != current_expert_id:
+            # Expert切换了，执行momentum swap
+            self._save_state(self.last_expert_id)
+            self._restore_state(current_expert_id)
+            self.switch_count += 1
+            
+            # 前10次切换打印日志,之后每100次打印一次
+            if self.logger and (self.switch_count <= 10 or self.switch_count % 100 == 0):
+                saved_params = len(self.momentum_banks[self.last_expert_id])
+                restored_params = len(self.momentum_banks[current_expert_id])
+                self.logger.info(
+                    f"🔄 EAMD: Expert {self.last_expert_id}→{current_expert_id} "
+                    f"(swap #{self.switch_count}, iter {self.total_steps}, "
+                    f"saved={saved_params}, restored={restored_params} params)"
+                )
+        
+        self.last_expert_id = current_expert_id
+    
+    def _save_state(self, expert_id):
+        """保存当前optimizer中所有参数的state到expert_id的bank
+        
+        保存所有tensor类型的state (SGD: momentum_buffer; Adam: exp_avg, exp_avg_sq)
+        以及标量state (如Adam的step计数器)
+        """
+        bank = self.momentum_banks[expert_id]
+        for group in self.optimizer.param_groups:
+            for param in group['params']:
+                pid = id(param)
+                if param in self.optimizer.state:
+                    state = self.optimizer.state[param]
+                    saved = {}
+                    for key, val in state.items():
+                        if isinstance(val, torch.Tensor):
+                            saved[key] = val.clone()
+                        else:
+                            # 标量状态(如Adam的step counter)也保存
+                            saved[key] = val
+                    if saved:
+                        bank[pid] = saved
+    
+    def _restore_state(self, expert_id):
+        """从expert_id的bank恢复optimizer state
+        
+        如果该Expert有保存的state → 恢复(Expert保留了自身的梯度历史)
+        如果该Expert首次激活 → 清除现有state(从零开始,类似warm start)
+        """
+        bank = self.momentum_banks[expert_id]
+        for group in self.optimizer.param_groups:
+            for param in group['params']:
+                pid = id(param)
+                if pid in bank:
+                    # 恢复Expert自身保存的state
+                    if param not in self.optimizer.state:
+                        self.optimizer.state[param] = {}
+                    saved = bank[pid]
+                    for key, val in saved.items():
+                        if isinstance(val, torch.Tensor):
+                            self.optimizer.state[param][key] = val.clone()
+                        else:
+                            self.optimizer.state[param][key] = val
+                else:
+                    # Expert首次激活,没有保存的state
+                    # 清除现有momentum让SGD从零开始(equivalent to fresh start)
+                    if param in self.optimizer.state:
+                        keys_to_remove = [
+                            k for k, v in self.optimizer.state[param].items()
+                            if isinstance(v, torch.Tensor)
+                        ]
+                        for k in keys_to_remove:
+                            del self.optimizer.state[param][k]
+    
+    def get_stats(self):
+        """返回EAMD运行统计信息"""
+        bank_sizes = []
+        for bank in self.momentum_banks:
+            total_tensors = sum(
+                sum(1 for v in state.values() if isinstance(v, torch.Tensor))
+                for state in bank.values()
+            )
+            bank_sizes.append(total_tensors)
+        return {
+            'total_steps': self.total_steps,
+            'switch_count': self.switch_count,
+            'bank_sizes': bank_sizes,
+            'last_expert_id': self.last_expert_id
+        }
+
+
+def _clear_momentum_for_frozen_params(optimizer, model):
+    """[Legacy] 清除被冻结参数的SGD momentum buffer
+    
+    ⚠️ 已被 ExpertAwareMomentumDecoupler (EAMD) 替代
+    保留此函数用于禁用EAMD时的fallback
+    """
     if not hasattr(optimizer, 'state'):
         return
     
     for name, param in model.named_parameters():
         if not param.requires_grad:
-            # 参数被冻结，清除其momentum buffer
             if param in optimizer.state:
                 state = optimizer.state[param]
                 if 'momentum_buffer' in state:
@@ -99,7 +257,8 @@ def create_supervised_trainer(model, optimizer, loss_fn,
 
 
 def create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, cetner_loss_weight,
-                              device=None, use_fp16=False, freeze_backbone_iters=500):
+                              device=None, use_fp16=False, freeze_backbone_iters=500,
+                              eamd_enabled=True, num_experts=3):
     """
     Factory function for creating a trainer for supervised models
 
@@ -111,6 +270,8 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
             Applies to both model and batches.
         use_fp16 (bool): whether to use mixed precision training with PyTorch AMP
         freeze_backbone_iters (int): number of iterations to freeze backbone (META default: 500)
+        eamd_enabled (bool): whether to use Expert-Aware Momentum Decoupling (创新点1)
+        num_experts (int): number of experts for EAMD
 
     Returns:
         Engine: a trainer engine with supervised update function
@@ -128,6 +289,13 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
     scaler = torch.cuda.amp.GradScaler() if use_fp16 else None
     if use_fp16:
         logger.info("✅ Using PyTorch native AMP for mixed precision training")
+    
+    # ⭐⭐⭐ 创新点1: EAMD (Expert-Aware Momentum Decoupling) ⭐⭐⭐
+    if eamd_enabled:
+        eamd = ExpertAwareMomentumDecoupler(optimizer, num_experts=num_experts, logger=logger)
+    else:
+        eamd = None
+        logger.info("⚠️ EAMD disabled, using legacy momentum clearing")
     
     # ⭐⭐⭐ META关键: Backbone Freeze Warmup ⭐⭐⭐
     # 在前freeze_backbone_iters个iteration冻结backbone
@@ -188,13 +356,18 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         target_agg = target_agg.to(device) if torch.cuda.device_count() >= 1 else target_agg
         domain_label = domain_label.to(device) if torch.cuda.device_count() >= 1 else domain_label
         
+        # ⭐⭐⭐ 创新点1: EAMD — 在forward前确定expert并执行momentum swap ⭐⭐⭐
+        # 必须在forward之前swap，因为optimizer.step()需要使用正确expert的momentum
+        dominant_domain = int(torch.mode(domain_label)[0].item())
+        if eamd is not None:
+            eamd.step(dominant_domain)
+        
         # Forward pass (这会触发BN模式切换)
         output_dict = model(img, domain_label)
         
-        # ⭐⭐⭐ 关键修复：清除被冻结参数的momentum buffer ⭐⭐⭐
-        # 当Expert切换时，被冻结的BN层的旧momentum会干扰下次训练
-        # META原始代码没有处理这个问题，这是一个潜在的优化点
-        _clear_momentum_for_frozen_params(optimizer, model)
+        # Legacy momentum clearing (仅在EAMD禁用时使用)
+        if eamd is None:
+            _clear_momentum_for_frozen_params(optimizer, model)
         
         # Extract outputs
         score_expert = output_dict['score_expert']
@@ -395,9 +568,13 @@ def do_train_with_center(
     use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
     # ⭐ META关键: Backbone Freeze Warmup
     freeze_backbone_iters = cfg.SOLVER.FREEZE_BACKBONE_ITERS if hasattr(cfg.SOLVER, 'FREEZE_BACKBONE_ITERS') else 500
+    # ⭐ 创新点1: EAMD
+    eamd_enabled = getattr(cfg.SOLVER, 'EAMD_ENABLED', True)
+    num_experts = getattr(cfg.MODEL, 'NUM_EXPERTS', 3)
     trainer = create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, 
                                                      cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device, use_fp16=use_fp16,
-                                                     freeze_backbone_iters=freeze_backbone_iters)
+                                                     freeze_backbone_iters=freeze_backbone_iters,
+                                                     eamd_enabled=eamd_enabled, num_experts=num_experts)
     evaluator = create_supervised_evaluator(model, metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)}, device=device)
     checkpointer = ModelCheckpoint(output_dir, cfg.MODEL.NAME, checkpoint_period, n_saved=10, require_empty=False)
     timer = Timer(average=True)

@@ -76,6 +76,11 @@ SOLVER:
   # 在前500个iteration冻结backbone，防止早期训练时backbone被大梯度破坏
   FREEZE_BACKBONE_ITERS: 500  # 保持 backbone freeze
 
+  # ⭐ 创新点1: EAMD (Expert-Aware Momentum Decoupling) ⭐
+  # 为每个Expert独立维护momentum buffer，消除跨Expert梯度干扰
+  # True: 使用EAMD | False: 使用旧的简单momentum clearing
+  EAMD_ENABLED: True
+
   CHECKPOINT_PERIOD: 10
   LOG_PERIOD: 20
   EVAL_PERIOD: 10
