@@ -130,6 +130,12 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
 
+# ⭐ CAGE: Channel-Adaptive Generalization via domain Experts ⭐
+# CDVES (Cross-Domain Virtual Expert Synthesis) 虚拟域triplet loss权重
+_C.SOLVER.CDVES_WEIGHT = 0.5
+# CGEA hidden dimension for channel gate MLP
+_C.SOLVER.CGEA_HIDDEN_DIM = 256
+
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone
 # 防止早期训练时backbone被大梯度破坏，让head先学习

@@ -48,6 +48,10 @@ SOLVER:
   META_LOSS_WEIGHT: 1.0  # Weight for metric loss in META
   EMD_LOSS_WEIGHT: 0.1   # Weight for EMD-based aggregation
 
+  # ⭐ CAGE: Channel-Adaptive Generalization via domain Experts ⭐
+  CDVES_WEIGHT: 0.5      # CDVES虚拟域triplet loss权重
+  CGEA_HIDDEN_DIM: 256   # CGEA通道门控MLP隐层维度
+
   # Mixed Precision Training (PyTorch native AMP)
   FP16_ENABLED: True  # Enable PyTorch AMP for memory savings
 
