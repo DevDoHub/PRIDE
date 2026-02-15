@@ -133,8 +133,15 @@ _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
 # ⭐ CAGE: Channel-Adaptive Generalization via domain Experts ⭐
 # CDVES (Cross-Domain Virtual Expert Synthesis) 虚拟域triplet loss权重
 _C.SOLVER.CDVES_WEIGHT = 0.5
+_C.SOLVER.CDVES_ENABLED = False  # 是否启用CDVES（CDE的一部分，CGEA-only实验时关闭）
 # CGEA hidden dimension for channel gate MLP
 _C.SOLVER.CGEA_HIDDEN_DIM = 256
+# CGEA Warmup: 前N个iter不训练门控MLP，使用均匀权重
+_C.SOLVER.CGEA_WARMUP_ITERS = 500
+# CGEA K=3训练概率: 训练时以此概率聚合全部3个Expert（缓解K=2训练 vs K=3推理不一致）
+_C.SOLVER.CGEA_K3_PROB = 0.3
+# CGEA Gate Entropy正则化权重: 防止softmax退化为one-hot
+_C.SOLVER.GATE_ENTROPY_WEIGHT = 0.1
 
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone

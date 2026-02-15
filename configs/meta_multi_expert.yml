@@ -50,7 +50,11 @@ SOLVER:
 
   # ⭐ CAGE: Channel-Adaptive Generalization via domain Experts ⭐
   CDVES_WEIGHT: 0.5      # CDVES虚拟域triplet loss权重
+  CDVES_ENABLED: False   # CGEA-only实验：关闭CDVES
   CGEA_HIDDEN_DIM: 256   # CGEA通道门控MLP隐层维度
+  CGEA_WARMUP_ITERS: 500 # 前500 iter门控MLP使用均匀权重
+  CGEA_K3_PROB: 0.3      # 训练时30%概率聚合全部3个Expert
+  GATE_ENTROPY_WEIGHT: 0.1  # 门控entropy正则化权重
 
   # Mixed Precision Training (PyTorch native AMP)
   FP16_ENABLED: True  # Enable PyTorch AMP for memory savings

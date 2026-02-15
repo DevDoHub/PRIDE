@@ -39,44 +39,59 @@ def weights_init_classifier(m):
 class ChannelGateMLP(nn.Module):
     """CGEA (Channel-Gated Expert Aggregation) 核心模块
     
-    替代META的标量affine权重预测 (53→512→1) 为通道级门控向量 (53→256→2048)。
+    替代META的标量affine权重预测 (53→512→1) 为通道级门控向量。
     每个通道可以独立选择信任哪个Expert，实现细粒度的知识组合。
     
-    输入: EMD距离向量 (N, emd_dim=53)  — 每个样本与Expert的域统计距离
+    输入: [EMD距离向量 (N, 53) ; f_agg域无关内容特征 (N, 2048)] 拼接 → (N, 2101)
     输出: 通道级门控logits (N, channel_dim=2048) — 未经softmax，外部处理
+    
+    与SE-Net的关键区别:
+    - SE-Net: 单网络内通道注意力（"哪些通道重要"）
+    - CGEA: 跨Expert通道级选择（"该通道用哪个Expert的版本"）
+    - 输入包含域统计(EMD) + 域无关内容(f_agg)两个互补信号
     """
-    def __init__(self, emd_dim=53, hidden_dim=256, channel_dim=2048):
+    def __init__(self, emd_dim=53, content_dim=2048, hidden_dim=256, channel_dim=2048, dropout=0.3):
         super(ChannelGateMLP, self).__init__()
+        input_dim = emd_dim + content_dim  # 53 + 2048 = 2101
         self.gate = nn.Sequential(
-            nn.Linear(emd_dim, hidden_dim),
+            nn.Linear(input_dim, hidden_dim),
             nn.ReLU(inplace=True),
+            nn.Dropout(p=dropout),
             nn.Linear(hidden_dim, channel_dim)
         )
         # 初始化为接近零，使初始门控接近均匀分布
         nn.init.kaiming_normal_(self.gate[0].weight, mode='fan_out')
         nn.init.constant_(self.gate[0].bias, 0)
-        nn.init.zeros_(self.gate[2].weight)
-        nn.init.zeros_(self.gate[2].bias)
+        nn.init.zeros_(self.gate[3].weight)
+        nn.init.zeros_(self.gate[3].bias)
     
-    def forward(self, emd):
+    def forward(self, emd, f_agg):
         """
         Args:
-            emd: EMD距离向量 (N, emd_dim)
+            emd: EMD距离向量 (N, emd_dim)  — 域相关性信号
+            f_agg: 域无关内容特征 (N, content_dim) — 来自base_agg的GAP特征
         Returns:
             通道级门控logits (N, channel_dim)，未经softmax
         """
-        return self.gate(emd)
+        x = torch.cat([emd, f_agg], dim=-1)  # (N, emd_dim + content_dim)
+        return self.gate(x)
 
 
 class Baseline(nn.Module):
     in_planes = 2048
 
-    def __init__(self, num_classes, last_stride, model_path, neck, neck_feat, model_name, pretrain_choice, num_domains=2, num_experts=3, domain_num_classes=None, cgea_hidden_dim=256):
+    def __init__(self, num_classes, last_stride, model_path, neck, neck_feat, model_name, pretrain_choice, num_domains=2, num_experts=3, domain_num_classes=None, cgea_hidden_dim=256, cgea_warmup_iters=500, cgea_k3_prob=0.3, cdves_enabled=False):
         super(Baseline, self).__init__()
         
         # 存储expert数量
         self.num_experts = num_experts
         self.cgea_hidden_dim = cgea_hidden_dim
+        
+        # CGEA 加固措施参数
+        self.cgea_warmup_iters = cgea_warmup_iters  # 前N个iter用均匀权重，不训练门控MLP
+        self.cgea_k3_prob = cgea_k3_prob  # 训练时以此概率聚合K=3
+        self.cdves_enabled = cdves_enabled  # 是否启用CDVES
+        self._cgea_iter_count = 0  # 训练迭代计数器
         
         # Store domain-specific class numbers
         # domain_num_classes: [num_classes_domain0, num_classes_domain1, num_classes_domain2]
@@ -278,13 +293,17 @@ class Baseline(nn.Module):
         self.classifier_expert3.apply(weights_init_classifier)
         
         # ⭐ CGEA: Channel-Gated Expert Aggregation ⭐
-        # 替代META的标量affine网络 (53→512→1) 为通道级门控MLP (53→256→2048)
+        # 替代META的标量affine网络 (53→512→1) 为通道级门控MLP
+        # 输入: [EMD距离(53) ; f_agg域无关内容(2048)] → 隐层 → 2048维通道门控
         # 每个通道可以独立选择信任哪个Expert，实现细粒度的知识组合
-        # 参数量对比: 原始 3×(53×512+512+512×1+1)=82,947 → CGEA 3×(53×256+256+256×2048+2048)=1,613,568
-        # 增加约1.5M参数 (~6% of backbone)，但带来显著性能提升
-        self.channel_gate_expert1 = ChannelGateMLP(emd_dim=53, hidden_dim=self.cgea_hidden_dim, channel_dim=self.in_planes)
-        self.channel_gate_expert2 = ChannelGateMLP(emd_dim=53, hidden_dim=self.cgea_hidden_dim, channel_dim=self.in_planes)
-        self.channel_gate_expert3 = ChannelGateMLP(emd_dim=53, hidden_dim=self.cgea_hidden_dim, channel_dim=self.in_planes)
+        self.channel_gate_expert1 = ChannelGateMLP(emd_dim=53, content_dim=self.in_planes, hidden_dim=self.cgea_hidden_dim, channel_dim=self.in_planes)
+        self.channel_gate_expert2 = ChannelGateMLP(emd_dim=53, content_dim=self.in_planes, hidden_dim=self.cgea_hidden_dim, channel_dim=self.in_planes)
+        self.channel_gate_expert3 = ChannelGateMLP(emd_dim=53, content_dim=self.in_planes, hidden_dim=self.cgea_hidden_dim, channel_dim=self.in_planes)
+        
+        # 固定温度 τ=1.0（不可学习）
+        # 原因：可学习τ会被task loss迅速推到下界(0.1)，导致softmax退化为argmax
+        # MLP输出的幅度本身已隐式控制softmax软硬程度，无需额外τ
+        self.register_buffer('gate_temperature', torch.ones(1))
         
         # Loss functions for META
         self.mse_loss = nn.MSELoss(reduce=True, size_average=True)
@@ -412,50 +431,74 @@ class Baseline(nn.Module):
             
             # ============ Step 6: Calculate F_final (CGEA: Channel-Gated Expert Aggregation) ============
             # CGEA: 替代META的标量权重，使用通道级门控向量
-            # 每个通道独立选择信任哪个Expert，通过EMD距离自适应调节
+            # 输入: [EMD距离(53) ; f_agg域无关内容(2048)] → 通道级门控(2048)
+            # EMD提供"域相关性"信号，f_agg提供"域无关内容"信号，两者互补
             # 数学等价性: GAP(gate ⊙ x) = gate ⊙ GAP(x)（因gate不含空间维度）
             # 因此在GAP特征上操作，节省内存且结果等价
             
-            if dominant_domain == 0:
-                # 聚合Expert2和Expert3（非当前Expert）
-                EMD_expert2 = self._calculate_emd_distance_training(2)
-                EMD_expert3 = self._calculate_emd_distance_training(3)
-                
-                # CGEA: 通道级门控 (N, 2048) 替代标量 (N, 1)
-                gate2 = self.channel_gate_expert2(EMD_expert2)  # (N, 2048)
-                gate3 = self.channel_gate_expert3(EMD_expert3)  # (N, 2048)
-                gates = F.softmax(torch.stack([gate2, gate3], dim=1), dim=1)  # (N, 2, 2048)
-                
-                # 通道级加权聚合（detach切断对expert的梯度，保留对gate网络的梯度）
-                feat_e2 = self.gap(x_expert2).view(batch_size, -1).detach()
-                feat_e3 = self.gap(x_expert3).view(batch_size, -1).detach()
-                feat_final_before_bn = gates[:, 0] * feat_e2 + gates[:, 1] * feat_e3
-                
-            elif dominant_domain == 1:
-                # 聚合Expert1和Expert3
-                EMD_expert1 = self._calculate_emd_distance_training(1)
-                EMD_expert3 = self._calculate_emd_distance_training(3)
-                
-                gate1 = self.channel_gate_expert1(EMD_expert1)
-                gate3 = self.channel_gate_expert3(EMD_expert3)
-                gates = F.softmax(torch.stack([gate1, gate3], dim=1), dim=1)
-                
-                feat_e1 = self.gap(x_expert1).view(batch_size, -1).detach()
-                feat_e3 = self.gap(x_expert3).view(batch_size, -1).detach()
-                feat_final_before_bn = gates[:, 0] * feat_e1 + gates[:, 1] * feat_e3
-                
-            else:  # dominant_domain == 2
-                # 聚合Expert1和Expert2
-                EMD_expert1 = self._calculate_emd_distance_training(1)
-                EMD_expert2 = self._calculate_emd_distance_training(2)
-                
-                gate1 = self.channel_gate_expert1(EMD_expert1)
-                gate2 = self.channel_gate_expert2(EMD_expert2)
-                gates = F.softmax(torch.stack([gate1, gate2], dim=1), dim=1)
-                
-                feat_e1 = self.gap(x_expert1).view(batch_size, -1).detach()
-                feat_e2 = self.gap(x_expert2).view(batch_size, -1).detach()
-                feat_final_before_bn = gates[:, 0] * feat_e1 + gates[:, 1] * feat_e2
+            # Step 6a: 先计算f_agg作为CGEA的内容信号输入
+            # f_agg来自base_agg(InstanceNorm)，独立于被聚合的Expert，无循环依赖
+            x_agg = self.base_agg(self.base(x, ids=4))
+            feat_agg_before_bn = self.gap(x_agg).view(batch_size, -1)
+            # detach f_agg用于门控输入，避免门控梯度影响agg分支
+            f_agg_for_gate = feat_agg_before_bn.detach()
+            
+            # Step 6b: CGEA 加固措施 — 迭代计数 & warmup / K=3 判断
+            self._cgea_iter_count += 1
+            is_warmup = self._cgea_iter_count <= self.cgea_warmup_iters
+            # 非warmup阶段以cgea_k3_prob概率聚合全部3个Expert（缓解K=2训练 vs K=3推理不一致）
+            use_k3 = (not is_warmup) and (torch.rand(1).item() < self.cgea_k3_prob)
+            
+            # Step 6c: 通道级门控计算
+            # τ=1.0 固定，softmax软硬由MLP输出幅度隐式控制
+            tau = self.gate_temperature  # fixed at 1.0
+            
+            # 所有3个Expert的GAP特征（detach切断对expert backbone的梯度）
+            feat_e1 = self.gap(x_expert1).view(batch_size, -1).detach()
+            feat_e2 = self.gap(x_expert2).view(batch_size, -1).detach()
+            feat_e3 = self.gap(x_expert3).view(batch_size, -1).detach()
+            
+            # 计算所有3个Expert的EMD距离（K=3模式需要全部3个）
+            EMD_expert1 = self._calculate_emd_distance_training(1)
+            EMD_expert2 = self._calculate_emd_distance_training(2)
+            EMD_expert3 = self._calculate_emd_distance_training(3)
+            
+            if is_warmup:
+                # Warmup阶段：不使用门控MLP，直接用均匀权重(K=2)
+                # 让backbone和head先稳定，门控MLP参数保持近零初始化
+                if dominant_domain == 0:
+                    gates = torch.ones(batch_size, 2, self.in_planes, device=x.device) * 0.5
+                    feat_final_before_bn = 0.5 * feat_e2 + 0.5 * feat_e3
+                elif dominant_domain == 1:
+                    gates = torch.ones(batch_size, 2, self.in_planes, device=x.device) * 0.5
+                    feat_final_before_bn = 0.5 * feat_e1 + 0.5 * feat_e3
+                else:
+                    gates = torch.ones(batch_size, 2, self.in_planes, device=x.device) * 0.5
+                    feat_final_before_bn = 0.5 * feat_e1 + 0.5 * feat_e2
+            elif use_k3:
+                # K=3模式：聚合全部3个Expert（与推理一致）
+                gate1 = self.channel_gate_expert1(EMD_expert1, f_agg_for_gate)
+                gate2 = self.channel_gate_expert2(EMD_expert2, f_agg_for_gate)
+                gate3 = self.channel_gate_expert3(EMD_expert3, f_agg_for_gate)
+                gates = F.softmax(torch.stack([gate1, gate2, gate3], dim=1) / tau, dim=1)  # (N, 3, 2048)
+                feat_final_before_bn = gates[:, 0] * feat_e1 + gates[:, 1] * feat_e2 + gates[:, 2] * feat_e3
+            else:
+                # K=2模式（默认）：只聚合非当前Expert
+                if dominant_domain == 0:
+                    gate2 = self.channel_gate_expert2(EMD_expert2, f_agg_for_gate)
+                    gate3 = self.channel_gate_expert3(EMD_expert3, f_agg_for_gate)
+                    gates = F.softmax(torch.stack([gate2, gate3], dim=1) / tau, dim=1)  # (N, 2, 2048)
+                    feat_final_before_bn = gates[:, 0] * feat_e2 + gates[:, 1] * feat_e3
+                elif dominant_domain == 1:
+                    gate1 = self.channel_gate_expert1(EMD_expert1, f_agg_for_gate)
+                    gate3 = self.channel_gate_expert3(EMD_expert3, f_agg_for_gate)
+                    gates = F.softmax(torch.stack([gate1, gate3], dim=1) / tau, dim=1)
+                    feat_final_before_bn = gates[:, 0] * feat_e1 + gates[:, 1] * feat_e3
+                else:  # dominant_domain == 2
+                    gate1 = self.channel_gate_expert1(EMD_expert1, f_agg_for_gate)
+                    gate2 = self.channel_gate_expert2(EMD_expert2, f_agg_for_gate)
+                    gates = F.softmax(torch.stack([gate1, gate2], dim=1) / tau, dim=1)
+                    feat_final_before_bn = gates[:, 0] * feat_e1 + gates[:, 1] * feat_e2
             
             # F_final features (用于知识蒸馏loss)
             if self.neck == 'bnneck':
@@ -466,10 +509,8 @@ class Baseline(nn.Module):
             # F_final的分类使用aggregation的classifier (global IDs)
             score_final = self.classifier(feat_final)
             
-            # ============ Step 7: Aggregation network ============
-            x_agg = self.base_agg(self.base(x, ids=4))
-            # ⭐ 保存BN前的特征用于triplet loss
-            feat_agg_before_bn = self.gap(x_agg).view(batch_size, -1)
+            # ============ Step 7: Aggregation features (f_agg已在Step 6a计算) ============
+            # x_agg和feat_agg_before_bn已在Step 6a中计算（为CGEA提供内容信号）
             if self.neck == 'bnneck':
                 # ⭐ 使用Aggregation独立的bottleneck BN ⭐
                 feat_agg = self.bottleneck_agg(feat_agg_before_bn)
@@ -477,49 +518,59 @@ class Baseline(nn.Module):
                 feat_agg = feat_agg_before_bn
             score_agg = self.classifier(feat_agg)
             
-            # ============ Step 8: CDVES (Cross-Domain Virtual Expert Synthesis) ============
-            # 通过Dirichlet插值BN统计量合成虚拟域，训练门控网络适应未见域分布
-            # 不引入额外参数，只增加虚拟域样本的训练信号
-            feat_e1_cdves = self.gap(x_expert1).view(batch_size, -1).detach()
-            feat_e2_cdves = self.gap(x_expert2).view(batch_size, -1).detach()
-            feat_e3_cdves = self.gap(x_expert3).view(batch_size, -1).detach()
-            
-            # 采样Dirichlet混合系数 (每个batch采样一次)
-            dirichlet = torch.distributions.Dirichlet(torch.ones(3, device=x.device))
-            lambda_mix = dirichlet.sample()  # (3,)
-            
-            # 计算虚拟域EMD (使用插值BN统计量)
-            virtual_emd1 = self._compute_virtual_emd(lambda_mix, expert_id=1)
-            virtual_emd2 = self._compute_virtual_emd(lambda_mix, expert_id=2)
-            virtual_emd3 = self._compute_virtual_emd(lambda_mix, expert_id=3)
-            
-            # 通道级门控用于虚拟域
-            v_gate1 = self.channel_gate_expert1(virtual_emd1)
-            v_gate2 = self.channel_gate_expert2(virtual_emd2)
-            v_gate3 = self.channel_gate_expert3(virtual_emd3)
-            v_gates = F.softmax(torch.stack([v_gate1, v_gate2, v_gate3], dim=1), dim=1)  # (N, 3, 2048)
-            
-            # 虚拟域聚合特征 (梯度只流经门控网络)
-            feat_virtual = (v_gates[:, 0] * feat_e1_cdves +
-                           v_gates[:, 1] * feat_e2_cdves +
-                           v_gates[:, 2] * feat_e3_cdves)
+            # ============ Step 8: CDVES (可选，CDE实验时启用) ============
+            feat_virtual_pred = None
+            feat_virtual_target = None
+            if self.cdves_enabled and not is_warmup:
+                # 通过Dirichlet插值BN统计量合成虚拟域，训练门控网络适应未见域分布
+                feat_e1_cdves = feat_e1  # 已在Step 6c中计算并detach
+                feat_e2_cdves = feat_e2
+                feat_e3_cdves = feat_e3
+                
+                # 采样Dirichlet混合系数 (α=0.5: 倾向少数域主导但有变化的混合)
+                dirichlet = torch.distributions.Dirichlet(0.5 * torch.ones(3, device=x.device))
+                lambda_mix = dirichlet.sample()  # (3,)
+                
+                # 虚拟域的"真实"目标: 按Dirichlet系数直接线性混合Expert特征
+                feat_virtual_target = (lambda_mix[0] * feat_e1_cdves +
+                                       lambda_mix[1] * feat_e2_cdves +
+                                       lambda_mix[2] * feat_e3_cdves).detach()
+                
+                # 计算虚拟域EMD (使用插值BN统计量)
+                virtual_emd1 = self._compute_virtual_emd(lambda_mix, expert_id=1)
+                virtual_emd2 = self._compute_virtual_emd(lambda_mix, expert_id=2)
+                virtual_emd3 = self._compute_virtual_emd(lambda_mix, expert_id=3)
+                
+                # 通道级门控用于虚拟域（梯度流经门控网络）
+                v_gate1 = self.channel_gate_expert1(virtual_emd1, f_agg_for_gate)
+                v_gate2 = self.channel_gate_expert2(virtual_emd2, f_agg_for_gate)
+                v_gate3 = self.channel_gate_expert3(virtual_emd3, f_agg_for_gate)
+                v_gates = F.softmax(torch.stack([v_gate1, v_gate2, v_gate3], dim=1) / tau, dim=1)
+                
+                # 虚拟域门控聚合特征 (梯度只流经门控网络)
+                feat_virtual_pred = (v_gates[:, 0] * feat_e1_cdves +
+                                     v_gates[:, 1] * feat_e2_cdves +
+                                     v_gates[:, 2] * feat_e3_cdves)
             
             # ============ Step 9: Return ============
-            # ⭐⭐⭐ 关键修复：返回BN前的特征用于triplet loss ⭐⭐⭐
-            # META原始配置: NECK_FEAT: before
-            # 意味着triplet loss应该使用BN前的特征
             return {
                 'score_expert': score_expert,
                 'score_final': score_final,
                 'score_agg': score_agg,
-                'feat_expert': feat_expert,              # BN后，用于分类loss
-                'feat_final': feat_final,                # BN后，用于分类
-                'feat_agg': feat_agg,                    # BN后，用于分类loss
-                'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
-                'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
-                'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
-                'feat_virtual': feat_virtual,                    # CDVES虚拟域特征，用于virtual triplet loss
-                'dominant_domain': dominant_domain
+                'feat_expert': feat_expert,
+                'feat_final': feat_final,
+                'feat_agg': feat_agg,
+                'feat_expert_before_bn': feat_expert_before_bn,
+                'feat_final_before_bn': feat_final_before_bn,
+                'feat_agg_before_bn': feat_agg_before_bn,
+                'feat_virtual_pred': feat_virtual_pred,
+                'feat_virtual_target': feat_virtual_target,
+                'gate_temperature': tau,
+                'gates': gates,  # (N, K, 2048) softmax后的门控权重，用于entropy正则
+                'dominant_domain': dominant_domain,
+                'cgea_iter': self._cgea_iter_count,
+                'is_warmup': is_warmup,
+                'use_k3': use_k3,
             }
             
         else:
@@ -547,18 +598,23 @@ class Baseline(nn.Module):
             # ⭐ CGEA: 推理时使用与训练一致的通道级门控 ⭐
             # META原始代码推理时用EMD.sum()作标量权重（与训练时affine网络不一致！）
             # CGEA统一训练和推理，使用相同的ChannelGateMLP，消除train-test不一致
-            gate1 = self.channel_gate_expert1(EMD_expert1)  # (N, 2048)
-            gate2 = self.channel_gate_expert2(EMD_expert2)  # (N, 2048)
-            gate3 = self.channel_gate_expert3(EMD_expert3)  # (N, 2048)
+            feat_agg = self.gap(x_agg).view(batch_size, -1)
+            # 推理时f_agg作为内容信号（与训练一致）
+            f_agg_for_gate = feat_agg.detach()
+            tau = self.gate_temperature  # fixed at 1.0
+            
+            gate1 = self.channel_gate_expert1(EMD_expert1, f_agg_for_gate)  # (N, 2048)
+            gate2 = self.channel_gate_expert2(EMD_expert2, f_agg_for_gate)  # (N, 2048)
+            gate3 = self.channel_gate_expert3(EMD_expert3, f_agg_for_gate)  # (N, 2048)
             # 保持META的聚合顺序: expert2, expert3, expert1
-            gates = F.softmax(torch.stack([gate2, gate3, gate1], dim=1), dim=1)  # (N, 3, 2048)
+            gates = F.softmax(torch.stack([gate2, gate3, gate1], dim=1) / tau, dim=1)  # (N, 3, 2048)
             
             # 通道级加权聚合 (GAP特征)
             feat_e1 = self.gap(x_expert1).view(batch_size, -1)
             feat_e2 = self.gap(x_expert2).view(batch_size, -1)
             feat_e3 = self.gap(x_expert3).view(batch_size, -1)
             feat_final = gates[:, 0] * feat_e2 + gates[:, 1] * feat_e3 + gates[:, 2] * feat_e1
-            feat_agg = self.gap(x_agg).view(batch_size, -1)
+            # feat_agg 已在上面gate计算前计算
             
             if self.neck == 'bnneck':
                 # ⭐⭐⭐ 关键修复：推理时使用专用的 bottleneck_f_final_test ⭐⭐⭐

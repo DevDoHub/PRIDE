@@ -193,6 +193,8 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
 
     # CDVES weight from config
     cdves_weight = cfg.SOLVER.CDVES_WEIGHT
+    # CGEA gate entropy regularization weight
+    gate_entropy_weight = cfg.SOLVER.GATE_ENTROPY_WEIGHT
 
     if cfg.MODEL.METRIC_LOSS_TYPE == 'center':
         center_criterion = CenterLoss(num_classes=num_classes, feat_dim=feat_dim, use_gpu=True)  # center loss
@@ -231,7 +233,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                   feat_expert, feat_final, feat_agg,
                   target, target_agg, domain_label=None,
                   feat_expert_before_bn=None, feat_final_before_bn=None,
-                  feat_agg_before_bn=None, feat_virtual=None):
+                  feat_agg_before_bn=None, feat_virtual_pred=None,
+                  feat_virtual_target=None, gate_temperature=None,
+                  gates=None):
         """META-style loss function - 完整实现
         
         ⭐⭐⭐ 关键修复：与META原始代码一致，triplet loss使用BN前的特征！⭐⭐⭐
@@ -327,10 +331,20 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     loss_triplet_agg = triplet(feat_for_triplet_agg, target_agg)[0]
                 
                 # ============ Total Loss ============
-                # ============ CDVES: Virtual Domain Triplet Loss ============
-                loss_virtual = torch.tensor(0.0, device=score_expert.device)
-                if feat_virtual is not None:
-                    loss_virtual = cdves_weight * triplet(feat_virtual, target_agg)[0]
+                # ============ CDVES: Virtual Domain MSE Reconstruction Loss ============
+                loss_cdves = torch.tensor(0.0, device=score_expert.device)
+                if feat_virtual_pred is not None and feat_virtual_target is not None:
+                    loss_cdves = cdves_weight * F.mse_loss(feat_virtual_pred, feat_virtual_target)
+                
+                # ============ CGEA: Gate Entropy Regularization ============
+                # 最大化门控分布的熵，防止softmax退化为one-hot（K=3时尤其重要）
+                # L_ent = -mean(H(g))，最小化负熵 = 最大化熵 = 鼓励均匀门控
+                loss_gate_entropy = torch.tensor(0.0, device=score_expert.device)
+                if gates is not None and gate_entropy_weight > 0:
+                    # gates: (N, K, D) — softmax后的门控权重
+                    # H(g) per channel per sample = -sum_k g_k * log(g_k)
+                    H = -(gates * torch.log(gates + 1e-8)).sum(dim=1)  # (N, D)
+                    loss_gate_entropy = -gate_entropy_weight * H.mean()  # 负号：最小化负熵=最大化熵
                 
                 total_loss = (loss_cls_expert + 
                              loss_triplet_expert + 
@@ -338,18 +352,21 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                              loss_metric_F_final +
                              loss_cls_agg +
                              loss_triplet_agg +
-                             loss_virtual)
+                             loss_cdves +
+                             loss_gate_entropy)
                 
                 # 调试：定期打印各个loss的数值（每100个batch打印一次）
                 global _loss_debug_counter
                 _loss_debug_counter = getattr(make_loss_with_center, '_counter', 0) + 1
                 make_loss_with_center._counter = _loss_debug_counter
                 if _loss_debug_counter % 100 == 0:
+                    tau_str = f"{gate_temperature.item():.4f}" if gate_temperature is not None else "N/A"
+                    ent_str = f"{loss_gate_entropy.item():.4f}"
                     logger.info(f"\n[Loss Debug] iter={_loss_debug_counter}, domain={dominant_domain}:")
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
-                    logger.info(f"  loss_virtual(CDVES)={loss_virtual.item():.4f}")
+                    logger.info(f"  loss_cdves={loss_cdves.item():.4f}, loss_gate_ent={ent_str}, gate_tau={tau_str}")
                     logger.info(f"  total_loss={total_loss.item():.4f}\n")
                 
                 return total_loss
@@ -387,14 +404,20 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     # 使用BN后的特征做triplet loss
                     loss_triplet_agg = triplet(feat_agg, target_agg)[0]
                 
-                # CDVES virtual domain loss (non-label-smooth branch)
-                loss_virtual = torch.tensor(0.0, device=score_expert.device)
-                if feat_virtual is not None:
-                    loss_virtual = cdves_weight * triplet(feat_virtual, target_agg)[0]
+                # CDVES virtual domain MSE loss (non-label-smooth branch)
+                loss_cdves = torch.tensor(0.0, device=score_expert.device)
+                if feat_virtual_pred is not None and feat_virtual_target is not None:
+                    loss_cdves = cdves_weight * F.mse_loss(feat_virtual_pred, feat_virtual_target)
+                
+                # Gate entropy regularization (non-label-smooth branch)
+                loss_gate_entropy = torch.tensor(0.0, device=score_expert.device)
+                if gates is not None and gate_entropy_weight > 0:
+                    H = -(gates * torch.log(gates + 1e-8)).sum(dim=1)
+                    loss_gate_entropy = -gate_entropy_weight * H.mean()
                 
                 total_loss = (loss_cls_expert + loss_triplet_expert + loss_center +
                              loss_metric_F_final + loss_cls_agg + loss_triplet_agg +
-                             loss_virtual)
+                             loss_cdves + loss_gate_entropy)
                 
                 return total_loss
 

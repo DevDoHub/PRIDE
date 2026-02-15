@@ -212,13 +212,18 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         
         # Calculate loss
         # ⭐ 传入before_bn特征用于triplet loss和metric loss
-        # ⭐ CDVES: 传入虚拟域特征用于virtual triplet loss
-        feat_virtual = output_dict.get('feat_virtual', None)
+        feat_virtual_pred = output_dict.get('feat_virtual_pred', None)
+        feat_virtual_target = output_dict.get('feat_virtual_target', None)
+        gate_temperature = output_dict.get('gate_temperature', None)
+        gates = output_dict.get('gates', None)  # (N, K, 2048) CGEA门控权重，用于entropy正则
         loss = loss_fn(score_expert, score_final, score_agg, 
                       feat_expert, feat_final, feat_agg,
                       target, target_agg, domain_label,
                       feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn,
-                      feat_virtual=feat_virtual)
+                      feat_virtual_pred=feat_virtual_pred,
+                      feat_virtual_target=feat_virtual_target,
+                      gate_temperature=gate_temperature,
+                      gates=gates)
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:
