@@ -192,6 +192,19 @@ _C.TEST.NECK_FEAT = 'after'
 _C.TEST.FEAT_NORM = 'yes'
 
 # ---------------------------------------------------------------------------- #
+# CDN (Continuous Domain Normalization)
+# ---------------------------------------------------------------------------- #
+_C.CDN = CN()
+_C.CDN.ENABLED = False
+_C.CDN.DOMAIN_DIM = 64          # Dimension of domain embedding z
+_C.CDN.HIDDEN_DIM = 16          # Hypernetwork hidden dim (shared trunk output)
+_C.CDN.INTERP_WEIGHT = 1.0     # Weight for interpolation triplet loss
+_C.CDN.BETA_ALPHA = 0.5        # Beta distribution alpha for interpolation sampling
+_C.CDN.FREEZE_Z_EPOCHS = 5     # Freeze domain embeddings for first N epochs
+_C.CDN.STYLE_DIM = 64          # Style encoder output dimension
+_C.CDN.Z_PRED_LOSS_WEIGHT = 1.0  # Weight for z-prediction alignment loss
+
+# ---------------------------------------------------------------------------- #
 # Misc options
 # ---------------------------------------------------------------------------- #
 # Path to checkpoint and saved log of trained model

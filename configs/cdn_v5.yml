@@ -1,0 +1,86 @@
+# CDN v5: Continuous Domain Normalization for Generalizable Person Re-ID
+# Protocol-2: MSMT17 + CUHK-SYSU + CUHK03 -> Market1501
+# v5 changes: MetricLoss (z_mean vs z_k), batch=128+FP16, LR=0.08
+
+MODEL:
+  PRETRAIN_CHOICE: 'imagenet'
+  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'
+  METRIC_LOSS_TYPE: 'triplet_center'
+  IF_LABELSMOOTH: 'on'
+  IF_WITH_CENTER: 'yes'
+  NAME: 'resnet50'
+  NUM_EXPERTS: 3
+
+CDN:
+  ENABLED: True
+  DOMAIN_DIM: 64
+  HIDDEN_DIM: 16
+  INTERP_WEIGHT: 1.0
+  BETA_ALPHA: 0.5
+  FREEZE_Z_EPOCHS: 5
+
+INPUT:
+  SIZE_TRAIN: [256, 128]
+  SIZE_TEST: [256, 128]
+  PROB: 0.5
+  RE_PROB: 0.0
+  PADDING: 10
+  CJ_ENABLED: True
+  CJ_PROB: 0.5
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_SATURATION: 0.0
+  CJ_HUE: 0.0
+
+DATASETS:
+  NAMES: ('msmt17_cuhksysu_cuhk03_market1501')
+  NUM_DOMAINS: 3
+
+DATALOADER:
+  SAMPLER: 'softmax_triplet'
+  NUM_INSTANCE: 4
+  NUM_WORKERS: 8
+
+SOLVER:
+  OPTIMIZER_NAME: 'SGD'
+  MAX_EPOCHS: 120
+  BASE_LR: 0.08
+  MOMENTUM: 0.9
+  NESTEROV: True
+  MARGIN: 0.3
+
+  CLUSTER_MARGIN: 0.3
+  CENTER_LR: 0.5
+  CENTER_LOSS_WEIGHT: 0.0005
+
+  META_LOSS_WEIGHT: 1.0
+
+  FP16_ENABLED: True
+
+  BIAS_LR_FACTOR: 1
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0
+  IMS_PER_BATCH: 128
+
+  LR_SCHEDULER: 'CosineAnnealingLR'
+  STEPS: [40, 70]
+  GAMMA: 0.1
+  ETA_MIN_LR: 0.00002
+
+  WARMUP_FACTOR: 0.1
+  WARMUP_ITERS: 500
+  WARMUP_METHOD: 'linear'
+  FREEZE_BACKBONE_ITERS: 500
+
+  CHECKPOINT_PERIOD: 10
+  LOG_PERIOD: 20
+  EVAL_PERIOD: 10
+
+TEST:
+  IMS_PER_BATCH: 64
+  RE_RANKING: 'no'
+  WEIGHT: "path"
+  NECK_FEAT: 'before'
+  FEAT_NORM: 'yes'
+
+OUTPUT_DIR: "/root/reid-strong-baseline/logs/cdn_v5b"

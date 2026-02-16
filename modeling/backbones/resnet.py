@@ -93,7 +93,7 @@ class IN_cal(nn.Module):
 class Bottleneck(nn.Module):
     expansion = 4
 
-    def __init__(self, inplanes, planes, stride=1, downsample=None):
+    def __init__(self, inplanes, planes, stride=1, downsample=None, cdn_hidden_dim=0):
         super(Bottleneck, self).__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.in1 = IN_cal(planes)
@@ -119,63 +119,135 @@ class Bottleneck(nn.Module):
         self.se = nn.Identity()
         self.downsample = downsample
         self.stride = stride
+        
+        # === CDN normalization modules ===
+        self.cdn_hidden_dim = cdn_hidden_dim
+        if cdn_hidden_dim > 0:
+            # BN with learned affine but NO running stats
+            # track_running_stats=False: 始终使用当前batch统计量
+            # 原因: 训练时CDN BN被多个z(z_k, z_interp)的前向传播更新，
+            #       导致running stats是不同域条件下的混合平均 → eval时特征崩溃
+            # affine=True: 保留预训练的γ,β作为基准，hypernetwork在此之上叠加
+            self.cdn_bn1 = nn.BatchNorm2d(planes, track_running_stats=False)
+            self.cdn_bn2 = nn.BatchNorm2d(planes, track_running_stats=False)
+            self.cdn_bn3 = nn.BatchNorm2d(planes * self.expansion, track_running_stats=False)
+            # Projection heads: h_z -> (Δγ, Δβ), zero-init so initial = standard BN
+            self.cdn_gamma1 = nn.Linear(cdn_hidden_dim, planes)
+            self.cdn_beta1 = nn.Linear(cdn_hidden_dim, planes)
+            self.cdn_gamma2 = nn.Linear(cdn_hidden_dim, planes)
+            self.cdn_beta2 = nn.Linear(cdn_hidden_dim, planes)
+            self.cdn_gamma3 = nn.Linear(cdn_hidden_dim, planes * self.expansion)
+            self.cdn_beta3 = nn.Linear(cdn_hidden_dim, planes * self.expansion)
+            for m in [self.cdn_gamma1, self.cdn_beta1, self.cdn_gamma2, self.cdn_beta2,
+                      self.cdn_gamma3, self.cdn_beta3]:
+                nn.init.zeros_(m.weight)
+                nn.init.zeros_(m.bias)
+    
+    def _cdn_apply(self, x, cdn_bn, gamma_proj, beta_proj, h_z):
+        """Apply CDN normalization: BN(batch stats + affine) + hypernetwork residual.
+        
+        output = (1 + Δγ(h(z))) * BN(x; γ_pretrained, β_pretrained) + Δβ(h(z))
+        At init (Δγ=0, Δβ=0): output = BN(x) = standard pretrained BN.
+        
+        Note: CDN BN uses track_running_stats=False, so always uses batch stats.
+        This avoids train-eval mismatch from corrupted running stats.
+        """
+        x = cdn_bn(x)  # BN with learned affine, always uses batch stats
+        N, C = x.size(0), x.size(1)
+        if h_z.dim() == 1:
+            h_z_expanded = h_z.unsqueeze(0).expand(N, -1)
+        else:
+            h_z_expanded = h_z
+        delta_gamma = gamma_proj(h_z_expanded)  # (N, C)
+        delta_beta = beta_proj(h_z_expanded)    # (N, C)
+        # Residual: multiply and shift on top of BN output
+        return (1.0 + delta_gamma.view(N, C, 1, 1)) * x + delta_beta.view(N, C, 1, 1)
 
-    def forward(self, x, ids=1):
+    def forward(self, x, ids=None, h_z=None):
         residual = x
 
         out = self.conv1(x)
         out = self.in1(out)
-        if ids == 1:
-            out = self.bn11(out)
-        elif ids == 2:
-            out = self.bn12(out)
-        elif ids == 3:
-            out = self.bn13(out)
-        elif ids == 4:
-            out = self.bn14(out)
+        if h_z is not None and self.cdn_hidden_dim > 0:
+            out = self._cdn_apply(out, self.cdn_bn1, self.cdn_gamma1, self.cdn_beta1, h_z)
+        else:
+            if ids == 1:
+                out = self.bn11(out)
+            elif ids == 2:
+                out = self.bn12(out)
+            elif ids == 3:
+                out = self.bn13(out)
+            elif ids == 4:
+                out = self.bn14(out)
         out = self.relu(out)
 
         out = self.conv2(out)
         out = self.in2(out)
-        if ids == 1:
-            out = self.bn21(out)
-        elif ids == 2:
-            out = self.bn22(out)
-        elif ids == 3:
-            out = self.bn23(out)
-        elif ids == 4:
-            out = self.bn24(out)
+        if h_z is not None and self.cdn_hidden_dim > 0:
+            out = self._cdn_apply(out, self.cdn_bn2, self.cdn_gamma2, self.cdn_beta2, h_z)
+        else:
+            if ids == 1:
+                out = self.bn21(out)
+            elif ids == 2:
+                out = self.bn22(out)
+            elif ids == 3:
+                out = self.bn23(out)
+            elif ids == 4:
+                out = self.bn24(out)
         out = self.relu(out)
 
         out = self.conv3(out)
         out = self.in3(out)
-        if ids == 1:
-            out = self.bn31(out)
-        elif ids == 2:
-            out = self.bn32(out)
-        elif ids == 3:
-            out = self.bn33(out)
-        elif ids == 4:
-            out = self.bn34(out)
+        if h_z is not None and self.cdn_hidden_dim > 0:
+            out = self._cdn_apply(out, self.cdn_bn3, self.cdn_gamma3, self.cdn_beta3, h_z)
+        else:
+            if ids == 1:
+                out = self.bn31(out)
+            elif ids == 2:
+                out = self.bn32(out)
+            elif ids == 3:
+                out = self.bn33(out)
+            elif ids == 4:
+                out = self.bn34(out)
         out = self.se(out)
 
         if self.downsample is not None:
-            residual = self.downsample[0](x)
-            residual = self.downsample[1](residual)
-            if ids == 1:
-                residual = self.downsample[2](residual)
-            elif ids == 2:
-                residual = self.downsample[3](residual)
-            elif ids == 3:
-                residual = self.downsample[4](residual)
-            elif ids == 4:
-                residual = self.downsample[5](residual)
+            if h_z is not None and self.cdn_hidden_dim > 0:
+                # CDN path for downsample
+                residual = self.downsample[0](x)   # Conv
+                residual = self.downsample[1](residual)  # IN_cal
+                residual = self._cdn_apply_ds(residual, h_z)
+            else:
+                residual = self.downsample[0](x)
+                residual = self.downsample[1](residual)
+                if ids == 1:
+                    residual = self.downsample[2](residual)
+                elif ids == 2:
+                    residual = self.downsample[3](residual)
+                elif ids == 3:
+                    residual = self.downsample[4](residual)
+                elif ids == 4:
+                    residual = self.downsample[5](residual)
 
         out += residual
         out = self.relu(out)
 
         return out
-            
+    
+    def init_cdn_downsample(self, out_channels, cdn_hidden_dim):
+        """Initialize CDN modules for downsample path (called after __init__)"""
+        self.cdn_ds_bn = nn.BatchNorm2d(out_channels, track_running_stats=False)  # affine=True, no running stats
+        self.cdn_ds_gamma = nn.Linear(cdn_hidden_dim, out_channels)
+        self.cdn_ds_beta = nn.Linear(cdn_hidden_dim, out_channels)
+        nn.init.zeros_(self.cdn_ds_gamma.weight)
+        nn.init.zeros_(self.cdn_ds_gamma.bias)
+        nn.init.zeros_(self.cdn_ds_beta.weight)
+        nn.init.zeros_(self.cdn_ds_beta.bias)
+    
+    def _cdn_apply_ds(self, x, h_z):
+        """CDN normalization for downsample residual path"""
+        return self._cdn_apply(x, self.cdn_ds_bn, self.cdn_ds_gamma, self.cdn_ds_beta, h_z)
+
 class Bottleneck_agg_bn(nn.Module):
     """Bottleneck with BatchNorm for Global Branch layer3 (res_conv4)
     
@@ -269,8 +341,9 @@ class Bottleneck_agg_in(nn.Module):
 Bottleneck_agg = Bottleneck_agg_bn
     
 class ResNet(nn.Module):
-    def __init__(self, last_stride=2, block=Bottleneck, layers=[3, 4, 6, 3]):
+    def __init__(self, last_stride=2, block=Bottleneck, layers=[3, 4, 6, 3], cdn_hidden_dim=0):
         self.inplanes = 64
+        self.cdn_hidden_dim = cdn_hidden_dim
         super().__init__()
         self.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3,
                                bias=False)
@@ -280,7 +353,6 @@ class ResNet(nn.Module):
         self.bn13 = nn.BatchNorm2d(64)
         self.bn14 = nn.BatchNorm2d(64)
         self.relu = nn.ReLU(inplace=False)
-        # self.relu = nn.ReLU(inplace=True)   # add missed relu
         self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
         self.layer1 = self._make_layer(block, 64, layers[0])
         self.layer2 = self._make_layer(block, 128, layers[1], stride=2)
@@ -288,28 +360,41 @@ class ResNet(nn.Module):
         self.layer4 = self._make_layer(
             block, 512, layers[3], stride=last_stride)
         
-        # self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
-        # self.global_local_encoder_3 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
+        # CDN modules for initial conv BN
+        if cdn_hidden_dim > 0:
+            self.cdn_bn_init = nn.BatchNorm2d(64, track_running_stats=False)  # affine=True, no running stats
+            self.cdn_gamma_init = nn.Linear(cdn_hidden_dim, 64)
+            self.cdn_beta_init = nn.Linear(cdn_hidden_dim, 64)
+            nn.init.zeros_(self.cdn_gamma_init.weight)
+            nn.init.zeros_(self.cdn_gamma_init.bias)
+            nn.init.zeros_(self.cdn_beta_init.weight)
+            nn.init.zeros_(self.cdn_beta_init.bias)
 
 
     def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
         downsample = None
-        if stride != 1 or self.inplanes != planes * block.expansion:
+        out_channels = planes * block.expansion
+        if stride != 1 or self.inplanes != out_channels:
             downsample = nn.ModuleList([
-                nn.Conv2d(self.inplanes, planes * block.expansion,
+                nn.Conv2d(self.inplanes, out_channels,
                           kernel_size=1, stride=stride, bias=False),
-                IN_cal(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion), 
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
+                IN_cal(out_channels),
+                nn.BatchNorm2d(out_channels), 
+                nn.BatchNorm2d(out_channels),
+                nn.BatchNorm2d(out_channels),
+                nn.BatchNorm2d(out_channels),
             ])
 
         layers = []
-        layers.append(block(self.inplanes, planes, stride, downsample))
-        self.inplanes = planes * block.expansion
+        first_block = block(self.inplanes, planes, stride, downsample,
+                            cdn_hidden_dim=self.cdn_hidden_dim)
+        if downsample is not None and self.cdn_hidden_dim > 0:
+            first_block.init_cdn_downsample(out_channels, self.cdn_hidden_dim)
+        layers.append(first_block)
+        self.inplanes = out_channels
         for i in range(1, blocks):
-            layers.append(block(self.inplanes, planes))
+            layers.append(block(self.inplanes, planes,
+                                cdn_hidden_dim=self.cdn_hidden_dim))
 
         return nn.ModuleList(layers)
 
@@ -333,38 +418,46 @@ class ResNet(nn.Module):
 
         return nn.ModuleList(layers)
 
-    def forward(self, x, ids=1):
+    def forward(self, x, ids=None, h_z=None):
         x = self.conv1(x)
         x = self.in1(x)
-        if ids == 1:
-            x = self.bn11(x)
-        elif ids == 2:
-            x = self.bn12(x)
-        elif ids == 3:
-            x = self.bn13(x)
-        elif ids == 4:
-            x = self.bn14(x)
+        if h_z is not None and self.cdn_hidden_dim > 0:
+            # CDN path: BN(with affine+running_stats) + hypernetwork residual
+            x = self.cdn_bn_init(x)  # standard BN
+            N, C = x.size(0), x.size(1)
+            hz = h_z.unsqueeze(0).expand(N, -1) if h_z.dim() == 1 else h_z
+            dg = self.cdn_gamma_init(hz)
+            db = self.cdn_beta_init(hz)
+            x = (1.0 + dg).view(N, C, 1, 1) * x + db.view(N, C, 1, 1)
         else:
-            # 默认使用 bn11
-            x = self.bn11(x)
+            if ids == 1:
+                x = self.bn11(x)
+            elif ids == 2:
+                x = self.bn12(x)
+            elif ids == 3:
+                x = self.bn13(x)
+            elif ids == 4:
+                x = self.bn14(x)
+            else:
+                x = self.bn11(x)
         x = self.relu(x)
 
         x = self.maxpool(x)
 
         for layer in self.layer1:
-            x = layer(x, ids)
+            x = layer(x, ids=ids, h_z=h_z)
 
         for layer in self.layer2:
-            x = layer(x, ids)
+            x = layer(x, ids=ids, h_z=h_z)
 
-        if ids == 4:
+        if ids == 4 and h_z is None:
             return x
             
         for layer in self.layer3:
-            x = layer(x, ids)
+            x = layer(x, ids=ids, h_z=h_z)
 
         for layer in self.layer4:
-            x = layer(x, ids)
+            x = layer(x, ids=ids, h_z=h_z)
 
         return x
     

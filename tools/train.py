@@ -15,6 +15,7 @@ sys.path.append('.')
 from config import cfg
 from data import make_data_loader
 from engine.trainer import do_train, do_train_with_center
+from engine.cdn_trainer import do_train_cdn
 from modeling import build_model
 from layers import make_loss, make_loss_with_center
 from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR, WarmupCosineAnnealingLR
@@ -72,6 +73,31 @@ def train(cfg):
 
     # prepare model
     model = build_model(cfg, num_classes, num_domains=num_domains, domain_num_classes=domain_num_classes)
+
+    # === CDN Training Path ===
+    if getattr(cfg, 'CDN', None) is not None and cfg.CDN.ENABLED:
+        print('Train with CDN (Continuous Domain Normalization)')
+        from layers.center_loss import CenterLoss
+        
+        center_criterion = CenterLoss(num_classes=num_classes, feat_dim=2048, use_gpu=True)
+        optimizer, optimizer_center = make_optimizer_with_center(cfg, model, center_criterion)
+        
+        start_epoch = 0
+        if cfg.MODEL.PRETRAIN_CHOICE == 'self':
+            start_epoch = eval(cfg.MODEL.PRETRAIN_PATH.split('/')[-1].split('.')[0].split('_')[-1])
+            model.load_state_dict(torch.load(cfg.MODEL.PRETRAIN_PATH))
+            optimizer.load_state_dict(torch.load(cfg.MODEL.PRETRAIN_PATH.replace('model', 'optimizer')))
+            center_criterion.load_state_dict(torch.load(cfg.MODEL.PRETRAIN_PATH.replace('model', 'center_param')))
+            optimizer_center.load_state_dict(torch.load(cfg.MODEL.PRETRAIN_PATH.replace('model', 'optimizer_center')))
+        
+        scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch)
+        
+        do_train_cdn(
+            cfg, model, center_criterion, train_loader, val_loader,
+            optimizer, optimizer_center, scheduler,
+            None, num_query, start_epoch  # loss_fn=None, created inside do_train_cdn
+        )
+        return
 
     if cfg.MODEL.IF_WITH_CENTER == 'no':
         print('Train without center loss, the loss type is', cfg.MODEL.METRIC_LOSS_TYPE)

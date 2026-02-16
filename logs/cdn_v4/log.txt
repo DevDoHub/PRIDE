@@ -1,0 +1,1500 @@
+2026-02-15 10:43:49,143 reid_baseline INFO: Using 1 GPUS
+2026-02-15 10:43:49,143 reid_baseline INFO: Namespace(config_file='configs/cdn.yml', opts=[])
+2026-02-15 10:43:49,143 reid_baseline INFO: Loaded configuration file configs/cdn.yml
+2026-02-15 10:43:49,143 reid_baseline INFO: 
+# CDN: Continuous Domain Normalization for Generalizable Person Re-ID
+# Protocol-2: MSMT17 + CUHK-SYSU + CUHK03 → Market1501
+
+MODEL:
+  PRETRAIN_CHOICE: 'imagenet'
+  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'
+  METRIC_LOSS_TYPE: 'triplet_center'
+  IF_LABELSMOOTH: 'on'
+  IF_WITH_CENTER: 'yes'
+  NAME: 'resnet50'
+  NUM_EXPERTS: 3  # Still needed for ResNet multi-BN init (global branch uses bn14)
+
+CDN:
+  ENABLED: True
+  DOMAIN_DIM: 64
+  HIDDEN_DIM: 16
+  INTERP_WEIGHT: 1.0
+  BETA_ALPHA: 0.5
+  FREEZE_Z_EPOCHS: 5
+
+INPUT:
+  SIZE_TRAIN: [256, 128]
+  SIZE_TEST: [256, 128]
+  PROB: 0.5
+  RE_PROB: 0.0
+  PADDING: 10
+  CJ_ENABLED: True
+  CJ_PROB: 0.5
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_SATURATION: 0.0
+  CJ_HUE: 0.0
+
+DATASETS:
+  NAMES: ('msmt17_cuhksysu_cuhk03_market1501')
+  NUM_DOMAINS: 3
+
+DATALOADER:
+  SAMPLER: 'softmax_triplet'
+  NUM_INSTANCE: 4
+  NUM_WORKERS: 8
+
+SOLVER:
+  OPTIMIZER_NAME: 'SGD'
+  MAX_EPOCHS: 120
+  BASE_LR: 0.04
+  MOMENTUM: 0.9
+  NESTEROV: True
+  MARGIN: 0.3
+
+  CLUSTER_MARGIN: 0.3
+  CENTER_LR: 0.5
+  CENTER_LOSS_WEIGHT: 0.0005
+
+  FP16_ENABLED: False  # Start without FP16 for stability
+
+  BIAS_LR_FACTOR: 1
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0
+  IMS_PER_BATCH: 64
+
+  LR_SCHEDULER: 'CosineAnnealingLR'
+  STEPS: [40, 70]
+  GAMMA: 0.1
+  ETA_MIN_LR: 0.00002
+
+  WARMUP_FACTOR: 0.1
+  WARMUP_ITERS: 500
+  WARMUP_METHOD: 'linear'
+  FREEZE_BACKBONE_ITERS: 500
+
+  CHECKPOINT_PERIOD: 10
+  LOG_PERIOD: 20
+  EVAL_PERIOD: 10
+
+TEST:
+  IMS_PER_BATCH: 64
+  RE_RANKING: 'no'
+  WEIGHT: "path"
+  NECK_FEAT: 'before'
+  FEAT_NORM: 'yes'
+
+OUTPUT_DIR: "/root/reid-strong-baseline/logs/cdn_v4"
+
+2026-02-15 10:43:49,143 reid_baseline INFO: Running with config:
+CDN:
+  BETA_ALPHA: 0.5
+  DOMAIN_DIM: 64
+  ENABLED: True
+  FREEZE_Z_EPOCHS: 5
+  HIDDEN_DIM: 16
+  INTERP_WEIGHT: 1.0
+DATALOADER:
+  NUM_INSTANCE: 4
+  NUM_WORKERS: 8
+  SAMPLER: softmax_triplet
+DATASETS:
+  NAMES: msmt17_cuhksysu_cuhk03_market1501
+  NUM_DOMAINS: 3
+  ROOT_DIR: ./data
+INPUT:
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_ENABLED: True
+  CJ_HUE: 0.0
+  CJ_PROB: 0.5
+  CJ_SATURATION: 0.0
+  PADDING: 10
+  PIXEL_MEAN: [0.485, 0.456, 0.406]
+  PIXEL_STD: [0.229, 0.224, 0.225]
+  PROB: 0.5
+  RE_PROB: 0.0
+  SIZE_TEST: [256, 128]
+  SIZE_TRAIN: [256, 128]
+MODEL:
+  DEVICE: cuda
+  DEVICE_ID: 0
+  IF_LABELSMOOTH: on
+  IF_WITH_CENTER: yes
+  LAST_STRIDE: 1
+  METRIC_LOSS_TYPE: triplet_center
+  NAME: resnet50
+  NECK: bnneck
+  NUM_DOMAINS: 2
+  NUM_EXPERTS: 3
+  PRETRAIN_CHOICE: imagenet
+  PRETRAIN_PATH: /root/.torch/models/resnet50-19c8e357.pth
+OUTPUT_DIR: /root/reid-strong-baseline/logs/cdn_v4
+SOLVER:
+  BASE_LR: 0.04
+  BIAS_LR_FACTOR: 1
+  CENTER_LOSS_WEIGHT: 0.0005
+  CENTER_LR: 0.5
+  CHECKPOINT_PERIOD: 10
+  CLUSTER_MARGIN: 0.3
+  EMD_LOSS_WEIGHT: 0.1
+  ETA_MIN_LR: 2e-05
+  EVAL_PERIOD: 10
+  FP16_ENABLED: False
+  FREEZE_BACKBONE_ITERS: 500
+  GAMMA: 0.1
+  HEADS_LR_FACTOR: 1.0
+  IMS_PER_BATCH: 64
+  LOG_PERIOD: 20
+  LR_SCHEDULER: CosineAnnealingLR
+  MARGIN: 0.3
+  MAX_EPOCHS: 120
+  META_LOSS_WEIGHT: 0.5
+  MOMENTUM: 0.9
+  NESTEROV: True
+  OPTIMIZER_NAME: SGD
+  RANGE_ALPHA: 0
+  RANGE_BETA: 1
+  RANGE_K: 2
+  RANGE_LOSS_WEIGHT: 1
+  RANGE_MARGIN: 0.3
+  STEPS: (40, 70)
+  WARMUP_FACTOR: 0.1
+  WARMUP_ITERS: 500
+  WARMUP_METHOD: linear
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0
+TEST:
+  FEAT_NORM: yes
+  IMS_PER_BATCH: 64
+  NECK_FEAT: before
+  RE_RANKING: no
+  WEIGHT: path
+2026-02-15 10:43:53,876 reid_baseline.train INFO: Start CDN training
+2026-02-15 10:43:53,877 reid_baseline.train INFO: CDN domain-specific classifiers: [1041, 11934, 767]
+2026-02-15 10:43:53,877 reid_baseline.train INFO: CDN global classifier: 13742
+2026-02-15 10:43:55,234 reid_baseline.train INFO: Backbone FROZEN for warmup (iter 1-500)
+2026-02-15 10:44:02,633 reid_baseline.train INFO: Epoch[1] Iter[20/2235] Loss: 24.932, Acc: 0.000, AccCDN: 0.000, Lr: 5.44e-03, z_dist: 1.458
+2026-02-15 10:44:07,489 reid_baseline.train INFO: Epoch[1] Iter[40/2235] Loss: 24.719, Acc: 0.000, AccCDN: 0.000, Lr: 6.88e-03, z_dist: 1.458
+2026-02-15 10:44:12,352 reid_baseline.train INFO: Epoch[1] Iter[60/2235] Loss: 24.510, Acc: 0.000, AccCDN: 0.000, Lr: 8.32e-03, z_dist: 1.458
+2026-02-15 10:44:17,217 reid_baseline.train INFO: Epoch[1] Iter[80/2235] Loss: 24.532, Acc: 0.000, AccCDN: 0.000, Lr: 9.76e-03, z_dist: 1.458
+2026-02-15 10:44:22,077 reid_baseline.train INFO: Epoch[1] Iter[100/2235] Loss: 24.505, Acc: 0.000, AccCDN: 0.000, Lr: 1.12e-02, z_dist: 1.458
+2026-02-15 10:44:26,941 reid_baseline.train INFO: Epoch[1] Iter[120/2235] Loss: 24.437, Acc: 0.000, AccCDN: 0.000, Lr: 1.26e-02, z_dist: 1.458
+2026-02-15 10:44:31,800 reid_baseline.train INFO: Epoch[1] Iter[140/2235] Loss: 24.379, Acc: 0.000, AccCDN: 0.000, Lr: 1.41e-02, z_dist: 1.458
+2026-02-15 10:44:36,656 reid_baseline.train INFO: Epoch[1] Iter[160/2235] Loss: 24.408, Acc: 0.001, AccCDN: 0.010, Lr: 1.55e-02, z_dist: 1.458
+2026-02-15 10:44:41,521 reid_baseline.train INFO: Epoch[1] Iter[180/2235] Loss: 24.313, Acc: 0.001, AccCDN: 0.016, Lr: 1.70e-02, z_dist: 1.458
+2026-02-15 10:44:46,382 reid_baseline.train INFO: Epoch[1] Iter[200/2235] Loss: 24.887, Acc: 0.002, AccCDN: 0.020, Lr: 1.84e-02, z_dist: 1.458
+2026-02-15 10:44:51,244 reid_baseline.train INFO: Epoch[1] Iter[220/2235] Loss: 24.572, Acc: 0.003, AccCDN: 0.031, Lr: 1.98e-02, z_dist: 1.458
+2026-02-15 10:44:56,105 reid_baseline.train INFO: Epoch[1] Iter[240/2235] Loss: 24.367, Acc: 0.002, AccCDN: 0.026, Lr: 2.13e-02, z_dist: 1.458
+2026-02-15 10:45:00,971 reid_baseline.train INFO: Epoch[1] Iter[260/2235] Loss: 24.178, Acc: 0.002, AccCDN: 0.020, Lr: 2.27e-02, z_dist: 1.458
+2026-02-15 10:45:05,836 reid_baseline.train INFO: Epoch[1] Iter[280/2235] Loss: 24.128, Acc: 0.002, AccCDN: 0.016, Lr: 2.42e-02, z_dist: 1.458
+2026-02-15 10:45:10,696 reid_baseline.train INFO: Epoch[1] Iter[300/2235] Loss: 23.978, Acc: 0.003, AccCDN: 0.025, Lr: 2.56e-02, z_dist: 1.458
+2026-02-15 10:45:15,567 reid_baseline.train INFO: Epoch[1] Iter[320/2235] Loss: 23.848, Acc: 0.005, AccCDN: 0.040, Lr: 2.70e-02, z_dist: 1.458
+2026-02-15 10:45:20,427 reid_baseline.train INFO: Epoch[1] Iter[340/2235] Loss: 23.820, Acc: 0.006, AccCDN: 0.041, Lr: 2.85e-02, z_dist: 1.458
+2026-02-15 10:45:25,293 reid_baseline.train INFO: Epoch[1] Iter[360/2235] Loss: 23.791, Acc: 0.006, AccCDN: 0.042, Lr: 2.99e-02, z_dist: 1.458
+2026-02-15 10:45:30,163 reid_baseline.train INFO: Epoch[1] Iter[380/2235] Loss: 23.737, Acc: 0.005, AccCDN: 0.034, Lr: 3.14e-02, z_dist: 1.458
+2026-02-15 10:45:35,031 reid_baseline.train INFO: Epoch[1] Iter[400/2235] Loss: 24.228, Acc: 0.005, AccCDN: 0.038, Lr: 3.28e-02, z_dist: 1.458
+2026-02-15 10:45:39,908 reid_baseline.train INFO: Epoch[1] Iter[420/2235] Loss: 23.896, Acc: 0.005, AccCDN: 0.048, Lr: 3.42e-02, z_dist: 1.458
+2026-02-15 10:45:44,781 reid_baseline.train INFO: Epoch[1] Iter[440/2235] Loss: 23.804, Acc: 0.003, AccCDN: 0.042, Lr: 3.57e-02, z_dist: 1.458
+2026-02-15 10:45:49,653 reid_baseline.train INFO: Epoch[1] Iter[460/2235] Loss: 24.069, Acc: 0.007, AccCDN: 0.067, Lr: 3.71e-02, z_dist: 1.458
+2026-02-15 10:45:54,522 reid_baseline.train INFO: Epoch[1] Iter[480/2235] Loss: 23.663, Acc: 0.010, AccCDN: 0.083, Lr: 3.86e-02, z_dist: 1.458
+2026-02-15 10:45:59,389 reid_baseline.train INFO: Epoch[1] Iter[500/2235] Loss: 23.478, Acc: 0.009, AccCDN: 0.077, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:45:59,400 reid_baseline.train INFO: Backbone UNFROZEN at iter 501
+2026-02-15 10:46:07,453 reid_baseline.train INFO: Epoch[1] Iter[520/2235] Loss: 22.974, Acc: 0.006, AccCDN: 0.075, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:46:14,945 reid_baseline.train INFO: Epoch[1] Iter[540/2235] Loss: 22.499, Acc: 0.004, AccCDN: 0.062, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:46:22,451 reid_baseline.train INFO: Epoch[1] Iter[560/2235] Loss: 21.950, Acc: 0.003, AccCDN: 0.049, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:46:29,938 reid_baseline.train INFO: Epoch[1] Iter[580/2235] Loss: 21.446, Acc: 0.002, AccCDN: 0.039, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:46:37,431 reid_baseline.train INFO: Epoch[1] Iter[600/2235] Loss: 21.616, Acc: 0.003, AccCDN: 0.052, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:46:44,927 reid_baseline.train INFO: Epoch[1] Iter[620/2235] Loss: 20.822, Acc: 0.005, AccCDN: 0.073, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:46:52,416 reid_baseline.train INFO: Epoch[1] Iter[640/2235] Loss: 20.106, Acc: 0.004, AccCDN: 0.080, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:46:59,908 reid_baseline.train INFO: Epoch[1] Iter[660/2235] Loss: 19.638, Acc: 0.003, AccCDN: 0.073, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:07,415 reid_baseline.train INFO: Epoch[1] Iter[680/2235] Loss: 19.347, Acc: 0.002, AccCDN: 0.065, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:14,905 reid_baseline.train INFO: Epoch[1] Iter[700/2235] Loss: 19.029, Acc: 0.001, AccCDN: 0.061, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:22,400 reid_baseline.train INFO: Epoch[1] Iter[720/2235] Loss: 18.894, Acc: 0.001, AccCDN: 0.056, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:29,894 reid_baseline.train INFO: Epoch[1] Iter[740/2235] Loss: 18.797, Acc: 0.001, AccCDN: 0.056, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:37,384 reid_baseline.train INFO: Epoch[1] Iter[760/2235] Loss: 18.611, Acc: 0.016, AccCDN: 0.096, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:44,876 reid_baseline.train INFO: Epoch[1] Iter[780/2235] Loss: 18.275, Acc: 0.018, AccCDN: 0.124, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:52,362 reid_baseline.train INFO: Epoch[1] Iter[800/2235] Loss: 18.141, Acc: 0.017, AccCDN: 0.155, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:47:59,852 reid_baseline.train INFO: Epoch[1] Iter[820/2235] Loss: 17.592, Acc: 0.015, AccCDN: 0.196, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:07,349 reid_baseline.train INFO: Epoch[1] Iter[840/2235] Loss: 17.351, Acc: 0.011, AccCDN: 0.191, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:14,842 reid_baseline.train INFO: Epoch[1] Iter[860/2235] Loss: 17.331, Acc: 0.009, AccCDN: 0.184, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:22,328 reid_baseline.train INFO: Epoch[1] Iter[880/2235] Loss: 17.168, Acc: 0.008, AccCDN: 0.180, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:29,817 reid_baseline.train INFO: Epoch[1] Iter[900/2235] Loss: 16.951, Acc: 0.032, AccCDN: 0.197, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:37,313 reid_baseline.train INFO: Epoch[1] Iter[920/2235] Loss: 16.736, Acc: 0.042, AccCDN: 0.225, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:44,819 reid_baseline.train INFO: Epoch[1] Iter[940/2235] Loss: 16.384, Acc: 0.044, AccCDN: 0.255, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:52,312 reid_baseline.train INFO: Epoch[1] Iter[960/2235] Loss: 16.303, Acc: 0.039, AccCDN: 0.265, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:48:59,808 reid_baseline.train INFO: Epoch[1] Iter[980/2235] Loss: 16.344, Acc: 0.035, AccCDN: 0.253, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:07,325 reid_baseline.train INFO: Epoch[1] Iter[1000/2235] Loss: 16.122, Acc: 0.042, AccCDN: 0.287, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:14,819 reid_baseline.train INFO: Epoch[1] Iter[1020/2235] Loss: 15.852, Acc: 0.042, AccCDN: 0.319, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:22,309 reid_baseline.train INFO: Epoch[1] Iter[1040/2235] Loss: 15.837, Acc: 0.040, AccCDN: 0.309, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:29,797 reid_baseline.train INFO: Epoch[1] Iter[1060/2235] Loss: 15.185, Acc: 0.099, AccCDN: 0.362, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:37,300 reid_baseline.train INFO: Epoch[1] Iter[1080/2235] Loss: 14.956, Acc: 0.105, AccCDN: 0.381, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:44,798 reid_baseline.train INFO: Epoch[1] Iter[1100/2235] Loss: 14.866, Acc: 0.102, AccCDN: 0.390, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:52,284 reid_baseline.train INFO: Epoch[1] Iter[1120/2235] Loss: 14.679, Acc: 0.103, AccCDN: 0.399, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:49:59,780 reid_baseline.train INFO: Epoch[1] Iter[1140/2235] Loss: 14.708, Acc: 0.099, AccCDN: 0.390, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:07,281 reid_baseline.train INFO: Epoch[1] Iter[1160/2235] Loss: 14.912, Acc: 0.083, AccCDN: 0.367, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:14,775 reid_baseline.train INFO: Epoch[1] Iter[1180/2235] Loss: 14.792, Acc: 0.085, AccCDN: 0.369, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:22,280 reid_baseline.train INFO: Epoch[1] Iter[1200/2235] Loss: 14.784, Acc: 0.143, AccCDN: 0.388, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:29,772 reid_baseline.train INFO: Epoch[1] Iter[1220/2235] Loss: 14.326, Acc: 0.191, AccCDN: 0.428, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:37,270 reid_baseline.train INFO: Epoch[1] Iter[1240/2235] Loss: 13.797, Acc: 0.215, AccCDN: 0.460, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:44,767 reid_baseline.train INFO: Epoch[1] Iter[1260/2235] Loss: 13.670, Acc: 0.219, AccCDN: 0.464, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:52,260 reid_baseline.train INFO: Epoch[1] Iter[1280/2235] Loss: 13.708, Acc: 0.209, AccCDN: 0.460, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:50:59,753 reid_baseline.train INFO: Epoch[1] Iter[1300/2235] Loss: 13.547, Acc: 0.215, AccCDN: 0.468, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:07,313 reid_baseline.train INFO: Epoch[1] Iter[1320/2235] Loss: 13.575, Acc: 0.210, AccCDN: 0.466, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:14,800 reid_baseline.train INFO: Epoch[1] Iter[1340/2235] Loss: 14.104, Acc: 0.188, AccCDN: 0.435, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:22,287 reid_baseline.train INFO: Epoch[1] Iter[1360/2235] Loss: 13.582, Acc: 0.230, AccCDN: 0.460, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:29,766 reid_baseline.train INFO: Epoch[1] Iter[1380/2235] Loss: 13.414, Acc: 0.249, AccCDN: 0.468, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:37,248 reid_baseline.train INFO: Epoch[1] Iter[1400/2235] Loss: 13.430, Acc: 0.283, AccCDN: 0.480, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:44,722 reid_baseline.train INFO: Epoch[1] Iter[1420/2235] Loss: 12.963, Acc: 0.310, AccCDN: 0.510, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:52,197 reid_baseline.train INFO: Epoch[1] Iter[1440/2235] Loss: 12.788, Acc: 0.330, AccCDN: 0.521, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:51:59,691 reid_baseline.train INFO: Epoch[1] Iter[1460/2235] Loss: 12.787, Acc: 0.332, AccCDN: 0.521, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:07,190 reid_baseline.train INFO: Epoch[1] Iter[1480/2235] Loss: 12.671, Acc: 0.326, AccCDN: 0.523, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:14,681 reid_baseline.train INFO: Epoch[1] Iter[1500/2235] Loss: 12.633, Acc: 0.335, AccCDN: 0.513, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:22,173 reid_baseline.train INFO: Epoch[1] Iter[1520/2235] Loss: 12.598, Acc: 0.341, AccCDN: 0.511, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:29,659 reid_baseline.train INFO: Epoch[1] Iter[1540/2235] Loss: 12.326, Acc: 0.360, AccCDN: 0.523, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:37,148 reid_baseline.train INFO: Epoch[1] Iter[1560/2235] Loss: 12.358, Acc: 0.361, AccCDN: 0.517, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:44,648 reid_baseline.train INFO: Epoch[1] Iter[1580/2235] Loss: 12.527, Acc: 0.348, AccCDN: 0.506, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:52,141 reid_baseline.train INFO: Epoch[1] Iter[1600/2235] Loss: 12.358, Acc: 0.395, AccCDN: 0.533, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:52:59,642 reid_baseline.train INFO: Epoch[1] Iter[1620/2235] Loss: 12.179, Acc: 0.415, AccCDN: 0.547, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:07,149 reid_baseline.train INFO: Epoch[1] Iter[1640/2235] Loss: 12.181, Acc: 0.420, AccCDN: 0.545, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:14,642 reid_baseline.train INFO: Epoch[1] Iter[1660/2235] Loss: 11.811, Acc: 0.445, AccCDN: 0.562, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:22,136 reid_baseline.train INFO: Epoch[1] Iter[1680/2235] Loss: 11.780, Acc: 0.446, AccCDN: 0.559, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:29,630 reid_baseline.train INFO: Epoch[1] Iter[1700/2235] Loss: 11.870, Acc: 0.441, AccCDN: 0.552, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:37,125 reid_baseline.train INFO: Epoch[1] Iter[1720/2235] Loss: 11.720, Acc: 0.443, AccCDN: 0.555, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:44,638 reid_baseline.train INFO: Epoch[1] Iter[1740/2235] Loss: 11.778, Acc: 0.443, AccCDN: 0.554, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:52,139 reid_baseline.train INFO: Epoch[1] Iter[1760/2235] Loss: 11.961, Acc: 0.427, AccCDN: 0.539, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:53:59,627 reid_baseline.train INFO: Epoch[1] Iter[1780/2235] Loss: 12.307, Acc: 0.412, AccCDN: 0.521, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:07,127 reid_baseline.train INFO: Epoch[1] Iter[1800/2235] Loss: 11.874, Acc: 0.460, AccCDN: 0.550, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:14,624 reid_baseline.train INFO: Epoch[1] Iter[1820/2235] Loss: 11.757, Acc: 0.472, AccCDN: 0.559, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:22,113 reid_baseline.train INFO: Epoch[1] Iter[1840/2235] Loss: 11.357, Acc: 0.503, AccCDN: 0.580, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:29,604 reid_baseline.train INFO: Epoch[1] Iter[1860/2235] Loss: 11.416, Acc: 0.497, AccCDN: 0.570, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:37,094 reid_baseline.train INFO: Epoch[1] Iter[1880/2235] Loss: 11.455, Acc: 0.493, AccCDN: 0.567, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:44,583 reid_baseline.train INFO: Epoch[1] Iter[1900/2235] Loss: 11.265, Acc: 0.500, AccCDN: 0.576, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:52,076 reid_baseline.train INFO: Epoch[1] Iter[1920/2235] Loss: 11.361, Acc: 0.493, AccCDN: 0.568, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:54:59,571 reid_baseline.train INFO: Epoch[1] Iter[1940/2235] Loss: 11.868, Acc: 0.460, AccCDN: 0.544, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:07,085 reid_baseline.train INFO: Epoch[1] Iter[1960/2235] Loss: 11.501, Acc: 0.479, AccCDN: 0.564, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:14,590 reid_baseline.train INFO: Epoch[1] Iter[1980/2235] Loss: 11.815, Acc: 0.471, AccCDN: 0.548, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:22,078 reid_baseline.train INFO: Epoch[1] Iter[2000/2235] Loss: 11.593, Acc: 0.498, AccCDN: 0.560, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:29,570 reid_baseline.train INFO: Epoch[1] Iter[2020/2235] Loss: 11.196, Acc: 0.525, AccCDN: 0.585, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:37,058 reid_baseline.train INFO: Epoch[1] Iter[2040/2235] Loss: 11.103, Acc: 0.533, AccCDN: 0.590, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:44,550 reid_baseline.train INFO: Epoch[1] Iter[2060/2235] Loss: 11.171, Acc: 0.529, AccCDN: 0.584, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:52,031 reid_baseline.train INFO: Epoch[1] Iter[2080/2235] Loss: 10.959, Acc: 0.547, AccCDN: 0.596, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:55:59,521 reid_baseline.train INFO: Epoch[1] Iter[2100/2235] Loss: 10.907, Acc: 0.548, AccCDN: 0.597, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:56:07,016 reid_baseline.train INFO: Epoch[1] Iter[2120/2235] Loss: 11.001, Acc: 0.535, AccCDN: 0.589, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:56:14,514 reid_baseline.train INFO: Epoch[1] Iter[2140/2235] Loss: 10.841, Acc: 0.531, AccCDN: 0.594, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:56:22,013 reid_baseline.train INFO: Epoch[1] Iter[2160/2235] Loss: 10.969, Acc: 0.527, AccCDN: 0.588, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:56:29,512 reid_baseline.train INFO: Epoch[1] Iter[2180/2235] Loss: 11.425, Acc: 0.507, AccCDN: 0.565, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:56:37,022 reid_baseline.train INFO: Epoch[1] Iter[2200/2235] Loss: 10.972, Acc: 0.540, AccCDN: 0.593, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:56:44,531 reid_baseline.train INFO: Epoch[1] Iter[2220/2235] Loss: 10.917, Acc: 0.547, AccCDN: 0.594, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:56:50,189 reid_baseline.train INFO: Epoch 1 done. Time per batch: 759.963[s]
+2026-02-15 10:56:58,862 reid_baseline.train INFO: Epoch[2] Iter[20/2235] Loss: 8.206, Acc: 0.663, AccCDN: 0.819, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:06,347 reid_baseline.train INFO: Epoch[2] Iter[40/2235] Loss: 8.504, Acc: 0.646, AccCDN: 0.791, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:13,821 reid_baseline.train INFO: Epoch[2] Iter[60/2235] Loss: 8.865, Acc: 0.621, AccCDN: 0.764, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:21,300 reid_baseline.train INFO: Epoch[2] Iter[80/2235] Loss: 9.289, Acc: 0.591, AccCDN: 0.721, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:28,777 reid_baseline.train INFO: Epoch[2] Iter[100/2235] Loss: 9.318, Acc: 0.588, AccCDN: 0.703, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:36,257 reid_baseline.train INFO: Epoch[2] Iter[120/2235] Loss: 9.473, Acc: 0.583, AccCDN: 0.680, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:43,747 reid_baseline.train INFO: Epoch[2] Iter[140/2235] Loss: 9.673, Acc: 0.565, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:51,223 reid_baseline.train INFO: Epoch[2] Iter[160/2235] Loss: 9.635, Acc: 0.569, AccCDN: 0.655, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:57:58,704 reid_baseline.train INFO: Epoch[2] Iter[180/2235] Loss: 9.685, Acc: 0.566, AccCDN: 0.647, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:06,186 reid_baseline.train INFO: Epoch[2] Iter[200/2235] Loss: 10.206, Acc: 0.539, AccCDN: 0.610, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:13,687 reid_baseline.train INFO: Epoch[2] Iter[220/2235] Loss: 9.874, Acc: 0.566, AccCDN: 0.623, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:21,169 reid_baseline.train INFO: Epoch[2] Iter[240/2235] Loss: 9.791, Acc: 0.572, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:28,655 reid_baseline.train INFO: Epoch[2] Iter[260/2235] Loss: 9.735, Acc: 0.574, AccCDN: 0.629, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:36,136 reid_baseline.train INFO: Epoch[2] Iter[280/2235] Loss: 9.556, Acc: 0.586, AccCDN: 0.638, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:43,620 reid_baseline.train INFO: Epoch[2] Iter[300/2235] Loss: 9.670, Acc: 0.581, AccCDN: 0.628, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:51,102 reid_baseline.train INFO: Epoch[2] Iter[320/2235] Loss: 9.724, Acc: 0.576, AccCDN: 0.616, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:58:58,576 reid_baseline.train INFO: Epoch[2] Iter[340/2235] Loss: 9.594, Acc: 0.581, AccCDN: 0.624, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:06,090 reid_baseline.train INFO: Epoch[2] Iter[360/2235] Loss: 9.641, Acc: 0.580, AccCDN: 0.624, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:13,580 reid_baseline.train INFO: Epoch[2] Iter[380/2235] Loss: 9.797, Acc: 0.568, AccCDN: 0.614, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:21,062 reid_baseline.train INFO: Epoch[2] Iter[400/2235] Loss: 10.014, Acc: 0.564, AccCDN: 0.608, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:28,553 reid_baseline.train INFO: Epoch[2] Iter[420/2235] Loss: 9.811, Acc: 0.579, AccCDN: 0.614, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:36,039 reid_baseline.train INFO: Epoch[2] Iter[440/2235] Loss: 9.786, Acc: 0.584, AccCDN: 0.615, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:43,536 reid_baseline.train INFO: Epoch[2] Iter[460/2235] Loss: 9.830, Acc: 0.588, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:51,037 reid_baseline.train INFO: Epoch[2] Iter[480/2235] Loss: 9.718, Acc: 0.590, AccCDN: 0.619, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 10:59:58,528 reid_baseline.train INFO: Epoch[2] Iter[500/2235] Loss: 9.745, Acc: 0.585, AccCDN: 0.613, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:06,021 reid_baseline.train INFO: Epoch[2] Iter[520/2235] Loss: 9.483, Acc: 0.599, AccCDN: 0.629, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:13,513 reid_baseline.train INFO: Epoch[2] Iter[540/2235] Loss: 9.540, Acc: 0.594, AccCDN: 0.628, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:21,000 reid_baseline.train INFO: Epoch[2] Iter[560/2235] Loss: 9.664, Acc: 0.586, AccCDN: 0.615, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:28,489 reid_baseline.train INFO: Epoch[2] Iter[580/2235] Loss: 9.553, Acc: 0.594, AccCDN: 0.623, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:35,966 reid_baseline.train INFO: Epoch[2] Iter[600/2235] Loss: 9.935, Acc: 0.575, AccCDN: 0.603, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:43,471 reid_baseline.train INFO: Epoch[2] Iter[620/2235] Loss: 9.808, Acc: 0.585, AccCDN: 0.610, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:50,952 reid_baseline.train INFO: Epoch[2] Iter[640/2235] Loss: 9.467, Acc: 0.607, AccCDN: 0.628, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:00:58,436 reid_baseline.train INFO: Epoch[2] Iter[660/2235] Loss: 9.512, Acc: 0.604, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:05,982 reid_baseline.train INFO: Epoch[2] Iter[680/2235] Loss: 9.640, Acc: 0.592, AccCDN: 0.614, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:13,473 reid_baseline.train INFO: Epoch[2] Iter[700/2235] Loss: 9.393, Acc: 0.607, AccCDN: 0.629, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:20,973 reid_baseline.train INFO: Epoch[2] Iter[720/2235] Loss: 9.481, Acc: 0.601, AccCDN: 0.622, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:28,465 reid_baseline.train INFO: Epoch[2] Iter[740/2235] Loss: 9.667, Acc: 0.591, AccCDN: 0.614, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:35,946 reid_baseline.train INFO: Epoch[2] Iter[760/2235] Loss: 9.440, Acc: 0.603, AccCDN: 0.626, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:43,423 reid_baseline.train INFO: Epoch[2] Iter[780/2235] Loss: 9.499, Acc: 0.598, AccCDN: 0.621, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:50,904 reid_baseline.train INFO: Epoch[2] Iter[800/2235] Loss: 9.888, Acc: 0.583, AccCDN: 0.607, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:01:58,381 reid_baseline.train INFO: Epoch[2] Iter[820/2235] Loss: 9.528, Acc: 0.605, AccCDN: 0.624, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:05,865 reid_baseline.train INFO: Epoch[2] Iter[840/2235] Loss: 9.501, Acc: 0.607, AccCDN: 0.620, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:13,353 reid_baseline.train INFO: Epoch[2] Iter[860/2235] Loss: 9.538, Acc: 0.600, AccCDN: 0.616, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:20,824 reid_baseline.train INFO: Epoch[2] Iter[880/2235] Loss: 9.366, Acc: 0.613, AccCDN: 0.630, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:28,299 reid_baseline.train INFO: Epoch[2] Iter[900/2235] Loss: 9.419, Acc: 0.607, AccCDN: 0.626, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:35,785 reid_baseline.train INFO: Epoch[2] Iter[920/2235] Loss: 9.485, Acc: 0.600, AccCDN: 0.622, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:43,262 reid_baseline.train INFO: Epoch[2] Iter[940/2235] Loss: 9.326, Acc: 0.610, AccCDN: 0.631, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:50,736 reid_baseline.train INFO: Epoch[2] Iter[960/2235] Loss: 9.440, Acc: 0.603, AccCDN: 0.622, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:02:58,209 reid_baseline.train INFO: Epoch[2] Iter[980/2235] Loss: 9.562, Acc: 0.596, AccCDN: 0.614, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:05,722 reid_baseline.train INFO: Epoch[2] Iter[1000/2235] Loss: 9.619, Acc: 0.600, AccCDN: 0.619, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:13,204 reid_baseline.train INFO: Epoch[2] Iter[1020/2235] Loss: 9.550, Acc: 0.607, AccCDN: 0.621, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:20,679 reid_baseline.train INFO: Epoch[2] Iter[1040/2235] Loss: 10.007, Acc: 0.584, AccCDN: 0.597, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:28,147 reid_baseline.train INFO: Epoch[2] Iter[1060/2235] Loss: 9.619, Acc: 0.601, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:35,627 reid_baseline.train INFO: Epoch[2] Iter[1080/2235] Loss: 9.540, Acc: 0.603, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:43,110 reid_baseline.train INFO: Epoch[2] Iter[1100/2235] Loss: 9.561, Acc: 0.602, AccCDN: 0.616, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:50,587 reid_baseline.train INFO: Epoch[2] Iter[1120/2235] Loss: 9.326, Acc: 0.616, AccCDN: 0.631, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:03:58,063 reid_baseline.train INFO: Epoch[2] Iter[1140/2235] Loss: 9.334, Acc: 0.615, AccCDN: 0.626, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:05,538 reid_baseline.train INFO: Epoch[2] Iter[1160/2235] Loss: 9.455, Acc: 0.607, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:13,016 reid_baseline.train INFO: Epoch[2] Iter[1180/2235] Loss: 9.293, Acc: 0.620, AccCDN: 0.633, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:20,500 reid_baseline.train INFO: Epoch[2] Iter[1200/2235] Loss: 9.640, Acc: 0.606, AccCDN: 0.616, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:27,981 reid_baseline.train INFO: Epoch[2] Iter[1220/2235] Loss: 9.588, Acc: 0.605, AccCDN: 0.613, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:35,469 reid_baseline.train INFO: Epoch[2] Iter[1240/2235] Loss: 9.291, Acc: 0.623, AccCDN: 0.628, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:42,959 reid_baseline.train INFO: Epoch[2] Iter[1260/2235] Loss: 9.303, Acc: 0.619, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:50,443 reid_baseline.train INFO: Epoch[2] Iter[1280/2235] Loss: 9.417, Acc: 0.614, AccCDN: 0.622, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:04:57,929 reid_baseline.train INFO: Epoch[2] Iter[1300/2235] Loss: 9.207, Acc: 0.627, AccCDN: 0.637, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:05,442 reid_baseline.train INFO: Epoch[2] Iter[1320/2235] Loss: 9.280, Acc: 0.619, AccCDN: 0.632, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:12,931 reid_baseline.train INFO: Epoch[2] Iter[1340/2235] Loss: 9.821, Acc: 0.592, AccCDN: 0.606, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:20,412 reid_baseline.train INFO: Epoch[2] Iter[1360/2235] Loss: 9.495, Acc: 0.612, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:27,888 reid_baseline.train INFO: Epoch[2] Iter[1380/2235] Loss: 9.530, Acc: 0.606, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:35,376 reid_baseline.train INFO: Epoch[2] Iter[1400/2235] Loss: 9.832, Acc: 0.596, AccCDN: 0.605, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:42,859 reid_baseline.train INFO: Epoch[2] Iter[1420/2235] Loss: 9.415, Acc: 0.621, AccCDN: 0.628, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:50,339 reid_baseline.train INFO: Epoch[2] Iter[1440/2235] Loss: 9.391, Acc: 0.621, AccCDN: 0.627, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:05:57,822 reid_baseline.train INFO: Epoch[2] Iter[1460/2235] Loss: 9.448, Acc: 0.614, AccCDN: 0.620, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:05,301 reid_baseline.train INFO: Epoch[2] Iter[1480/2235] Loss: 9.251, Acc: 0.628, AccCDN: 0.632, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:12,790 reid_baseline.train INFO: Epoch[2] Iter[1500/2235] Loss: 9.287, Acc: 0.623, AccCDN: 0.627, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:20,271 reid_baseline.train INFO: Epoch[2] Iter[1520/2235] Loss: 9.425, Acc: 0.615, AccCDN: 0.620, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:27,749 reid_baseline.train INFO: Epoch[2] Iter[1540/2235] Loss: 9.236, Acc: 0.625, AccCDN: 0.632, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:35,247 reid_baseline.train INFO: Epoch[2] Iter[1560/2235] Loss: 9.324, Acc: 0.619, AccCDN: 0.627, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:42,738 reid_baseline.train INFO: Epoch[2] Iter[1580/2235] Loss: 9.464, Acc: 0.609, AccCDN: 0.620, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:50,216 reid_baseline.train INFO: Epoch[2] Iter[1600/2235] Loss: 9.506, Acc: 0.614, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:06:57,699 reid_baseline.train INFO: Epoch[2] Iter[1620/2235] Loss: 9.429, Acc: 0.617, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:05,207 reid_baseline.train INFO: Epoch[2] Iter[1640/2235] Loss: 9.460, Acc: 0.616, AccCDN: 0.623, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:12,686 reid_baseline.train INFO: Epoch[2] Iter[1660/2235] Loss: 9.200, Acc: 0.632, AccCDN: 0.638, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:20,165 reid_baseline.train INFO: Epoch[2] Iter[1680/2235] Loss: 9.263, Acc: 0.626, AccCDN: 0.632, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:27,650 reid_baseline.train INFO: Epoch[2] Iter[1700/2235] Loss: 9.366, Acc: 0.621, AccCDN: 0.626, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:35,135 reid_baseline.train INFO: Epoch[2] Iter[1720/2235] Loss: 9.172, Acc: 0.631, AccCDN: 0.638, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:42,618 reid_baseline.train INFO: Epoch[2] Iter[1740/2235] Loss: 9.270, Acc: 0.628, AccCDN: 0.632, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:50,090 reid_baseline.train INFO: Epoch[2] Iter[1760/2235] Loss: 9.384, Acc: 0.619, AccCDN: 0.624, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:07:57,560 reid_baseline.train INFO: Epoch[2] Iter[1780/2235] Loss: 9.650, Acc: 0.610, AccCDN: 0.615, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:05,041 reid_baseline.train INFO: Epoch[2] Iter[1800/2235] Loss: 9.533, Acc: 0.613, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:12,527 reid_baseline.train INFO: Epoch[2] Iter[1820/2235] Loss: 9.483, Acc: 0.612, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:20,002 reid_baseline.train INFO: Epoch[2] Iter[1840/2235] Loss: 9.208, Acc: 0.627, AccCDN: 0.634, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:27,486 reid_baseline.train INFO: Epoch[2] Iter[1860/2235] Loss: 9.243, Acc: 0.625, AccCDN: 0.631, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:34,973 reid_baseline.train INFO: Epoch[2] Iter[1880/2235] Loss: 9.370, Acc: 0.618, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:42,457 reid_baseline.train INFO: Epoch[2] Iter[1900/2235] Loss: 9.155, Acc: 0.635, AccCDN: 0.640, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:49,933 reid_baseline.train INFO: Epoch[2] Iter[1920/2235] Loss: 9.318, Acc: 0.625, AccCDN: 0.632, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:08:57,411 reid_baseline.train INFO: Epoch[2] Iter[1940/2235] Loss: 9.421, Acc: 0.618, AccCDN: 0.625, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:04,909 reid_baseline.train INFO: Epoch[2] Iter[1960/2235] Loss: 9.236, Acc: 0.628, AccCDN: 0.637, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:12,398 reid_baseline.train INFO: Epoch[2] Iter[1980/2235] Loss: 9.663, Acc: 0.608, AccCDN: 0.614, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:19,878 reid_baseline.train INFO: Epoch[2] Iter[2000/2235] Loss: 9.585, Acc: 0.614, AccCDN: 0.618, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:27,351 reid_baseline.train INFO: Epoch[2] Iter[2020/2235] Loss: 9.246, Acc: 0.635, AccCDN: 0.637, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:34,833 reid_baseline.train INFO: Epoch[2] Iter[2040/2235] Loss: 9.284, Acc: 0.631, AccCDN: 0.634, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:42,334 reid_baseline.train INFO: Epoch[2] Iter[2060/2235] Loss: 9.403, Acc: 0.624, AccCDN: 0.627, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:49,806 reid_baseline.train INFO: Epoch[2] Iter[2080/2235] Loss: 9.194, Acc: 0.640, AccCDN: 0.642, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:09:57,283 reid_baseline.train INFO: Epoch[2] Iter[2100/2235] Loss: 9.207, Acc: 0.636, AccCDN: 0.639, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:10:04,771 reid_baseline.train INFO: Epoch[2] Iter[2120/2235] Loss: 9.338, Acc: 0.627, AccCDN: 0.627, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:10:12,265 reid_baseline.train INFO: Epoch[2] Iter[2140/2235] Loss: 9.128, Acc: 0.638, AccCDN: 0.641, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:10:19,749 reid_baseline.train INFO: Epoch[2] Iter[2160/2235] Loss: 9.210, Acc: 0.630, AccCDN: 0.635, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:10:27,231 reid_baseline.train INFO: Epoch[2] Iter[2180/2235] Loss: 9.727, Acc: 0.602, AccCDN: 0.608, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:10:34,710 reid_baseline.train INFO: Epoch[2] Iter[2200/2235] Loss: 9.341, Acc: 0.628, AccCDN: 0.632, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:10:42,215 reid_baseline.train INFO: Epoch[2] Iter[2220/2235] Loss: 9.341, Acc: 0.627, AccCDN: 0.631, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:10:47,912 reid_baseline.train INFO: Epoch 2 done. Time per batch: 821.789[s]
+2026-02-15 11:10:56,408 reid_baseline.train INFO: Epoch[3] Iter[20/2235] Loss: 6.057, Acc: 0.827, AccCDN: 0.911, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:03,931 reid_baseline.train INFO: Epoch[3] Iter[40/2235] Loss: 6.607, Acc: 0.779, AccCDN: 0.885, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:11,418 reid_baseline.train INFO: Epoch[3] Iter[60/2235] Loss: 7.124, Acc: 0.736, AccCDN: 0.858, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:18,901 reid_baseline.train INFO: Epoch[3] Iter[80/2235] Loss: 7.558, Acc: 0.702, AccCDN: 0.823, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:26,383 reid_baseline.train INFO: Epoch[3] Iter[100/2235] Loss: 7.643, Acc: 0.690, AccCDN: 0.812, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:33,858 reid_baseline.train INFO: Epoch[3] Iter[120/2235] Loss: 7.871, Acc: 0.671, AccCDN: 0.795, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:41,346 reid_baseline.train INFO: Epoch[3] Iter[140/2235] Loss: 8.118, Acc: 0.653, AccCDN: 0.774, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:48,822 reid_baseline.train INFO: Epoch[3] Iter[160/2235] Loss: 8.107, Acc: 0.653, AccCDN: 0.767, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:11:56,293 reid_baseline.train INFO: Epoch[3] Iter[180/2235] Loss: 8.177, Acc: 0.643, AccCDN: 0.753, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:03,772 reid_baseline.train INFO: Epoch[3] Iter[200/2235] Loss: 8.656, Acc: 0.618, AccCDN: 0.725, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:11,250 reid_baseline.train INFO: Epoch[3] Iter[220/2235] Loss: 8.331, Acc: 0.641, AccCDN: 0.740, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:18,732 reid_baseline.train INFO: Epoch[3] Iter[240/2235] Loss: 8.332, Acc: 0.636, AccCDN: 0.733, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:26,212 reid_baseline.train INFO: Epoch[3] Iter[260/2235] Loss: 8.380, Acc: 0.633, AccCDN: 0.724, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:33,703 reid_baseline.train INFO: Epoch[3] Iter[280/2235] Loss: 8.183, Acc: 0.645, AccCDN: 0.728, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:41,195 reid_baseline.train INFO: Epoch[3] Iter[300/2235] Loss: 8.301, Acc: 0.642, AccCDN: 0.715, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:48,679 reid_baseline.train INFO: Epoch[3] Iter[320/2235] Loss: 8.386, Acc: 0.636, AccCDN: 0.709, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:12:56,154 reid_baseline.train INFO: Epoch[3] Iter[340/2235] Loss: 8.209, Acc: 0.648, AccCDN: 0.716, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:03,657 reid_baseline.train INFO: Epoch[3] Iter[360/2235] Loss: 8.279, Acc: 0.642, AccCDN: 0.708, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:11,139 reid_baseline.train INFO: Epoch[3] Iter[380/2235] Loss: 8.453, Acc: 0.627, AccCDN: 0.688, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:18,626 reid_baseline.train INFO: Epoch[3] Iter[400/2235] Loss: 8.586, Acc: 0.625, AccCDN: 0.687, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:26,109 reid_baseline.train INFO: Epoch[3] Iter[420/2235] Loss: 8.478, Acc: 0.629, AccCDN: 0.692, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:33,603 reid_baseline.train INFO: Epoch[3] Iter[440/2235] Loss: 8.526, Acc: 0.624, AccCDN: 0.686, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:41,101 reid_baseline.train INFO: Epoch[3] Iter[460/2235] Loss: 8.296, Acc: 0.642, AccCDN: 0.696, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:48,598 reid_baseline.train INFO: Epoch[3] Iter[480/2235] Loss: 8.327, Acc: 0.638, AccCDN: 0.687, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:13:56,093 reid_baseline.train INFO: Epoch[3] Iter[500/2235] Loss: 8.412, Acc: 0.631, AccCDN: 0.681, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:03,581 reid_baseline.train INFO: Epoch[3] Iter[520/2235] Loss: 8.236, Acc: 0.646, AccCDN: 0.693, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:11,074 reid_baseline.train INFO: Epoch[3] Iter[540/2235] Loss: 8.317, Acc: 0.636, AccCDN: 0.686, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:18,566 reid_baseline.train INFO: Epoch[3] Iter[560/2235] Loss: 8.447, Acc: 0.628, AccCDN: 0.678, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:26,051 reid_baseline.train INFO: Epoch[3] Iter[580/2235] Loss: 8.281, Acc: 0.641, AccCDN: 0.690, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:33,531 reid_baseline.train INFO: Epoch[3] Iter[600/2235] Loss: 8.711, Acc: 0.618, AccCDN: 0.669, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:41,029 reid_baseline.train INFO: Epoch[3] Iter[620/2235] Loss: 8.640, Acc: 0.622, AccCDN: 0.668, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:48,513 reid_baseline.train INFO: Epoch[3] Iter[640/2235] Loss: 8.356, Acc: 0.639, AccCDN: 0.675, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:14:56,002 reid_baseline.train INFO: Epoch[3] Iter[660/2235] Loss: 8.340, Acc: 0.639, AccCDN: 0.676, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:03,515 reid_baseline.train INFO: Epoch[3] Iter[680/2235] Loss: 8.436, Acc: 0.636, AccCDN: 0.668, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:11,008 reid_baseline.train INFO: Epoch[3] Iter[700/2235] Loss: 8.236, Acc: 0.647, AccCDN: 0.685, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:18,483 reid_baseline.train INFO: Epoch[3] Iter[720/2235] Loss: 8.333, Acc: 0.638, AccCDN: 0.677, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:25,961 reid_baseline.train INFO: Epoch[3] Iter[740/2235] Loss: 8.537, Acc: 0.628, AccCDN: 0.660, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:33,445 reid_baseline.train INFO: Epoch[3] Iter[760/2235] Loss: 8.301, Acc: 0.644, AccCDN: 0.679, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:40,932 reid_baseline.train INFO: Epoch[3] Iter[780/2235] Loss: 8.414, Acc: 0.637, AccCDN: 0.670, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:48,408 reid_baseline.train INFO: Epoch[3] Iter[800/2235] Loss: 8.828, Acc: 0.618, AccCDN: 0.649, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:15:55,884 reid_baseline.train INFO: Epoch[3] Iter[820/2235] Loss: 8.498, Acc: 0.638, AccCDN: 0.665, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:03,367 reid_baseline.train INFO: Epoch[3] Iter[840/2235] Loss: 8.453, Acc: 0.638, AccCDN: 0.664, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:10,847 reid_baseline.train INFO: Epoch[3] Iter[860/2235] Loss: 8.491, Acc: 0.634, AccCDN: 0.662, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:18,325 reid_baseline.train INFO: Epoch[3] Iter[880/2235] Loss: 8.309, Acc: 0.644, AccCDN: 0.675, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:25,809 reid_baseline.train INFO: Epoch[3] Iter[900/2235] Loss: 8.419, Acc: 0.638, AccCDN: 0.667, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:33,298 reid_baseline.train INFO: Epoch[3] Iter[920/2235] Loss: 8.526, Acc: 0.630, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:40,793 reid_baseline.train INFO: Epoch[3] Iter[940/2235] Loss: 8.365, Acc: 0.643, AccCDN: 0.667, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:48,273 reid_baseline.train INFO: Epoch[3] Iter[960/2235] Loss: 8.408, Acc: 0.637, AccCDN: 0.663, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:16:55,747 reid_baseline.train INFO: Epoch[3] Iter[980/2235] Loss: 8.530, Acc: 0.630, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:03,247 reid_baseline.train INFO: Epoch[3] Iter[1000/2235] Loss: 8.646, Acc: 0.631, AccCDN: 0.654, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:10,734 reid_baseline.train INFO: Epoch[3] Iter[1020/2235] Loss: 8.582, Acc: 0.631, AccCDN: 0.657, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:18,207 reid_baseline.train INFO: Epoch[3] Iter[1040/2235] Loss: 8.627, Acc: 0.629, AccCDN: 0.654, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:25,680 reid_baseline.train INFO: Epoch[3] Iter[1060/2235] Loss: 8.387, Acc: 0.644, AccCDN: 0.664, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:33,161 reid_baseline.train INFO: Epoch[3] Iter[1080/2235] Loss: 8.467, Acc: 0.639, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:40,653 reid_baseline.train INFO: Epoch[3] Iter[1100/2235] Loss: 8.592, Acc: 0.628, AccCDN: 0.646, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:48,129 reid_baseline.train INFO: Epoch[3] Iter[1120/2235] Loss: 8.412, Acc: 0.644, AccCDN: 0.660, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:17:55,607 reid_baseline.train INFO: Epoch[3] Iter[1140/2235] Loss: 8.474, Acc: 0.639, AccCDN: 0.659, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:03,090 reid_baseline.train INFO: Epoch[3] Iter[1160/2235] Loss: 8.545, Acc: 0.634, AccCDN: 0.652, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:10,581 reid_baseline.train INFO: Epoch[3] Iter[1180/2235] Loss: 8.406, Acc: 0.646, AccCDN: 0.665, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:18,070 reid_baseline.train INFO: Epoch[3] Iter[1200/2235] Loss: 8.735, Acc: 0.630, AccCDN: 0.646, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:25,556 reid_baseline.train INFO: Epoch[3] Iter[1220/2235] Loss: 8.708, Acc: 0.628, AccCDN: 0.648, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:33,042 reid_baseline.train INFO: Epoch[3] Iter[1240/2235] Loss: 8.418, Acc: 0.645, AccCDN: 0.665, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:40,533 reid_baseline.train INFO: Epoch[3] Iter[1260/2235] Loss: 8.438, Acc: 0.641, AccCDN: 0.663, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:48,017 reid_baseline.train INFO: Epoch[3] Iter[1280/2235] Loss: 8.537, Acc: 0.634, AccCDN: 0.652, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:18:55,498 reid_baseline.train INFO: Epoch[3] Iter[1300/2235] Loss: 8.365, Acc: 0.646, AccCDN: 0.663, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:03,047 reid_baseline.train INFO: Epoch[3] Iter[1320/2235] Loss: 8.466, Acc: 0.639, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:10,539 reid_baseline.train INFO: Epoch[3] Iter[1340/2235] Loss: 8.628, Acc: 0.628, AccCDN: 0.649, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:18,046 reid_baseline.train INFO: Epoch[3] Iter[1360/2235] Loss: 8.465, Acc: 0.640, AccCDN: 0.656, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:25,522 reid_baseline.train INFO: Epoch[3] Iter[1380/2235] Loss: 8.487, Acc: 0.640, AccCDN: 0.653, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:32,999 reid_baseline.train INFO: Epoch[3] Iter[1400/2235] Loss: 8.811, Acc: 0.623, AccCDN: 0.637, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:40,477 reid_baseline.train INFO: Epoch[3] Iter[1420/2235] Loss: 8.501, Acc: 0.643, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:47,984 reid_baseline.train INFO: Epoch[3] Iter[1440/2235] Loss: 8.500, Acc: 0.642, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:19:55,461 reid_baseline.train INFO: Epoch[3] Iter[1460/2235] Loss: 8.597, Acc: 0.634, AccCDN: 0.651, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:02,936 reid_baseline.train INFO: Epoch[3] Iter[1480/2235] Loss: 8.414, Acc: 0.647, AccCDN: 0.660, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:10,420 reid_baseline.train INFO: Epoch[3] Iter[1500/2235] Loss: 8.456, Acc: 0.642, AccCDN: 0.657, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:17,903 reid_baseline.train INFO: Epoch[3] Iter[1520/2235] Loss: 8.591, Acc: 0.635, AccCDN: 0.647, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:25,379 reid_baseline.train INFO: Epoch[3] Iter[1540/2235] Loss: 8.461, Acc: 0.643, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:32,865 reid_baseline.train INFO: Epoch[3] Iter[1560/2235] Loss: 8.537, Acc: 0.638, AccCDN: 0.648, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:40,359 reid_baseline.train INFO: Epoch[3] Iter[1580/2235] Loss: 8.689, Acc: 0.630, AccCDN: 0.644, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:47,850 reid_baseline.train INFO: Epoch[3] Iter[1600/2235] Loss: 8.741, Acc: 0.634, AccCDN: 0.645, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:20:55,334 reid_baseline.train INFO: Epoch[3] Iter[1620/2235] Loss: 8.672, Acc: 0.636, AccCDN: 0.645, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:02,885 reid_baseline.train INFO: Epoch[3] Iter[1640/2235] Loss: 8.716, Acc: 0.633, AccCDN: 0.642, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:10,389 reid_baseline.train INFO: Epoch[3] Iter[1660/2235] Loss: 8.497, Acc: 0.646, AccCDN: 0.658, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:17,888 reid_baseline.train INFO: Epoch[3] Iter[1680/2235] Loss: 8.567, Acc: 0.638, AccCDN: 0.647, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:25,384 reid_baseline.train INFO: Epoch[3] Iter[1700/2235] Loss: 8.692, Acc: 0.630, AccCDN: 0.640, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:32,885 reid_baseline.train INFO: Epoch[3] Iter[1720/2235] Loss: 8.492, Acc: 0.644, AccCDN: 0.654, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:40,390 reid_baseline.train INFO: Epoch[3] Iter[1740/2235] Loss: 8.536, Acc: 0.642, AccCDN: 0.649, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:47,880 reid_baseline.train INFO: Epoch[3] Iter[1760/2235] Loss: 8.702, Acc: 0.632, AccCDN: 0.638, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:21:55,360 reid_baseline.train INFO: Epoch[3] Iter[1780/2235] Loss: 8.942, Acc: 0.624, AccCDN: 0.630, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:02,845 reid_baseline.train INFO: Epoch[3] Iter[1800/2235] Loss: 8.829, Acc: 0.628, AccCDN: 0.634, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:10,341 reid_baseline.train INFO: Epoch[3] Iter[1820/2235] Loss: 8.814, Acc: 0.627, AccCDN: 0.637, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:17,821 reid_baseline.train INFO: Epoch[3] Iter[1840/2235] Loss: 8.536, Acc: 0.645, AccCDN: 0.652, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:25,296 reid_baseline.train INFO: Epoch[3] Iter[1860/2235] Loss: 8.595, Acc: 0.640, AccCDN: 0.647, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:32,778 reid_baseline.train INFO: Epoch[3] Iter[1880/2235] Loss: 8.676, Acc: 0.632, AccCDN: 0.641, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:40,270 reid_baseline.train INFO: Epoch[3] Iter[1900/2235] Loss: 8.490, Acc: 0.648, AccCDN: 0.654, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:47,754 reid_baseline.train INFO: Epoch[3] Iter[1920/2235] Loss: 8.638, Acc: 0.636, AccCDN: 0.644, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:22:55,227 reid_baseline.train INFO: Epoch[3] Iter[1940/2235] Loss: 8.733, Acc: 0.630, AccCDN: 0.636, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:23:02,758 reid_baseline.train INFO: Epoch[3] Iter[1960/2235] Loss: 8.557, Acc: 0.640, AccCDN: 0.647, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:23:10,252 reid_baseline.train INFO: Epoch[3] Iter[1980/2235] Loss: 8.971, Acc: 0.619, AccCDN: 0.626, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:23:17,734 reid_baseline.train INFO: Epoch[3] Iter[2000/2235] Loss: 8.917, Acc: 0.624, AccCDN: 0.631, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:23:25,211 reid_baseline.train INFO: Epoch[3] Iter[2020/2235] Loss: 8.614, Acc: 0.644, AccCDN: 0.652, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:23:32,705 reid_baseline.train INFO: Epoch[3] Iter[2040/2235] Loss: 8.642, Acc: 0.641, AccCDN: 0.649, Lr: 4.00e-02, z_dist: 1.458
+2026-02-15 11:23:40,196 reid_baseline.train INFO: Epoch[3] Iter[2060/2235] Loss: 8.748, Acc: 0.637, AccCDN: 0.645, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:23:47,684 reid_baseline.train INFO: Epoch[3] Iter[2080/2235] Loss: 8.537, Acc: 0.649, AccCDN: 0.654, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:23:55,174 reid_baseline.train INFO: Epoch[3] Iter[2100/2235] Loss: 8.639, Acc: 0.639, AccCDN: 0.646, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:24:02,661 reid_baseline.train INFO: Epoch[3] Iter[2120/2235] Loss: 8.798, Acc: 0.628, AccCDN: 0.635, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:24:10,154 reid_baseline.train INFO: Epoch[3] Iter[2140/2235] Loss: 8.643, Acc: 0.639, AccCDN: 0.646, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:24:17,644 reid_baseline.train INFO: Epoch[3] Iter[2160/2235] Loss: 8.710, Acc: 0.633, AccCDN: 0.641, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:24:25,129 reid_baseline.train INFO: Epoch[3] Iter[2180/2235] Loss: 9.140, Acc: 0.612, AccCDN: 0.619, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:24:32,619 reid_baseline.train INFO: Epoch[3] Iter[2200/2235] Loss: 8.791, Acc: 0.636, AccCDN: 0.640, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:24:40,109 reid_baseline.train INFO: Epoch[3] Iter[2220/2235] Loss: 8.809, Acc: 0.633, AccCDN: 0.636, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:24:45,801 reid_baseline.train INFO: Epoch 3 done. Time per batch: 821.643[s]
+2026-02-15 11:24:54,505 reid_baseline.train INFO: Epoch[4] Iter[20/2235] Loss: 6.058, Acc: 0.849, AccCDN: 0.911, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:02,014 reid_baseline.train INFO: Epoch[4] Iter[40/2235] Loss: 6.506, Acc: 0.817, AccCDN: 0.892, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:09,507 reid_baseline.train INFO: Epoch[4] Iter[60/2235] Loss: 6.963, Acc: 0.785, AccCDN: 0.874, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:16,988 reid_baseline.train INFO: Epoch[4] Iter[80/2235] Loss: 7.319, Acc: 0.755, AccCDN: 0.850, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:24,457 reid_baseline.train INFO: Epoch[4] Iter[100/2235] Loss: 7.328, Acc: 0.741, AccCDN: 0.843, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:31,933 reid_baseline.train INFO: Epoch[4] Iter[120/2235] Loss: 7.536, Acc: 0.712, AccCDN: 0.822, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:39,416 reid_baseline.train INFO: Epoch[4] Iter[140/2235] Loss: 7.758, Acc: 0.698, AccCDN: 0.801, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:46,889 reid_baseline.train INFO: Epoch[4] Iter[160/2235] Loss: 7.689, Acc: 0.705, AccCDN: 0.800, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:25:54,375 reid_baseline.train INFO: Epoch[4] Iter[180/2235] Loss: 7.773, Acc: 0.689, AccCDN: 0.787, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:01,851 reid_baseline.train INFO: Epoch[4] Iter[200/2235] Loss: 8.222, Acc: 0.664, AccCDN: 0.759, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:09,327 reid_baseline.train INFO: Epoch[4] Iter[220/2235] Loss: 7.901, Acc: 0.681, AccCDN: 0.773, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:16,806 reid_baseline.train INFO: Epoch[4] Iter[240/2235] Loss: 7.859, Acc: 0.687, AccCDN: 0.766, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:24,279 reid_baseline.train INFO: Epoch[4] Iter[260/2235] Loss: 7.882, Acc: 0.686, AccCDN: 0.762, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:31,752 reid_baseline.train INFO: Epoch[4] Iter[280/2235] Loss: 7.680, Acc: 0.696, AccCDN: 0.765, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:39,230 reid_baseline.train INFO: Epoch[4] Iter[300/2235] Loss: 7.825, Acc: 0.681, AccCDN: 0.747, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:46,714 reid_baseline.train INFO: Epoch[4] Iter[320/2235] Loss: 7.909, Acc: 0.670, AccCDN: 0.735, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:26:54,194 reid_baseline.train INFO: Epoch[4] Iter[340/2235] Loss: 7.768, Acc: 0.678, AccCDN: 0.748, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:01,689 reid_baseline.train INFO: Epoch[4] Iter[360/2235] Loss: 7.833, Acc: 0.672, AccCDN: 0.741, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:09,189 reid_baseline.train INFO: Epoch[4] Iter[380/2235] Loss: 7.986, Acc: 0.660, AccCDN: 0.728, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:16,661 reid_baseline.train INFO: Epoch[4] Iter[400/2235] Loss: 8.176, Acc: 0.657, AccCDN: 0.715, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:24,129 reid_baseline.train INFO: Epoch[4] Iter[420/2235] Loss: 8.056, Acc: 0.661, AccCDN: 0.722, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:31,604 reid_baseline.train INFO: Epoch[4] Iter[440/2235] Loss: 8.107, Acc: 0.661, AccCDN: 0.720, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:39,079 reid_baseline.train INFO: Epoch[4] Iter[460/2235] Loss: 7.896, Acc: 0.674, AccCDN: 0.726, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:46,573 reid_baseline.train INFO: Epoch[4] Iter[480/2235] Loss: 7.909, Acc: 0.667, AccCDN: 0.716, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:27:54,049 reid_baseline.train INFO: Epoch[4] Iter[500/2235] Loss: 7.983, Acc: 0.660, AccCDN: 0.712, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:01,523 reid_baseline.train INFO: Epoch[4] Iter[520/2235] Loss: 7.808, Acc: 0.669, AccCDN: 0.717, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:09,006 reid_baseline.train INFO: Epoch[4] Iter[540/2235] Loss: 7.873, Acc: 0.667, AccCDN: 0.712, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:16,483 reid_baseline.train INFO: Epoch[4] Iter[560/2235] Loss: 8.004, Acc: 0.655, AccCDN: 0.698, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:23,956 reid_baseline.train INFO: Epoch[4] Iter[580/2235] Loss: 7.849, Acc: 0.668, AccCDN: 0.710, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:31,436 reid_baseline.train INFO: Epoch[4] Iter[600/2235] Loss: 8.249, Acc: 0.649, AccCDN: 0.690, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:38,921 reid_baseline.train INFO: Epoch[4] Iter[620/2235] Loss: 8.230, Acc: 0.646, AccCDN: 0.683, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:46,391 reid_baseline.train INFO: Epoch[4] Iter[640/2235] Loss: 7.964, Acc: 0.661, AccCDN: 0.697, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:28:53,864 reid_baseline.train INFO: Epoch[4] Iter[660/2235] Loss: 7.964, Acc: 0.654, AccCDN: 0.700, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:01,350 reid_baseline.train INFO: Epoch[4] Iter[680/2235] Loss: 8.065, Acc: 0.649, AccCDN: 0.691, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:08,847 reid_baseline.train INFO: Epoch[4] Iter[700/2235] Loss: 7.859, Acc: 0.667, AccCDN: 0.704, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:16,326 reid_baseline.train INFO: Epoch[4] Iter[720/2235] Loss: 7.904, Acc: 0.664, AccCDN: 0.699, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:23,798 reid_baseline.train INFO: Epoch[4] Iter[740/2235] Loss: 8.501, Acc: 0.629, AccCDN: 0.668, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:31,267 reid_baseline.train INFO: Epoch[4] Iter[760/2235] Loss: 8.227, Acc: 0.644, AccCDN: 0.683, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:38,751 reid_baseline.train INFO: Epoch[4] Iter[780/2235] Loss: 8.199, Acc: 0.644, AccCDN: 0.680, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:46,218 reid_baseline.train INFO: Epoch[4] Iter[800/2235] Loss: 8.531, Acc: 0.629, AccCDN: 0.659, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:29:53,690 reid_baseline.train INFO: Epoch[4] Iter[820/2235] Loss: 8.184, Acc: 0.654, AccCDN: 0.678, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:01,157 reid_baseline.train INFO: Epoch[4] Iter[840/2235] Loss: 8.163, Acc: 0.653, AccCDN: 0.682, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:08,631 reid_baseline.train INFO: Epoch[4] Iter[860/2235] Loss: 8.204, Acc: 0.652, AccCDN: 0.683, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:16,115 reid_baseline.train INFO: Epoch[4] Iter[880/2235] Loss: 7.991, Acc: 0.662, AccCDN: 0.694, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:23,597 reid_baseline.train INFO: Epoch[4] Iter[900/2235] Loss: 8.080, Acc: 0.657, AccCDN: 0.691, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:31,075 reid_baseline.train INFO: Epoch[4] Iter[920/2235] Loss: 8.161, Acc: 0.649, AccCDN: 0.680, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:38,554 reid_baseline.train INFO: Epoch[4] Iter[940/2235] Loss: 7.978, Acc: 0.658, AccCDN: 0.691, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:46,033 reid_baseline.train INFO: Epoch[4] Iter[960/2235] Loss: 8.051, Acc: 0.650, AccCDN: 0.683, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:30:53,519 reid_baseline.train INFO: Epoch[4] Iter[980/2235] Loss: 8.174, Acc: 0.640, AccCDN: 0.675, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:01,015 reid_baseline.train INFO: Epoch[4] Iter[1000/2235] Loss: 8.299, Acc: 0.645, AccCDN: 0.671, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:08,522 reid_baseline.train INFO: Epoch[4] Iter[1020/2235] Loss: 8.198, Acc: 0.649, AccCDN: 0.673, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:16,001 reid_baseline.train INFO: Epoch[4] Iter[1040/2235] Loss: 8.239, Acc: 0.643, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:23,471 reid_baseline.train INFO: Epoch[4] Iter[1060/2235] Loss: 7.986, Acc: 0.658, AccCDN: 0.684, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:30,945 reid_baseline.train INFO: Epoch[4] Iter[1080/2235] Loss: 8.033, Acc: 0.652, AccCDN: 0.676, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:38,424 reid_baseline.train INFO: Epoch[4] Iter[1100/2235] Loss: 8.133, Acc: 0.644, AccCDN: 0.669, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:45,915 reid_baseline.train INFO: Epoch[4] Iter[1120/2235] Loss: 7.984, Acc: 0.654, AccCDN: 0.679, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:31:53,394 reid_baseline.train INFO: Epoch[4] Iter[1140/2235] Loss: 8.068, Acc: 0.650, AccCDN: 0.673, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:00,871 reid_baseline.train INFO: Epoch[4] Iter[1160/2235] Loss: 8.230, Acc: 0.636, AccCDN: 0.658, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:08,350 reid_baseline.train INFO: Epoch[4] Iter[1180/2235] Loss: 8.128, Acc: 0.647, AccCDN: 0.671, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:15,831 reid_baseline.train INFO: Epoch[4] Iter[1200/2235] Loss: 8.443, Acc: 0.633, AccCDN: 0.653, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:23,307 reid_baseline.train INFO: Epoch[4] Iter[1220/2235] Loss: 8.395, Acc: 0.632, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:30,786 reid_baseline.train INFO: Epoch[4] Iter[1240/2235] Loss: 8.130, Acc: 0.651, AccCDN: 0.671, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:38,265 reid_baseline.train INFO: Epoch[4] Iter[1260/2235] Loss: 8.155, Acc: 0.646, AccCDN: 0.663, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:45,742 reid_baseline.train INFO: Epoch[4] Iter[1280/2235] Loss: 8.220, Acc: 0.641, AccCDN: 0.661, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:32:53,222 reid_baseline.train INFO: Epoch[4] Iter[1300/2235] Loss: 8.037, Acc: 0.655, AccCDN: 0.673, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:00,709 reid_baseline.train INFO: Epoch[4] Iter[1320/2235] Loss: 8.112, Acc: 0.649, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:08,217 reid_baseline.train INFO: Epoch[4] Iter[1340/2235] Loss: 8.252, Acc: 0.640, AccCDN: 0.660, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:15,686 reid_baseline.train INFO: Epoch[4] Iter[1360/2235] Loss: 8.077, Acc: 0.652, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:23,154 reid_baseline.train INFO: Epoch[4] Iter[1380/2235] Loss: 8.148, Acc: 0.647, AccCDN: 0.665, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:30,623 reid_baseline.train INFO: Epoch[4] Iter[1400/2235] Loss: 8.497, Acc: 0.628, AccCDN: 0.648, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:38,105 reid_baseline.train INFO: Epoch[4] Iter[1420/2235] Loss: 8.227, Acc: 0.646, AccCDN: 0.664, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:45,569 reid_baseline.train INFO: Epoch[4] Iter[1440/2235] Loss: 8.207, Acc: 0.646, AccCDN: 0.665, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:33:53,039 reid_baseline.train INFO: Epoch[4] Iter[1460/2235] Loss: 8.323, Acc: 0.637, AccCDN: 0.656, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:00,494 reid_baseline.train INFO: Epoch[4] Iter[1480/2235] Loss: 8.135, Acc: 0.653, AccCDN: 0.671, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:07,973 reid_baseline.train INFO: Epoch[4] Iter[1500/2235] Loss: 8.189, Acc: 0.649, AccCDN: 0.665, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:15,442 reid_baseline.train INFO: Epoch[4] Iter[1520/2235] Loss: 8.298, Acc: 0.640, AccCDN: 0.655, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:22,905 reid_baseline.train INFO: Epoch[4] Iter[1540/2235] Loss: 8.144, Acc: 0.647, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:30,385 reid_baseline.train INFO: Epoch[4] Iter[1560/2235] Loss: 8.205, Acc: 0.643, AccCDN: 0.662, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:37,852 reid_baseline.train INFO: Epoch[4] Iter[1580/2235] Loss: 8.343, Acc: 0.635, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:45,322 reid_baseline.train INFO: Epoch[4] Iter[1600/2235] Loss: 8.393, Acc: 0.638, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:34:52,800 reid_baseline.train INFO: Epoch[4] Iter[1620/2235] Loss: 8.423, Acc: 0.636, AccCDN: 0.650, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:00,292 reid_baseline.train INFO: Epoch[4] Iter[1640/2235] Loss: 8.438, Acc: 0.633, AccCDN: 0.648, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:07,783 reid_baseline.train INFO: Epoch[4] Iter[1660/2235] Loss: 8.185, Acc: 0.650, AccCDN: 0.663, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:15,275 reid_baseline.train INFO: Epoch[4] Iter[1680/2235] Loss: 8.234, Acc: 0.644, AccCDN: 0.660, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:22,759 reid_baseline.train INFO: Epoch[4] Iter[1700/2235] Loss: 8.314, Acc: 0.640, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:30,239 reid_baseline.train INFO: Epoch[4] Iter[1720/2235] Loss: 8.140, Acc: 0.654, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:37,719 reid_baseline.train INFO: Epoch[4] Iter[1740/2235] Loss: 8.262, Acc: 0.647, AccCDN: 0.658, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:45,210 reid_baseline.train INFO: Epoch[4] Iter[1760/2235] Loss: 8.398, Acc: 0.640, AccCDN: 0.653, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:35:52,685 reid_baseline.train INFO: Epoch[4] Iter[1780/2235] Loss: 8.622, Acc: 0.634, AccCDN: 0.642, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:00,162 reid_baseline.train INFO: Epoch[4] Iter[1800/2235] Loss: 8.505, Acc: 0.636, AccCDN: 0.647, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:07,647 reid_baseline.train INFO: Epoch[4] Iter[1820/2235] Loss: 8.501, Acc: 0.635, AccCDN: 0.643, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:15,135 reid_baseline.train INFO: Epoch[4] Iter[1840/2235] Loss: 8.234, Acc: 0.651, AccCDN: 0.659, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:22,624 reid_baseline.train INFO: Epoch[4] Iter[1860/2235] Loss: 8.299, Acc: 0.646, AccCDN: 0.656, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:30,096 reid_baseline.train INFO: Epoch[4] Iter[1880/2235] Loss: 8.395, Acc: 0.638, AccCDN: 0.646, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:37,572 reid_baseline.train INFO: Epoch[4] Iter[1900/2235] Loss: 8.211, Acc: 0.651, AccCDN: 0.659, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:45,045 reid_baseline.train INFO: Epoch[4] Iter[1920/2235] Loss: 8.308, Acc: 0.645, AccCDN: 0.655, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:52,516 reid_baseline.train INFO: Epoch[4] Iter[1940/2235] Loss: 8.398, Acc: 0.637, AccCDN: 0.647, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:36:59,994 reid_baseline.train INFO: Epoch[4] Iter[1960/2235] Loss: 8.223, Acc: 0.650, AccCDN: 0.656, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:07,484 reid_baseline.train INFO: Epoch[4] Iter[1980/2235] Loss: 8.691, Acc: 0.626, AccCDN: 0.631, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:14,958 reid_baseline.train INFO: Epoch[4] Iter[2000/2235] Loss: 8.643, Acc: 0.626, AccCDN: 0.636, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:22,429 reid_baseline.train INFO: Epoch[4] Iter[2020/2235] Loss: 8.339, Acc: 0.644, AccCDN: 0.653, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:29,906 reid_baseline.train INFO: Epoch[4] Iter[2040/2235] Loss: 8.386, Acc: 0.639, AccCDN: 0.651, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:37,383 reid_baseline.train INFO: Epoch[4] Iter[2060/2235] Loss: 8.460, Acc: 0.633, AccCDN: 0.644, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:44,867 reid_baseline.train INFO: Epoch[4] Iter[2080/2235] Loss: 8.290, Acc: 0.648, AccCDN: 0.656, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:52,340 reid_baseline.train INFO: Epoch[4] Iter[2100/2235] Loss: 8.355, Acc: 0.643, AccCDN: 0.649, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:37:59,857 reid_baseline.train INFO: Epoch[4] Iter[2120/2235] Loss: 8.474, Acc: 0.635, AccCDN: 0.641, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:38:07,338 reid_baseline.train INFO: Epoch[4] Iter[2140/2235] Loss: 8.315, Acc: 0.649, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:38:14,813 reid_baseline.train INFO: Epoch[4] Iter[2160/2235] Loss: 8.407, Acc: 0.643, AccCDN: 0.643, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:38:22,289 reid_baseline.train INFO: Epoch[4] Iter[2180/2235] Loss: 8.839, Acc: 0.620, AccCDN: 0.619, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:38:29,755 reid_baseline.train INFO: Epoch[4] Iter[2200/2235] Loss: 8.457, Acc: 0.643, AccCDN: 0.644, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:38:37,218 reid_baseline.train INFO: Epoch[4] Iter[2220/2235] Loss: 8.468, Acc: 0.642, AccCDN: 0.644, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:38:42,902 reid_baseline.train INFO: Epoch 4 done. Time per batch: 821.208[s]
+2026-02-15 11:38:51,398 reid_baseline.train INFO: Epoch[5] Iter[20/2235] Loss: 5.559, Acc: 0.913, AccCDN: 0.920, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:38:58,869 reid_baseline.train INFO: Epoch[5] Iter[40/2235] Loss: 6.048, Acc: 0.893, AccCDN: 0.912, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:06,424 reid_baseline.train INFO: Epoch[5] Iter[60/2235] Loss: 6.567, Acc: 0.851, AccCDN: 0.888, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:13,899 reid_baseline.train INFO: Epoch[5] Iter[80/2235] Loss: 6.952, Acc: 0.828, AccCDN: 0.868, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:21,372 reid_baseline.train INFO: Epoch[5] Iter[100/2235] Loss: 7.001, Acc: 0.821, AccCDN: 0.856, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:28,847 reid_baseline.train INFO: Epoch[5] Iter[120/2235] Loss: 7.244, Acc: 0.793, AccCDN: 0.828, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:36,331 reid_baseline.train INFO: Epoch[5] Iter[140/2235] Loss: 7.450, Acc: 0.783, AccCDN: 0.807, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:43,806 reid_baseline.train INFO: Epoch[5] Iter[160/2235] Loss: 7.401, Acc: 0.777, AccCDN: 0.803, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:51,280 reid_baseline.train INFO: Epoch[5] Iter[180/2235] Loss: 7.490, Acc: 0.761, AccCDN: 0.799, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:39:58,756 reid_baseline.train INFO: Epoch[5] Iter[200/2235] Loss: 7.992, Acc: 0.727, AccCDN: 0.768, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:06,225 reid_baseline.train INFO: Epoch[5] Iter[220/2235] Loss: 7.689, Acc: 0.734, AccCDN: 0.769, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:13,695 reid_baseline.train INFO: Epoch[5] Iter[240/2235] Loss: 7.661, Acc: 0.739, AccCDN: 0.766, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:21,160 reid_baseline.train INFO: Epoch[5] Iter[260/2235] Loss: 7.733, Acc: 0.728, AccCDN: 0.763, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:28,626 reid_baseline.train INFO: Epoch[5] Iter[280/2235] Loss: 7.540, Acc: 0.740, AccCDN: 0.769, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:36,090 reid_baseline.train INFO: Epoch[5] Iter[300/2235] Loss: 7.621, Acc: 0.727, AccCDN: 0.753, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:43,549 reid_baseline.train INFO: Epoch[5] Iter[320/2235] Loss: 7.677, Acc: 0.717, AccCDN: 0.735, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:51,012 reid_baseline.train INFO: Epoch[5] Iter[340/2235] Loss: 7.565, Acc: 0.715, AccCDN: 0.735, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:40:58,475 reid_baseline.train INFO: Epoch[5] Iter[360/2235] Loss: 7.652, Acc: 0.716, AccCDN: 0.732, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:05,991 reid_baseline.train INFO: Epoch[5] Iter[380/2235] Loss: 7.754, Acc: 0.708, AccCDN: 0.727, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:13,461 reid_baseline.train INFO: Epoch[5] Iter[400/2235] Loss: 7.938, Acc: 0.703, AccCDN: 0.714, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:20,913 reid_baseline.train INFO: Epoch[5] Iter[420/2235] Loss: 7.816, Acc: 0.709, AccCDN: 0.725, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:28,374 reid_baseline.train INFO: Epoch[5] Iter[440/2235] Loss: 7.841, Acc: 0.699, AccCDN: 0.715, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:35,833 reid_baseline.train INFO: Epoch[5] Iter[460/2235] Loss: 7.618, Acc: 0.715, AccCDN: 0.728, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:43,304 reid_baseline.train INFO: Epoch[5] Iter[480/2235] Loss: 7.630, Acc: 0.707, AccCDN: 0.718, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:50,764 reid_baseline.train INFO: Epoch[5] Iter[500/2235] Loss: 7.777, Acc: 0.694, AccCDN: 0.704, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:41:58,224 reid_baseline.train INFO: Epoch[5] Iter[520/2235] Loss: 7.634, Acc: 0.701, AccCDN: 0.713, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:05,694 reid_baseline.train INFO: Epoch[5] Iter[540/2235] Loss: 7.685, Acc: 0.698, AccCDN: 0.707, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:13,153 reid_baseline.train INFO: Epoch[5] Iter[560/2235] Loss: 7.770, Acc: 0.690, AccCDN: 0.703, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:20,617 reid_baseline.train INFO: Epoch[5] Iter[580/2235] Loss: 7.630, Acc: 0.710, AccCDN: 0.717, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:28,078 reid_baseline.train INFO: Epoch[5] Iter[600/2235] Loss: 8.039, Acc: 0.678, AccCDN: 0.689, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:35,548 reid_baseline.train INFO: Epoch[5] Iter[620/2235] Loss: 7.984, Acc: 0.676, AccCDN: 0.697, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:43,015 reid_baseline.train INFO: Epoch[5] Iter[640/2235] Loss: 7.759, Acc: 0.691, AccCDN: 0.703, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:50,477 reid_baseline.train INFO: Epoch[5] Iter[660/2235] Loss: 7.740, Acc: 0.693, AccCDN: 0.706, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:42:57,942 reid_baseline.train INFO: Epoch[5] Iter[680/2235] Loss: 7.780, Acc: 0.692, AccCDN: 0.703, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:05,429 reid_baseline.train INFO: Epoch[5] Iter[700/2235] Loss: 7.645, Acc: 0.693, AccCDN: 0.706, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:12,908 reid_baseline.train INFO: Epoch[5] Iter[720/2235] Loss: 7.725, Acc: 0.686, AccCDN: 0.703, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:20,383 reid_baseline.train INFO: Epoch[5] Iter[740/2235] Loss: 7.885, Acc: 0.681, AccCDN: 0.697, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:27,855 reid_baseline.train INFO: Epoch[5] Iter[760/2235] Loss: 7.681, Acc: 0.697, AccCDN: 0.704, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:35,323 reid_baseline.train INFO: Epoch[5] Iter[780/2235] Loss: 7.794, Acc: 0.687, AccCDN: 0.690, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:42,799 reid_baseline.train INFO: Epoch[5] Iter[800/2235] Loss: 8.236, Acc: 0.660, AccCDN: 0.663, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:50,274 reid_baseline.train INFO: Epoch[5] Iter[820/2235] Loss: 7.900, Acc: 0.675, AccCDN: 0.681, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:43:57,732 reid_baseline.train INFO: Epoch[5] Iter[840/2235] Loss: 7.892, Acc: 0.676, AccCDN: 0.674, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:05,198 reid_baseline.train INFO: Epoch[5] Iter[860/2235] Loss: 7.966, Acc: 0.670, AccCDN: 0.673, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:12,669 reid_baseline.train INFO: Epoch[5] Iter[880/2235] Loss: 7.794, Acc: 0.684, AccCDN: 0.686, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:20,137 reid_baseline.train INFO: Epoch[5] Iter[900/2235] Loss: 7.879, Acc: 0.672, AccCDN: 0.676, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:27,601 reid_baseline.train INFO: Epoch[5] Iter[920/2235] Loss: 7.962, Acc: 0.666, AccCDN: 0.665, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:35,068 reid_baseline.train INFO: Epoch[5] Iter[940/2235] Loss: 7.825, Acc: 0.679, AccCDN: 0.677, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:42,537 reid_baseline.train INFO: Epoch[5] Iter[960/2235] Loss: 7.867, Acc: 0.681, AccCDN: 0.672, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:50,003 reid_baseline.train INFO: Epoch[5] Iter[980/2235] Loss: 7.979, Acc: 0.671, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:44:57,473 reid_baseline.train INFO: Epoch[5] Iter[1000/2235] Loss: 8.106, Acc: 0.664, AccCDN: 0.666, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:04,965 reid_baseline.train INFO: Epoch[5] Iter[1020/2235] Loss: 8.022, Acc: 0.665, AccCDN: 0.666, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:12,433 reid_baseline.train INFO: Epoch[5] Iter[1040/2235] Loss: 8.386, Acc: 0.642, AccCDN: 0.645, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:19,899 reid_baseline.train INFO: Epoch[5] Iter[1060/2235] Loss: 8.052, Acc: 0.662, AccCDN: 0.664, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:27,364 reid_baseline.train INFO: Epoch[5] Iter[1080/2235] Loss: 8.039, Acc: 0.656, AccCDN: 0.660, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:34,830 reid_baseline.train INFO: Epoch[5] Iter[1100/2235] Loss: 8.078, Acc: 0.657, AccCDN: 0.656, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:42,306 reid_baseline.train INFO: Epoch[5] Iter[1120/2235] Loss: 7.851, Acc: 0.673, AccCDN: 0.677, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:49,794 reid_baseline.train INFO: Epoch[5] Iter[1140/2235] Loss: 7.909, Acc: 0.666, AccCDN: 0.675, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:45:57,266 reid_baseline.train INFO: Epoch[5] Iter[1160/2235] Loss: 8.030, Acc: 0.661, AccCDN: 0.665, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:04,739 reid_baseline.train INFO: Epoch[5] Iter[1180/2235] Loss: 7.923, Acc: 0.668, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:12,215 reid_baseline.train INFO: Epoch[5] Iter[1200/2235] Loss: 8.247, Acc: 0.649, AccCDN: 0.651, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:19,692 reid_baseline.train INFO: Epoch[5] Iter[1220/2235] Loss: 8.233, Acc: 0.648, AccCDN: 0.648, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:27,159 reid_baseline.train INFO: Epoch[5] Iter[1240/2235] Loss: 7.987, Acc: 0.666, AccCDN: 0.665, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:34,636 reid_baseline.train INFO: Epoch[5] Iter[1260/2235] Loss: 8.019, Acc: 0.664, AccCDN: 0.659, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:42,106 reid_baseline.train INFO: Epoch[5] Iter[1280/2235] Loss: 8.084, Acc: 0.657, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:49,600 reid_baseline.train INFO: Epoch[5] Iter[1300/2235] Loss: 7.903, Acc: 0.671, AccCDN: 0.664, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:46:57,070 reid_baseline.train INFO: Epoch[5] Iter[1320/2235] Loss: 7.937, Acc: 0.669, AccCDN: 0.668, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:04,576 reid_baseline.train INFO: Epoch[5] Iter[1340/2235] Loss: 8.098, Acc: 0.660, AccCDN: 0.661, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:12,070 reid_baseline.train INFO: Epoch[5] Iter[1360/2235] Loss: 7.925, Acc: 0.666, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:19,551 reid_baseline.train INFO: Epoch[5] Iter[1380/2235] Loss: 8.000, Acc: 0.661, AccCDN: 0.658, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:27,029 reid_baseline.train INFO: Epoch[5] Iter[1400/2235] Loss: 8.351, Acc: 0.643, AccCDN: 0.642, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:34,506 reid_baseline.train INFO: Epoch[5] Iter[1420/2235] Loss: 8.068, Acc: 0.658, AccCDN: 0.664, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:41,990 reid_baseline.train INFO: Epoch[5] Iter[1440/2235] Loss: 8.064, Acc: 0.655, AccCDN: 0.660, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:49,474 reid_baseline.train INFO: Epoch[5] Iter[1460/2235] Loss: 8.117, Acc: 0.652, AccCDN: 0.658, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:47:56,950 reid_baseline.train INFO: Epoch[5] Iter[1480/2235] Loss: 7.951, Acc: 0.663, AccCDN: 0.667, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:04,434 reid_baseline.train INFO: Epoch[5] Iter[1500/2235] Loss: 8.037, Acc: 0.657, AccCDN: 0.658, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:11,910 reid_baseline.train INFO: Epoch[5] Iter[1520/2235] Loss: 8.126, Acc: 0.651, AccCDN: 0.654, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:19,401 reid_baseline.train INFO: Epoch[5] Iter[1540/2235] Loss: 7.961, Acc: 0.658, AccCDN: 0.666, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:26,886 reid_baseline.train INFO: Epoch[5] Iter[1560/2235] Loss: 8.029, Acc: 0.653, AccCDN: 0.660, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:34,360 reid_baseline.train INFO: Epoch[5] Iter[1580/2235] Loss: 8.170, Acc: 0.644, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:41,840 reid_baseline.train INFO: Epoch[5] Iter[1600/2235] Loss: 8.261, Acc: 0.644, AccCDN: 0.648, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:49,319 reid_baseline.train INFO: Epoch[5] Iter[1620/2235] Loss: 8.179, Acc: 0.649, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:48:56,790 reid_baseline.train INFO: Epoch[5] Iter[1640/2235] Loss: 8.234, Acc: 0.644, AccCDN: 0.647, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:04,309 reid_baseline.train INFO: Epoch[5] Iter[1660/2235] Loss: 8.009, Acc: 0.659, AccCDN: 0.664, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:11,790 reid_baseline.train INFO: Epoch[5] Iter[1680/2235] Loss: 8.058, Acc: 0.657, AccCDN: 0.659, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:19,264 reid_baseline.train INFO: Epoch[5] Iter[1700/2235] Loss: 8.158, Acc: 0.647, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:26,726 reid_baseline.train INFO: Epoch[5] Iter[1720/2235] Loss: 7.984, Acc: 0.658, AccCDN: 0.665, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:34,192 reid_baseline.train INFO: Epoch[5] Iter[1740/2235] Loss: 8.085, Acc: 0.652, AccCDN: 0.659, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:41,669 reid_baseline.train INFO: Epoch[5] Iter[1760/2235] Loss: 8.211, Acc: 0.643, AccCDN: 0.650, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:49,135 reid_baseline.train INFO: Epoch[5] Iter[1780/2235] Loss: 8.827, Acc: 0.620, AccCDN: 0.622, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:49:56,610 reid_baseline.train INFO: Epoch[5] Iter[1800/2235] Loss: 8.603, Acc: 0.628, AccCDN: 0.632, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:04,092 reid_baseline.train INFO: Epoch[5] Iter[1820/2235] Loss: 8.500, Acc: 0.630, AccCDN: 0.634, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:11,565 reid_baseline.train INFO: Epoch[5] Iter[1840/2235] Loss: 8.234, Acc: 0.649, AccCDN: 0.650, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:19,039 reid_baseline.train INFO: Epoch[5] Iter[1860/2235] Loss: 8.185, Acc: 0.648, AccCDN: 0.647, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:26,518 reid_baseline.train INFO: Epoch[5] Iter[1880/2235] Loss: 8.280, Acc: 0.640, AccCDN: 0.637, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:34,003 reid_baseline.train INFO: Epoch[5] Iter[1900/2235] Loss: 8.056, Acc: 0.658, AccCDN: 0.657, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:41,482 reid_baseline.train INFO: Epoch[5] Iter[1920/2235] Loss: 8.159, Acc: 0.653, AccCDN: 0.653, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:48,967 reid_baseline.train INFO: Epoch[5] Iter[1940/2235] Loss: 8.229, Acc: 0.647, AccCDN: 0.652, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:50:56,442 reid_baseline.train INFO: Epoch[5] Iter[1960/2235] Loss: 8.062, Acc: 0.658, AccCDN: 0.662, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:51:03,972 reid_baseline.train INFO: Epoch[5] Iter[1980/2235] Loss: 8.511, Acc: 0.631, AccCDN: 0.634, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:51:11,454 reid_baseline.train INFO: Epoch[5] Iter[2000/2235] Loss: 8.474, Acc: 0.630, AccCDN: 0.635, Lr: 3.99e-02, z_dist: 1.458
+2026-02-15 11:51:18,934 reid_baseline.train INFO: Epoch[5] Iter[2020/2235] Loss: 8.192, Acc: 0.650, AccCDN: 0.655, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:51:26,402 reid_baseline.train INFO: Epoch[5] Iter[2040/2235] Loss: 8.202, Acc: 0.646, AccCDN: 0.652, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:51:33,878 reid_baseline.train INFO: Epoch[5] Iter[2060/2235] Loss: 8.247, Acc: 0.642, AccCDN: 0.646, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:51:41,353 reid_baseline.train INFO: Epoch[5] Iter[2080/2235] Loss: 8.134, Acc: 0.651, AccCDN: 0.656, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:51:48,828 reid_baseline.train INFO: Epoch[5] Iter[2100/2235] Loss: 8.200, Acc: 0.645, AccCDN: 0.648, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:51:56,314 reid_baseline.train INFO: Epoch[5] Iter[2120/2235] Loss: 8.348, Acc: 0.637, AccCDN: 0.639, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:52:03,799 reid_baseline.train INFO: Epoch[5] Iter[2140/2235] Loss: 8.144, Acc: 0.651, AccCDN: 0.654, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:52:11,282 reid_baseline.train INFO: Epoch[5] Iter[2160/2235] Loss: 8.201, Acc: 0.647, AccCDN: 0.650, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:52:18,761 reid_baseline.train INFO: Epoch[5] Iter[2180/2235] Loss: 8.659, Acc: 0.624, AccCDN: 0.626, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:52:26,231 reid_baseline.train INFO: Epoch[5] Iter[2200/2235] Loss: 8.332, Acc: 0.645, AccCDN: 0.647, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:52:33,709 reid_baseline.train INFO: Epoch[5] Iter[2220/2235] Loss: 8.358, Acc: 0.643, AccCDN: 0.645, Lr: 3.98e-02, z_dist: 1.458
+2026-02-15 11:52:39,402 reid_baseline.train INFO: Epoch 5 done. Time per batch: 820.145[s]
+2026-02-15 11:52:48,077 reid_baseline.train INFO: Epoch[6] Iter[20/2235] Loss: 5.680, Acc: 0.917, AccCDN: 0.884, Lr: 3.98e-02, z_dist: 1.462
+2026-02-15 11:52:55,557 reid_baseline.train INFO: Epoch[6] Iter[40/2235] Loss: 6.104, Acc: 0.902, AccCDN: 0.879, Lr: 3.98e-02, z_dist: 1.466
+2026-02-15 11:53:03,075 reid_baseline.train INFO: Epoch[6] Iter[60/2235] Loss: 6.513, Acc: 0.884, AccCDN: 0.876, Lr: 3.98e-02, z_dist: 1.468
+2026-02-15 11:53:10,575 reid_baseline.train INFO: Epoch[6] Iter[80/2235] Loss: 6.865, Acc: 0.868, AccCDN: 0.855, Lr: 3.98e-02, z_dist: 1.469
+2026-02-15 11:53:18,058 reid_baseline.train INFO: Epoch[6] Iter[100/2235] Loss: 6.893, Acc: 0.867, AccCDN: 0.849, Lr: 3.98e-02, z_dist: 1.471
+2026-02-15 11:53:25,544 reid_baseline.train INFO: Epoch[6] Iter[120/2235] Loss: 7.132, Acc: 0.841, AccCDN: 0.823, Lr: 3.98e-02, z_dist: 1.473
+2026-02-15 11:53:33,031 reid_baseline.train INFO: Epoch[6] Iter[140/2235] Loss: 7.356, Acc: 0.822, AccCDN: 0.804, Lr: 3.98e-02, z_dist: 1.475
+2026-02-15 11:53:40,518 reid_baseline.train INFO: Epoch[6] Iter[160/2235] Loss: 7.445, Acc: 0.813, AccCDN: 0.789, Lr: 3.98e-02, z_dist: 1.476
+2026-02-15 11:53:48,008 reid_baseline.train INFO: Epoch[6] Iter[180/2235] Loss: 7.448, Acc: 0.808, AccCDN: 0.782, Lr: 3.98e-02, z_dist: 1.479
+2026-02-15 11:53:55,496 reid_baseline.train INFO: Epoch[6] Iter[200/2235] Loss: 7.936, Acc: 0.770, AccCDN: 0.750, Lr: 3.98e-02, z_dist: 1.482
+2026-02-15 11:54:02,982 reid_baseline.train INFO: Epoch[6] Iter[220/2235] Loss: 7.613, Acc: 0.784, AccCDN: 0.761, Lr: 3.98e-02, z_dist: 1.484
+2026-02-15 11:54:10,482 reid_baseline.train INFO: Epoch[6] Iter[240/2235] Loss: 7.549, Acc: 0.783, AccCDN: 0.764, Lr: 3.98e-02, z_dist: 1.486
+2026-02-15 11:54:17,971 reid_baseline.train INFO: Epoch[6] Iter[260/2235] Loss: 7.569, Acc: 0.783, AccCDN: 0.758, Lr: 3.98e-02, z_dist: 1.488
+2026-02-15 11:54:25,459 reid_baseline.train INFO: Epoch[6] Iter[280/2235] Loss: 7.397, Acc: 0.785, AccCDN: 0.760, Lr: 3.98e-02, z_dist: 1.490
+2026-02-15 11:54:32,942 reid_baseline.train INFO: Epoch[6] Iter[300/2235] Loss: 7.536, Acc: 0.774, AccCDN: 0.742, Lr: 3.98e-02, z_dist: 1.492
+2026-02-15 11:54:40,434 reid_baseline.train INFO: Epoch[6] Iter[320/2235] Loss: 7.611, Acc: 0.768, AccCDN: 0.728, Lr: 3.98e-02, z_dist: 1.492
+2026-02-15 11:54:47,916 reid_baseline.train INFO: Epoch[6] Iter[340/2235] Loss: 7.462, Acc: 0.767, AccCDN: 0.732, Lr: 3.98e-02, z_dist: 1.495
+2026-02-15 11:54:55,399 reid_baseline.train INFO: Epoch[6] Iter[360/2235] Loss: 7.485, Acc: 0.765, AccCDN: 0.732, Lr: 3.98e-02, z_dist: 1.496
+2026-02-15 11:55:02,895 reid_baseline.train INFO: Epoch[6] Iter[380/2235] Loss: 7.578, Acc: 0.753, AccCDN: 0.725, Lr: 3.98e-02, z_dist: 1.498
+2026-02-15 11:55:10,391 reid_baseline.train INFO: Epoch[6] Iter[400/2235] Loss: 7.756, Acc: 0.742, AccCDN: 0.710, Lr: 3.98e-02, z_dist: 1.500
+2026-02-15 11:55:17,867 reid_baseline.train INFO: Epoch[6] Iter[420/2235] Loss: 7.693, Acc: 0.741, AccCDN: 0.708, Lr: 3.98e-02, z_dist: 1.501
+2026-02-15 11:55:25,351 reid_baseline.train INFO: Epoch[6] Iter[440/2235] Loss: 7.721, Acc: 0.738, AccCDN: 0.706, Lr: 3.98e-02, z_dist: 1.503
+2026-02-15 11:55:32,832 reid_baseline.train INFO: Epoch[6] Iter[460/2235] Loss: 7.511, Acc: 0.754, AccCDN: 0.717, Lr: 3.98e-02, z_dist: 1.505
+2026-02-15 11:55:40,319 reid_baseline.train INFO: Epoch[6] Iter[480/2235] Loss: 7.528, Acc: 0.744, AccCDN: 0.714, Lr: 3.98e-02, z_dist: 1.507
+2026-02-15 11:55:47,798 reid_baseline.train INFO: Epoch[6] Iter[500/2235] Loss: 7.637, Acc: 0.727, AccCDN: 0.701, Lr: 3.98e-02, z_dist: 1.509
+2026-02-15 11:55:55,278 reid_baseline.train INFO: Epoch[6] Iter[520/2235] Loss: 7.485, Acc: 0.743, AccCDN: 0.712, Lr: 3.98e-02, z_dist: 1.511
+2026-02-15 11:56:02,764 reid_baseline.train INFO: Epoch[6] Iter[540/2235] Loss: 7.556, Acc: 0.735, AccCDN: 0.698, Lr: 3.98e-02, z_dist: 1.513
+2026-02-15 11:56:10,252 reid_baseline.train INFO: Epoch[6] Iter[560/2235] Loss: 7.693, Acc: 0.719, AccCDN: 0.688, Lr: 3.98e-02, z_dist: 1.514
+2026-02-15 11:56:17,727 reid_baseline.train INFO: Epoch[6] Iter[580/2235] Loss: 7.578, Acc: 0.727, AccCDN: 0.691, Lr: 3.98e-02, z_dist: 1.515
+2026-02-15 11:56:25,199 reid_baseline.train INFO: Epoch[6] Iter[600/2235] Loss: 7.963, Acc: 0.705, AccCDN: 0.675, Lr: 3.98e-02, z_dist: 1.516
+2026-02-15 11:56:32,677 reid_baseline.train INFO: Epoch[6] Iter[620/2235] Loss: 7.899, Acc: 0.709, AccCDN: 0.674, Lr: 3.98e-02, z_dist: 1.518
+2026-02-15 11:56:40,166 reid_baseline.train INFO: Epoch[6] Iter[640/2235] Loss: 7.620, Acc: 0.731, AccCDN: 0.690, Lr: 3.98e-02, z_dist: 1.520
+2026-02-15 11:56:47,644 reid_baseline.train INFO: Epoch[6] Iter[660/2235] Loss: 7.644, Acc: 0.723, AccCDN: 0.690, Lr: 3.98e-02, z_dist: 1.522
+2026-02-15 11:56:55,131 reid_baseline.train INFO: Epoch[6] Iter[680/2235] Loss: 7.705, Acc: 0.723, AccCDN: 0.688, Lr: 3.98e-02, z_dist: 1.524
+2026-02-15 11:57:02,633 reid_baseline.train INFO: Epoch[6] Iter[700/2235] Loss: 7.537, Acc: 0.726, AccCDN: 0.696, Lr: 3.98e-02, z_dist: 1.525
+2026-02-15 11:57:10,130 reid_baseline.train INFO: Epoch[6] Iter[720/2235] Loss: 7.636, Acc: 0.714, AccCDN: 0.685, Lr: 3.98e-02, z_dist: 1.526
+2026-02-15 11:57:17,624 reid_baseline.train INFO: Epoch[6] Iter[740/2235] Loss: 7.836, Acc: 0.698, AccCDN: 0.668, Lr: 3.98e-02, z_dist: 1.528
+2026-02-15 11:57:25,111 reid_baseline.train INFO: Epoch[6] Iter[760/2235] Loss: 7.666, Acc: 0.706, AccCDN: 0.674, Lr: 3.98e-02, z_dist: 1.529
+2026-02-15 11:57:32,594 reid_baseline.train INFO: Epoch[6] Iter[780/2235] Loss: 7.694, Acc: 0.706, AccCDN: 0.678, Lr: 3.98e-02, z_dist: 1.531
+2026-02-15 11:57:40,085 reid_baseline.train INFO: Epoch[6] Iter[800/2235] Loss: 8.088, Acc: 0.688, AccCDN: 0.660, Lr: 3.98e-02, z_dist: 1.535
+2026-02-15 11:57:47,584 reid_baseline.train INFO: Epoch[6] Iter[820/2235] Loss: 7.800, Acc: 0.707, AccCDN: 0.680, Lr: 3.98e-02, z_dist: 1.537
+2026-02-15 11:57:55,070 reid_baseline.train INFO: Epoch[6] Iter[840/2235] Loss: 7.784, Acc: 0.701, AccCDN: 0.674, Lr: 3.98e-02, z_dist: 1.539
+2026-02-15 11:58:02,549 reid_baseline.train INFO: Epoch[6] Iter[860/2235] Loss: 7.843, Acc: 0.690, AccCDN: 0.664, Lr: 3.98e-02, z_dist: 1.540
+2026-02-15 11:58:10,042 reid_baseline.train INFO: Epoch[6] Iter[880/2235] Loss: 7.613, Acc: 0.706, AccCDN: 0.682, Lr: 3.98e-02, z_dist: 1.541
+2026-02-15 11:58:17,523 reid_baseline.train INFO: Epoch[6] Iter[900/2235] Loss: 7.676, Acc: 0.705, AccCDN: 0.679, Lr: 3.98e-02, z_dist: 1.542
+2026-02-15 11:58:25,004 reid_baseline.train INFO: Epoch[6] Iter[920/2235] Loss: 7.739, Acc: 0.701, AccCDN: 0.671, Lr: 3.98e-02, z_dist: 1.543
+2026-02-15 11:58:32,480 reid_baseline.train INFO: Epoch[6] Iter[940/2235] Loss: 7.593, Acc: 0.720, AccCDN: 0.689, Lr: 3.98e-02, z_dist: 1.545
+2026-02-15 11:58:39,967 reid_baseline.train INFO: Epoch[6] Iter[960/2235] Loss: 7.724, Acc: 0.702, AccCDN: 0.674, Lr: 3.98e-02, z_dist: 1.547
+2026-02-15 11:58:47,447 reid_baseline.train INFO: Epoch[6] Iter[980/2235] Loss: 7.820, Acc: 0.699, AccCDN: 0.666, Lr: 3.98e-02, z_dist: 1.548
+2026-02-15 11:58:54,927 reid_baseline.train INFO: Epoch[6] Iter[1000/2235] Loss: 7.952, Acc: 0.690, AccCDN: 0.663, Lr: 3.98e-02, z_dist: 1.551
+2026-02-15 11:59:02,428 reid_baseline.train INFO: Epoch[6] Iter[1020/2235] Loss: 7.866, Acc: 0.694, AccCDN: 0.669, Lr: 3.98e-02, z_dist: 1.552
+2026-02-15 11:59:09,935 reid_baseline.train INFO: Epoch[6] Iter[1040/2235] Loss: 7.977, Acc: 0.689, AccCDN: 0.660, Lr: 3.98e-02, z_dist: 1.553
+2026-02-15 11:59:17,424 reid_baseline.train INFO: Epoch[6] Iter[1060/2235] Loss: 7.731, Acc: 0.699, AccCDN: 0.675, Lr: 3.98e-02, z_dist: 1.552
+2026-02-15 11:59:24,909 reid_baseline.train INFO: Epoch[6] Iter[1080/2235] Loss: 7.798, Acc: 0.686, AccCDN: 0.668, Lr: 3.98e-02, z_dist: 1.553
+2026-02-15 11:59:32,393 reid_baseline.train INFO: Epoch[6] Iter[1100/2235] Loss: 7.857, Acc: 0.683, AccCDN: 0.664, Lr: 3.98e-02, z_dist: 1.555
+2026-02-15 11:59:39,896 reid_baseline.train INFO: Epoch[6] Iter[1120/2235] Loss: 7.700, Acc: 0.691, AccCDN: 0.674, Lr: 3.98e-02, z_dist: 1.555
+2026-02-15 11:59:47,382 reid_baseline.train INFO: Epoch[6] Iter[1140/2235] Loss: 7.804, Acc: 0.684, AccCDN: 0.665, Lr: 3.98e-02, z_dist: 1.558
+2026-02-15 11:59:54,873 reid_baseline.train INFO: Epoch[6] Iter[1160/2235] Loss: 7.879, Acc: 0.679, AccCDN: 0.661, Lr: 3.98e-02, z_dist: 1.560
+2026-02-15 12:00:02,357 reid_baseline.train INFO: Epoch[6] Iter[1180/2235] Loss: 7.781, Acc: 0.690, AccCDN: 0.673, Lr: 3.98e-02, z_dist: 1.562
+2026-02-15 12:00:09,851 reid_baseline.train INFO: Epoch[6] Iter[1200/2235] Loss: 8.061, Acc: 0.669, AccCDN: 0.658, Lr: 3.98e-02, z_dist: 1.565
+2026-02-15 12:00:17,343 reid_baseline.train INFO: Epoch[6] Iter[1220/2235] Loss: 8.071, Acc: 0.669, AccCDN: 0.653, Lr: 3.98e-02, z_dist: 1.566
+2026-02-15 12:00:24,837 reid_baseline.train INFO: Epoch[6] Iter[1240/2235] Loss: 7.822, Acc: 0.683, AccCDN: 0.669, Lr: 3.98e-02, z_dist: 1.567
+2026-02-15 12:00:32,333 reid_baseline.train INFO: Epoch[6] Iter[1260/2235] Loss: 7.834, Acc: 0.683, AccCDN: 0.660, Lr: 3.98e-02, z_dist: 1.569
+2026-02-15 12:00:39,832 reid_baseline.train INFO: Epoch[6] Iter[1280/2235] Loss: 7.940, Acc: 0.679, AccCDN: 0.653, Lr: 3.98e-02, z_dist: 1.570
+2026-02-15 12:00:47,315 reid_baseline.train INFO: Epoch[6] Iter[1300/2235] Loss: 7.762, Acc: 0.690, AccCDN: 0.664, Lr: 3.98e-02, z_dist: 1.571
+2026-02-15 12:00:54,802 reid_baseline.train INFO: Epoch[6] Iter[1320/2235] Loss: 7.844, Acc: 0.681, AccCDN: 0.659, Lr: 3.98e-02, z_dist: 1.572
+2026-02-15 12:01:02,331 reid_baseline.train INFO: Epoch[6] Iter[1340/2235] Loss: 7.981, Acc: 0.674, AccCDN: 0.650, Lr: 3.98e-02, z_dist: 1.574
+2026-02-15 12:01:09,852 reid_baseline.train INFO: Epoch[6] Iter[1360/2235] Loss: 7.814, Acc: 0.681, AccCDN: 0.660, Lr: 3.98e-02, z_dist: 1.575
+2026-02-15 12:01:17,346 reid_baseline.train INFO: Epoch[6] Iter[1380/2235] Loss: 7.872, Acc: 0.671, AccCDN: 0.656, Lr: 3.98e-02, z_dist: 1.576
+2026-02-15 12:01:24,830 reid_baseline.train INFO: Epoch[6] Iter[1400/2235] Loss: 8.194, Acc: 0.657, AccCDN: 0.640, Lr: 3.98e-02, z_dist: 1.578
+2026-02-15 12:01:32,314 reid_baseline.train INFO: Epoch[6] Iter[1420/2235] Loss: 7.907, Acc: 0.677, AccCDN: 0.659, Lr: 3.98e-02, z_dist: 1.580
+2026-02-15 12:01:39,799 reid_baseline.train INFO: Epoch[6] Iter[1440/2235] Loss: 7.889, Acc: 0.678, AccCDN: 0.660, Lr: 3.98e-02, z_dist: 1.582
+2026-02-15 12:01:47,283 reid_baseline.train INFO: Epoch[6] Iter[1460/2235] Loss: 7.988, Acc: 0.669, AccCDN: 0.648, Lr: 3.98e-02, z_dist: 1.583
+2026-02-15 12:01:54,763 reid_baseline.train INFO: Epoch[6] Iter[1480/2235] Loss: 8.174, Acc: 0.657, AccCDN: 0.642, Lr: 3.98e-02, z_dist: 1.584
+2026-02-15 12:02:02,246 reid_baseline.train INFO: Epoch[6] Iter[1500/2235] Loss: 8.136, Acc: 0.657, AccCDN: 0.642, Lr: 3.98e-02, z_dist: 1.585
+2026-02-15 12:02:09,736 reid_baseline.train INFO: Epoch[6] Iter[1520/2235] Loss: 8.182, Acc: 0.652, AccCDN: 0.637, Lr: 3.98e-02, z_dist: 1.586
+2026-02-15 12:02:17,214 reid_baseline.train INFO: Epoch[6] Iter[1540/2235] Loss: 7.955, Acc: 0.672, AccCDN: 0.651, Lr: 3.98e-02, z_dist: 1.590
+2026-02-15 12:02:24,697 reid_baseline.train INFO: Epoch[6] Iter[1560/2235] Loss: 7.962, Acc: 0.671, AccCDN: 0.648, Lr: 3.98e-02, z_dist: 1.592
+2026-02-15 12:02:32,180 reid_baseline.train INFO: Epoch[6] Iter[1580/2235] Loss: 8.091, Acc: 0.661, AccCDN: 0.642, Lr: 3.98e-02, z_dist: 1.593
+2026-02-15 12:02:39,653 reid_baseline.train INFO: Epoch[6] Iter[1600/2235] Loss: 8.107, Acc: 0.664, AccCDN: 0.646, Lr: 3.98e-02, z_dist: 1.594
+2026-02-15 12:02:47,136 reid_baseline.train INFO: Epoch[6] Iter[1620/2235] Loss: 8.049, Acc: 0.666, AccCDN: 0.652, Lr: 3.98e-02, z_dist: 1.595
+2026-02-15 12:02:54,615 reid_baseline.train INFO: Epoch[6] Iter[1640/2235] Loss: 8.081, Acc: 0.661, AccCDN: 0.649, Lr: 3.98e-02, z_dist: 1.596
+2026-02-15 12:03:02,161 reid_baseline.train INFO: Epoch[6] Iter[1660/2235] Loss: 7.878, Acc: 0.676, AccCDN: 0.661, Lr: 3.98e-02, z_dist: 1.598
+2026-02-15 12:03:09,659 reid_baseline.train INFO: Epoch[6] Iter[1680/2235] Loss: 7.893, Acc: 0.675, AccCDN: 0.660, Lr: 3.98e-02, z_dist: 1.600
+2026-02-15 12:03:17,151 reid_baseline.train INFO: Epoch[6] Iter[1700/2235] Loss: 8.017, Acc: 0.664, AccCDN: 0.651, Lr: 3.98e-02, z_dist: 1.602
+2026-02-15 12:03:24,628 reid_baseline.train INFO: Epoch[6] Iter[1720/2235] Loss: 7.835, Acc: 0.675, AccCDN: 0.663, Lr: 3.98e-02, z_dist: 1.603
+2026-02-15 12:03:32,118 reid_baseline.train INFO: Epoch[6] Iter[1740/2235] Loss: 7.919, Acc: 0.667, AccCDN: 0.654, Lr: 3.98e-02, z_dist: 1.605
+2026-02-15 12:03:39,609 reid_baseline.train INFO: Epoch[6] Iter[1760/2235] Loss: 8.058, Acc: 0.659, AccCDN: 0.644, Lr: 3.98e-02, z_dist: 1.606
+2026-02-15 12:03:47,086 reid_baseline.train INFO: Epoch[6] Iter[1780/2235] Loss: 8.275, Acc: 0.651, AccCDN: 0.640, Lr: 3.98e-02, z_dist: 1.606
+2026-02-15 12:03:54,569 reid_baseline.train INFO: Epoch[6] Iter[1800/2235] Loss: 8.155, Acc: 0.659, AccCDN: 0.646, Lr: 3.98e-02, z_dist: 1.607
+2026-02-15 12:04:02,056 reid_baseline.train INFO: Epoch[6] Iter[1820/2235] Loss: 8.162, Acc: 0.653, AccCDN: 0.642, Lr: 3.98e-02, z_dist: 1.608
+2026-02-15 12:04:09,545 reid_baseline.train INFO: Epoch[6] Iter[1840/2235] Loss: 7.971, Acc: 0.664, AccCDN: 0.654, Lr: 3.98e-02, z_dist: 1.610
+2026-02-15 12:04:17,035 reid_baseline.train INFO: Epoch[6] Iter[1860/2235] Loss: 7.987, Acc: 0.661, AccCDN: 0.650, Lr: 3.98e-02, z_dist: 1.611
+2026-02-15 12:04:24,518 reid_baseline.train INFO: Epoch[6] Iter[1880/2235] Loss: 8.101, Acc: 0.649, AccCDN: 0.639, Lr: 3.98e-02, z_dist: 1.611
+2026-02-15 12:04:31,998 reid_baseline.train INFO: Epoch[6] Iter[1900/2235] Loss: 7.941, Acc: 0.660, AccCDN: 0.651, Lr: 3.98e-02, z_dist: 1.613
+2026-02-15 12:04:39,480 reid_baseline.train INFO: Epoch[6] Iter[1920/2235] Loss: 8.048, Acc: 0.653, AccCDN: 0.645, Lr: 3.98e-02, z_dist: 1.614
+2026-02-15 12:04:46,975 reid_baseline.train INFO: Epoch[6] Iter[1940/2235] Loss: 8.190, Acc: 0.644, AccCDN: 0.638, Lr: 3.98e-02, z_dist: 1.615
+2026-02-15 12:04:54,455 reid_baseline.train INFO: Epoch[6] Iter[1960/2235] Loss: 8.024, Acc: 0.660, AccCDN: 0.650, Lr: 3.98e-02, z_dist: 1.617
+2026-02-15 12:05:01,955 reid_baseline.train INFO: Epoch[6] Iter[1980/2235] Loss: 8.416, Acc: 0.633, AccCDN: 0.625, Lr: 3.98e-02, z_dist: 1.618
+2026-02-15 12:05:09,451 reid_baseline.train INFO: Epoch[6] Iter[2000/2235] Loss: 8.354, Acc: 0.636, AccCDN: 0.627, Lr: 3.98e-02, z_dist: 1.621
+2026-02-15 12:05:16,947 reid_baseline.train INFO: Epoch[6] Iter[2020/2235] Loss: 8.112, Acc: 0.652, AccCDN: 0.644, Lr: 3.98e-02, z_dist: 1.622
+2026-02-15 12:05:24,438 reid_baseline.train INFO: Epoch[6] Iter[2040/2235] Loss: 8.112, Acc: 0.650, AccCDN: 0.644, Lr: 3.98e-02, z_dist: 1.623
+2026-02-15 12:05:31,930 reid_baseline.train INFO: Epoch[6] Iter[2060/2235] Loss: 8.217, Acc: 0.643, AccCDN: 0.635, Lr: 3.98e-02, z_dist: 1.624
+2026-02-15 12:05:39,419 reid_baseline.train INFO: Epoch[6] Iter[2080/2235] Loss: 8.018, Acc: 0.657, AccCDN: 0.650, Lr: 3.98e-02, z_dist: 1.624
+2026-02-15 12:05:46,908 reid_baseline.train INFO: Epoch[6] Iter[2100/2235] Loss: 8.083, Acc: 0.654, AccCDN: 0.646, Lr: 3.98e-02, z_dist: 1.624
+2026-02-15 12:05:54,399 reid_baseline.train INFO: Epoch[6] Iter[2120/2235] Loss: 8.201, Acc: 0.646, AccCDN: 0.640, Lr: 3.98e-02, z_dist: 1.625
+2026-02-15 12:06:01,886 reid_baseline.train INFO: Epoch[6] Iter[2140/2235] Loss: 8.033, Acc: 0.659, AccCDN: 0.650, Lr: 3.98e-02, z_dist: 1.626
+2026-02-15 12:06:09,387 reid_baseline.train INFO: Epoch[6] Iter[2160/2235] Loss: 8.093, Acc: 0.655, AccCDN: 0.645, Lr: 3.98e-02, z_dist: 1.627
+2026-02-15 12:06:16,894 reid_baseline.train INFO: Epoch[6] Iter[2180/2235] Loss: 8.550, Acc: 0.630, AccCDN: 0.621, Lr: 3.98e-02, z_dist: 1.630
+2026-02-15 12:06:24,378 reid_baseline.train INFO: Epoch[6] Iter[2200/2235] Loss: 8.228, Acc: 0.649, AccCDN: 0.642, Lr: 3.98e-02, z_dist: 1.632
+2026-02-15 12:06:31,863 reid_baseline.train INFO: Epoch[6] Iter[2220/2235] Loss: 8.253, Acc: 0.648, AccCDN: 0.641, Lr: 3.98e-02, z_dist: 1.634
+2026-02-15 12:06:37,572 reid_baseline.train INFO: Epoch 6 done. Time per batch: 821.968[s]
+2026-02-15 12:06:46,103 reid_baseline.train INFO: Epoch[7] Iter[20/2235] Loss: 5.183, Acc: 0.966, AccCDN: 0.947, Lr: 3.98e-02, z_dist: 1.636
+2026-02-15 12:06:53,573 reid_baseline.train INFO: Epoch[7] Iter[40/2235] Loss: 5.748, Acc: 0.942, AccCDN: 0.910, Lr: 3.98e-02, z_dist: 1.638
+2026-02-15 12:07:01,067 reid_baseline.train INFO: Epoch[7] Iter[60/2235] Loss: 6.234, Acc: 0.927, AccCDN: 0.887, Lr: 3.98e-02, z_dist: 1.640
+2026-02-15 12:07:08,589 reid_baseline.train INFO: Epoch[7] Iter[80/2235] Loss: 6.651, Acc: 0.901, AccCDN: 0.855, Lr: 3.98e-02, z_dist: 1.641
+2026-02-15 12:07:16,077 reid_baseline.train INFO: Epoch[7] Iter[100/2235] Loss: 6.759, Acc: 0.880, AccCDN: 0.845, Lr: 3.98e-02, z_dist: 1.642
+2026-02-15 12:07:23,575 reid_baseline.train INFO: Epoch[7] Iter[120/2235] Loss: 6.964, Acc: 0.864, AccCDN: 0.824, Lr: 3.98e-02, z_dist: 1.644
+2026-02-15 12:07:31,046 reid_baseline.train INFO: Epoch[7] Iter[140/2235] Loss: 7.176, Acc: 0.841, AccCDN: 0.802, Lr: 3.98e-02, z_dist: 1.644
+2026-02-15 12:07:38,525 reid_baseline.train INFO: Epoch[7] Iter[160/2235] Loss: 7.140, Acc: 0.837, AccCDN: 0.794, Lr: 3.98e-02, z_dist: 1.645
+2026-02-15 12:07:46,008 reid_baseline.train INFO: Epoch[7] Iter[180/2235] Loss: 7.243, Acc: 0.826, AccCDN: 0.779, Lr: 3.98e-02, z_dist: 1.646
+2026-02-15 12:07:53,482 reid_baseline.train INFO: Epoch[7] Iter[200/2235] Loss: 7.693, Acc: 0.798, AccCDN: 0.747, Lr: 3.98e-02, z_dist: 1.647
+2026-02-15 12:08:00,961 reid_baseline.train INFO: Epoch[7] Iter[220/2235] Loss: 7.402, Acc: 0.808, AccCDN: 0.752, Lr: 3.98e-02, z_dist: 1.648
+2026-02-15 12:08:08,445 reid_baseline.train INFO: Epoch[7] Iter[240/2235] Loss: 7.374, Acc: 0.810, AccCDN: 0.743, Lr: 3.98e-02, z_dist: 1.650
+2026-02-15 12:08:15,932 reid_baseline.train INFO: Epoch[7] Iter[260/2235] Loss: 7.435, Acc: 0.798, AccCDN: 0.735, Lr: 3.98e-02, z_dist: 1.652
+2026-02-15 12:08:23,402 reid_baseline.train INFO: Epoch[7] Iter[280/2235] Loss: 7.254, Acc: 0.800, AccCDN: 0.741, Lr: 3.98e-02, z_dist: 1.652
+2026-02-15 12:08:30,873 reid_baseline.train INFO: Epoch[7] Iter[300/2235] Loss: 7.660, Acc: 0.772, AccCDN: 0.711, Lr: 3.98e-02, z_dist: 1.653
+2026-02-15 12:08:38,359 reid_baseline.train INFO: Epoch[7] Iter[320/2235] Loss: 7.624, Acc: 0.766, AccCDN: 0.707, Lr: 3.98e-02, z_dist: 1.654
+2026-02-15 12:08:45,835 reid_baseline.train INFO: Epoch[7] Iter[340/2235] Loss: 7.408, Acc: 0.782, AccCDN: 0.720, Lr: 3.98e-02, z_dist: 1.655
+2026-02-15 12:08:53,318 reid_baseline.train INFO: Epoch[7] Iter[360/2235] Loss: 7.425, Acc: 0.781, AccCDN: 0.713, Lr: 3.98e-02, z_dist: 1.658
+2026-02-15 12:09:00,797 reid_baseline.train INFO: Epoch[7] Iter[380/2235] Loss: 7.511, Acc: 0.773, AccCDN: 0.699, Lr: 3.98e-02, z_dist: 1.659
+2026-02-15 12:09:08,337 reid_baseline.train INFO: Epoch[7] Iter[400/2235] Loss: 7.645, Acc: 0.763, AccCDN: 0.693, Lr: 3.98e-02, z_dist: 1.660
+2026-02-15 12:09:15,811 reid_baseline.train INFO: Epoch[7] Iter[420/2235] Loss: 7.574, Acc: 0.762, AccCDN: 0.696, Lr: 3.98e-02, z_dist: 1.661
+2026-02-15 12:09:23,278 reid_baseline.train INFO: Epoch[7] Iter[440/2235] Loss: 7.583, Acc: 0.756, AccCDN: 0.698, Lr: 3.98e-02, z_dist: 1.663
+2026-02-15 12:09:30,759 reid_baseline.train INFO: Epoch[7] Iter[460/2235] Loss: 7.709, Acc: 0.753, AccCDN: 0.689, Lr: 3.98e-02, z_dist: 1.664
+2026-02-15 12:09:38,241 reid_baseline.train INFO: Epoch[7] Iter[480/2235] Loss: 7.633, Acc: 0.752, AccCDN: 0.686, Lr: 3.98e-02, z_dist: 1.665
+2026-02-15 12:09:45,721 reid_baseline.train INFO: Epoch[7] Iter[500/2235] Loss: 7.653, Acc: 0.749, AccCDN: 0.677, Lr: 3.98e-02, z_dist: 1.665
+2026-02-15 12:09:53,198 reid_baseline.train INFO: Epoch[7] Iter[520/2235] Loss: 7.450, Acc: 0.758, AccCDN: 0.693, Lr: 3.98e-02, z_dist: 1.666
+2026-02-15 12:10:00,676 reid_baseline.train INFO: Epoch[7] Iter[540/2235] Loss: 7.459, Acc: 0.762, AccCDN: 0.690, Lr: 3.98e-02, z_dist: 1.667
+2026-02-15 12:10:08,155 reid_baseline.train INFO: Epoch[7] Iter[560/2235] Loss: 7.557, Acc: 0.749, AccCDN: 0.684, Lr: 3.98e-02, z_dist: 1.668
+2026-02-15 12:10:15,634 reid_baseline.train INFO: Epoch[7] Iter[580/2235] Loss: 7.437, Acc: 0.751, AccCDN: 0.689, Lr: 3.98e-02, z_dist: 1.670
+2026-02-15 12:10:23,110 reid_baseline.train INFO: Epoch[7] Iter[600/2235] Loss: 7.805, Acc: 0.729, AccCDN: 0.668, Lr: 3.97e-02, z_dist: 1.670
+2026-02-15 12:10:30,592 reid_baseline.train INFO: Epoch[7] Iter[620/2235] Loss: 7.748, Acc: 0.738, AccCDN: 0.671, Lr: 3.97e-02, z_dist: 1.671
+2026-02-15 12:10:38,082 reid_baseline.train INFO: Epoch[7] Iter[640/2235] Loss: 7.499, Acc: 0.751, AccCDN: 0.682, Lr: 3.97e-02, z_dist: 1.672
+2026-02-15 12:10:45,565 reid_baseline.train INFO: Epoch[7] Iter[660/2235] Loss: 7.540, Acc: 0.744, AccCDN: 0.680, Lr: 3.97e-02, z_dist: 1.673
+2026-02-15 12:10:53,056 reid_baseline.train INFO: Epoch[7] Iter[680/2235] Loss: 7.600, Acc: 0.735, AccCDN: 0.671, Lr: 3.97e-02, z_dist: 1.674
+2026-02-15 12:11:00,554 reid_baseline.train INFO: Epoch[7] Iter[700/2235] Loss: 7.427, Acc: 0.742, AccCDN: 0.687, Lr: 3.97e-02, z_dist: 1.675
+2026-02-15 12:11:08,075 reid_baseline.train INFO: Epoch[7] Iter[720/2235] Loss: 7.508, Acc: 0.736, AccCDN: 0.683, Lr: 3.97e-02, z_dist: 1.675
+2026-02-15 12:11:15,559 reid_baseline.train INFO: Epoch[7] Iter[740/2235] Loss: 7.636, Acc: 0.730, AccCDN: 0.671, Lr: 3.97e-02, z_dist: 1.676
+2026-02-15 12:11:23,062 reid_baseline.train INFO: Epoch[7] Iter[760/2235] Loss: 7.508, Acc: 0.735, AccCDN: 0.677, Lr: 3.97e-02, z_dist: 1.677
+2026-02-15 12:11:30,541 reid_baseline.train INFO: Epoch[7] Iter[780/2235] Loss: 7.571, Acc: 0.728, AccCDN: 0.669, Lr: 3.97e-02, z_dist: 1.678
+2026-02-15 12:11:38,020 reid_baseline.train INFO: Epoch[7] Iter[800/2235] Loss: 7.948, Acc: 0.709, AccCDN: 0.648, Lr: 3.97e-02, z_dist: 1.677
+2026-02-15 12:11:45,489 reid_baseline.train INFO: Epoch[7] Iter[820/2235] Loss: 7.645, Acc: 0.725, AccCDN: 0.670, Lr: 3.97e-02, z_dist: 1.679
+2026-02-15 12:11:52,959 reid_baseline.train INFO: Epoch[7] Iter[840/2235] Loss: 7.650, Acc: 0.723, AccCDN: 0.667, Lr: 3.97e-02, z_dist: 1.680
+2026-02-15 12:12:00,435 reid_baseline.train INFO: Epoch[7] Iter[860/2235] Loss: 7.707, Acc: 0.722, AccCDN: 0.665, Lr: 3.97e-02, z_dist: 1.680
+2026-02-15 12:12:07,909 reid_baseline.train INFO: Epoch[7] Iter[880/2235] Loss: 7.529, Acc: 0.732, AccCDN: 0.678, Lr: 3.97e-02, z_dist: 1.681
+2026-02-15 12:12:15,383 reid_baseline.train INFO: Epoch[7] Iter[900/2235] Loss: 7.595, Acc: 0.726, AccCDN: 0.674, Lr: 3.97e-02, z_dist: 1.681
+2026-02-15 12:12:22,867 reid_baseline.train INFO: Epoch[7] Iter[920/2235] Loss: 7.679, Acc: 0.722, AccCDN: 0.666, Lr: 3.97e-02, z_dist: 1.683
+2026-02-15 12:12:30,343 reid_baseline.train INFO: Epoch[7] Iter[940/2235] Loss: 7.511, Acc: 0.730, AccCDN: 0.673, Lr: 3.97e-02, z_dist: 1.684
+2026-02-15 12:12:37,814 reid_baseline.train INFO: Epoch[7] Iter[960/2235] Loss: 7.597, Acc: 0.721, AccCDN: 0.666, Lr: 3.97e-02, z_dist: 1.685
+2026-02-15 12:12:45,283 reid_baseline.train INFO: Epoch[7] Iter[980/2235] Loss: 7.724, Acc: 0.709, AccCDN: 0.659, Lr: 3.97e-02, z_dist: 1.685
+2026-02-15 12:12:52,753 reid_baseline.train INFO: Epoch[7] Iter[1000/2235] Loss: 7.820, Acc: 0.705, AccCDN: 0.664, Lr: 3.97e-02, z_dist: 1.686
+2026-02-15 12:13:00,249 reid_baseline.train INFO: Epoch[7] Iter[1020/2235] Loss: 7.802, Acc: 0.702, AccCDN: 0.661, Lr: 3.97e-02, z_dist: 1.686
+2026-02-15 12:13:07,752 reid_baseline.train INFO: Epoch[7] Iter[1040/2235] Loss: 7.874, Acc: 0.693, AccCDN: 0.653, Lr: 3.97e-02, z_dist: 1.687
+2026-02-15 12:13:15,233 reid_baseline.train INFO: Epoch[7] Iter[1060/2235] Loss: 7.627, Acc: 0.714, AccCDN: 0.672, Lr: 3.97e-02, z_dist: 1.688
+2026-02-15 12:13:22,711 reid_baseline.train INFO: Epoch[7] Iter[1080/2235] Loss: 7.668, Acc: 0.714, AccCDN: 0.661, Lr: 3.97e-02, z_dist: 1.690
+2026-02-15 12:13:30,191 reid_baseline.train INFO: Epoch[7] Iter[1100/2235] Loss: 7.749, Acc: 0.709, AccCDN: 0.653, Lr: 3.97e-02, z_dist: 1.690
+2026-02-15 12:13:37,685 reid_baseline.train INFO: Epoch[7] Iter[1120/2235] Loss: 7.596, Acc: 0.720, AccCDN: 0.668, Lr: 3.97e-02, z_dist: 1.690
+2026-02-15 12:13:45,169 reid_baseline.train INFO: Epoch[7] Iter[1140/2235] Loss: 7.648, Acc: 0.716, AccCDN: 0.664, Lr: 3.97e-02, z_dist: 1.691
+2026-02-15 12:13:52,653 reid_baseline.train INFO: Epoch[7] Iter[1160/2235] Loss: 7.755, Acc: 0.715, AccCDN: 0.655, Lr: 3.97e-02, z_dist: 1.692
+2026-02-15 12:14:00,142 reid_baseline.train INFO: Epoch[7] Iter[1180/2235] Loss: 7.613, Acc: 0.713, AccCDN: 0.662, Lr: 3.97e-02, z_dist: 1.694
+2026-02-15 12:14:07,655 reid_baseline.train INFO: Epoch[7] Iter[1200/2235] Loss: 7.908, Acc: 0.697, AccCDN: 0.652, Lr: 3.97e-02, z_dist: 1.694
+2026-02-15 12:14:15,139 reid_baseline.train INFO: Epoch[7] Iter[1220/2235] Loss: 7.915, Acc: 0.690, AccCDN: 0.647, Lr: 3.97e-02, z_dist: 1.694
+2026-02-15 12:14:22,618 reid_baseline.train INFO: Epoch[7] Iter[1240/2235] Loss: 7.653, Acc: 0.706, AccCDN: 0.661, Lr: 3.97e-02, z_dist: 1.695
+2026-02-15 12:14:30,095 reid_baseline.train INFO: Epoch[7] Iter[1260/2235] Loss: 7.706, Acc: 0.699, AccCDN: 0.654, Lr: 3.97e-02, z_dist: 1.695
+2026-02-15 12:14:37,577 reid_baseline.train INFO: Epoch[7] Iter[1280/2235] Loss: 7.820, Acc: 0.690, AccCDN: 0.649, Lr: 3.97e-02, z_dist: 1.696
+2026-02-15 12:14:45,058 reid_baseline.train INFO: Epoch[7] Iter[1300/2235] Loss: 7.654, Acc: 0.704, AccCDN: 0.660, Lr: 3.97e-02, z_dist: 1.697
+2026-02-15 12:14:52,529 reid_baseline.train INFO: Epoch[7] Iter[1320/2235] Loss: 7.699, Acc: 0.700, AccCDN: 0.658, Lr: 3.97e-02, z_dist: 1.698
+2026-02-15 12:15:00,030 reid_baseline.train INFO: Epoch[7] Iter[1340/2235] Loss: 7.825, Acc: 0.689, AccCDN: 0.646, Lr: 3.97e-02, z_dist: 1.696
+2026-02-15 12:15:07,535 reid_baseline.train INFO: Epoch[7] Iter[1360/2235] Loss: 7.666, Acc: 0.698, AccCDN: 0.659, Lr: 3.97e-02, z_dist: 1.697
+2026-02-15 12:15:15,017 reid_baseline.train INFO: Epoch[7] Iter[1380/2235] Loss: 7.729, Acc: 0.699, AccCDN: 0.652, Lr: 3.97e-02, z_dist: 1.699
+2026-02-15 12:15:22,502 reid_baseline.train INFO: Epoch[7] Iter[1400/2235] Loss: 8.090, Acc: 0.676, AccCDN: 0.636, Lr: 3.97e-02, z_dist: 1.698
+2026-02-15 12:15:29,993 reid_baseline.train INFO: Epoch[7] Iter[1420/2235] Loss: 7.793, Acc: 0.690, AccCDN: 0.657, Lr: 3.97e-02, z_dist: 1.700
+2026-02-15 12:15:37,475 reid_baseline.train INFO: Epoch[7] Iter[1440/2235] Loss: 7.795, Acc: 0.690, AccCDN: 0.653, Lr: 3.97e-02, z_dist: 1.701
+2026-02-15 12:15:44,961 reid_baseline.train INFO: Epoch[7] Iter[1460/2235] Loss: 7.881, Acc: 0.682, AccCDN: 0.646, Lr: 3.97e-02, z_dist: 1.699
+2026-02-15 12:15:52,446 reid_baseline.train INFO: Epoch[7] Iter[1480/2235] Loss: 7.710, Acc: 0.698, AccCDN: 0.660, Lr: 3.97e-02, z_dist: 1.700
+2026-02-15 12:15:59,930 reid_baseline.train INFO: Epoch[7] Iter[1500/2235] Loss: 7.737, Acc: 0.693, AccCDN: 0.656, Lr: 3.97e-02, z_dist: 1.701
+2026-02-15 12:16:07,420 reid_baseline.train INFO: Epoch[7] Iter[1520/2235] Loss: 7.843, Acc: 0.683, AccCDN: 0.649, Lr: 3.97e-02, z_dist: 1.702
+2026-02-15 12:16:14,901 reid_baseline.train INFO: Epoch[7] Iter[1540/2235] Loss: 7.697, Acc: 0.697, AccCDN: 0.659, Lr: 3.97e-02, z_dist: 1.703
+2026-02-15 12:16:22,387 reid_baseline.train INFO: Epoch[7] Iter[1560/2235] Loss: 7.757, Acc: 0.687, AccCDN: 0.652, Lr: 3.97e-02, z_dist: 1.704
+2026-02-15 12:16:29,875 reid_baseline.train INFO: Epoch[7] Iter[1580/2235] Loss: 7.909, Acc: 0.678, AccCDN: 0.643, Lr: 3.97e-02, z_dist: 1.705
+2026-02-15 12:16:37,356 reid_baseline.train INFO: Epoch[7] Iter[1600/2235] Loss: 8.035, Acc: 0.672, AccCDN: 0.642, Lr: 3.97e-02, z_dist: 1.704
+2026-02-15 12:16:44,836 reid_baseline.train INFO: Epoch[7] Iter[1620/2235] Loss: 8.007, Acc: 0.670, AccCDN: 0.643, Lr: 3.97e-02, z_dist: 1.704
+2026-02-15 12:16:52,314 reid_baseline.train INFO: Epoch[7] Iter[1640/2235] Loss: 8.045, Acc: 0.668, AccCDN: 0.639, Lr: 3.97e-02, z_dist: 1.705
+2026-02-15 12:16:59,798 reid_baseline.train INFO: Epoch[7] Iter[1660/2235] Loss: 7.830, Acc: 0.678, AccCDN: 0.654, Lr: 3.97e-02, z_dist: 1.707
+2026-02-15 12:17:07,291 reid_baseline.train INFO: Epoch[7] Iter[1680/2235] Loss: 7.894, Acc: 0.674, AccCDN: 0.648, Lr: 3.97e-02, z_dist: 1.706
+2026-02-15 12:17:14,813 reid_baseline.train INFO: Epoch[7] Iter[1700/2235] Loss: 7.962, Acc: 0.674, AccCDN: 0.643, Lr: 3.97e-02, z_dist: 1.708
+2026-02-15 12:17:22,284 reid_baseline.train INFO: Epoch[7] Iter[1720/2235] Loss: 7.766, Acc: 0.686, AccCDN: 0.657, Lr: 3.97e-02, z_dist: 1.708
+2026-02-15 12:17:29,759 reid_baseline.train INFO: Epoch[7] Iter[1740/2235] Loss: 7.834, Acc: 0.678, AccCDN: 0.652, Lr: 3.97e-02, z_dist: 1.707
+2026-02-15 12:17:37,235 reid_baseline.train INFO: Epoch[7] Iter[1760/2235] Loss: 7.967, Acc: 0.670, AccCDN: 0.643, Lr: 3.97e-02, z_dist: 1.708
+2026-02-15 12:17:44,724 reid_baseline.train INFO: Epoch[7] Iter[1780/2235] Loss: 8.218, Acc: 0.659, AccCDN: 0.634, Lr: 3.97e-02, z_dist: 1.708
+2026-02-15 12:17:52,204 reid_baseline.train INFO: Epoch[7] Iter[1800/2235] Loss: 8.140, Acc: 0.662, AccCDN: 0.635, Lr: 3.97e-02, z_dist: 1.708
+2026-02-15 12:17:59,683 reid_baseline.train INFO: Epoch[7] Iter[1820/2235] Loss: 8.118, Acc: 0.661, AccCDN: 0.635, Lr: 3.97e-02, z_dist: 1.709
+2026-02-15 12:18:07,160 reid_baseline.train INFO: Epoch[7] Iter[1840/2235] Loss: 7.863, Acc: 0.676, AccCDN: 0.652, Lr: 3.97e-02, z_dist: 1.709
+2026-02-15 12:18:14,642 reid_baseline.train INFO: Epoch[7] Iter[1860/2235] Loss: 7.927, Acc: 0.670, AccCDN: 0.645, Lr: 3.97e-02, z_dist: 1.710
+2026-02-15 12:18:22,123 reid_baseline.train INFO: Epoch[7] Iter[1880/2235] Loss: 7.999, Acc: 0.663, AccCDN: 0.638, Lr: 3.97e-02, z_dist: 1.711
+2026-02-15 12:18:29,606 reid_baseline.train INFO: Epoch[7] Iter[1900/2235] Loss: 7.823, Acc: 0.676, AccCDN: 0.654, Lr: 3.97e-02, z_dist: 1.711
+2026-02-15 12:18:37,085 reid_baseline.train INFO: Epoch[7] Iter[1920/2235] Loss: 7.899, Acc: 0.668, AccCDN: 0.650, Lr: 3.97e-02, z_dist: 1.711
+2026-02-15 12:18:44,563 reid_baseline.train INFO: Epoch[7] Iter[1940/2235] Loss: 8.013, Acc: 0.659, AccCDN: 0.642, Lr: 3.97e-02, z_dist: 1.710
+2026-02-15 12:18:52,039 reid_baseline.train INFO: Epoch[7] Iter[1960/2235] Loss: 7.869, Acc: 0.668, AccCDN: 0.655, Lr: 3.97e-02, z_dist: 1.711
+2026-02-15 12:18:59,520 reid_baseline.train INFO: Epoch[7] Iter[1980/2235] Loss: 8.283, Acc: 0.642, AccCDN: 0.627, Lr: 3.97e-02, z_dist: 1.710
+2026-02-15 12:19:07,023 reid_baseline.train INFO: Epoch[7] Iter[2000/2235] Loss: 8.229, Acc: 0.648, AccCDN: 0.628, Lr: 3.97e-02, z_dist: 1.712
+2026-02-15 12:19:14,502 reid_baseline.train INFO: Epoch[7] Iter[2020/2235] Loss: 7.959, Acc: 0.666, AccCDN: 0.645, Lr: 3.97e-02, z_dist: 1.713
+2026-02-15 12:19:21,988 reid_baseline.train INFO: Epoch[7] Iter[2040/2235] Loss: 7.945, Acc: 0.667, AccCDN: 0.645, Lr: 3.97e-02, z_dist: 1.713
+2026-02-15 12:19:29,462 reid_baseline.train INFO: Epoch[7] Iter[2060/2235] Loss: 8.082, Acc: 0.656, AccCDN: 0.633, Lr: 3.97e-02, z_dist: 1.714
+2026-02-15 12:19:36,938 reid_baseline.train INFO: Epoch[7] Iter[2080/2235] Loss: 7.972, Acc: 0.669, AccCDN: 0.646, Lr: 3.97e-02, z_dist: 1.714
+2026-02-15 12:19:44,418 reid_baseline.train INFO: Epoch[7] Iter[2100/2235] Loss: 8.001, Acc: 0.663, AccCDN: 0.644, Lr: 3.97e-02, z_dist: 1.714
+2026-02-15 12:19:51,901 reid_baseline.train INFO: Epoch[7] Iter[2120/2235] Loss: 8.107, Acc: 0.656, AccCDN: 0.634, Lr: 3.97e-02, z_dist: 1.716
+2026-02-15 12:19:59,378 reid_baseline.train INFO: Epoch[7] Iter[2140/2235] Loss: 7.939, Acc: 0.668, AccCDN: 0.648, Lr: 3.97e-02, z_dist: 1.716
+2026-02-15 12:20:06,856 reid_baseline.train INFO: Epoch[7] Iter[2160/2235] Loss: 8.004, Acc: 0.661, AccCDN: 0.644, Lr: 3.97e-02, z_dist: 1.715
+2026-02-15 12:20:14,336 reid_baseline.train INFO: Epoch[7] Iter[2180/2235] Loss: 8.455, Acc: 0.638, AccCDN: 0.617, Lr: 3.97e-02, z_dist: 1.712
+2026-02-15 12:20:21,811 reid_baseline.train INFO: Epoch[7] Iter[2200/2235] Loss: 8.127, Acc: 0.659, AccCDN: 0.643, Lr: 3.97e-02, z_dist: 1.713
+2026-02-15 12:20:29,300 reid_baseline.train INFO: Epoch[7] Iter[2220/2235] Loss: 8.139, Acc: 0.657, AccCDN: 0.643, Lr: 3.97e-02, z_dist: 1.714
+2026-02-15 12:20:34,992 reid_baseline.train INFO: Epoch 7 done. Time per batch: 820.902[s]
+2026-02-15 12:20:43,590 reid_baseline.train INFO: Epoch[8] Iter[20/2235] Loss: 5.903, Acc: 0.921, AccCDN: 0.887, Lr: 3.97e-02, z_dist: 1.715
+2026-02-15 12:20:51,082 reid_baseline.train INFO: Epoch[8] Iter[40/2235] Loss: 6.160, Acc: 0.919, AccCDN: 0.872, Lr: 3.97e-02, z_dist: 1.715
+2026-02-15 12:20:58,566 reid_baseline.train INFO: Epoch[8] Iter[60/2235] Loss: 6.523, Acc: 0.903, AccCDN: 0.849, Lr: 3.97e-02, z_dist: 1.715
+2026-02-15 12:21:06,105 reid_baseline.train INFO: Epoch[8] Iter[80/2235] Loss: 6.813, Acc: 0.892, AccCDN: 0.829, Lr: 3.97e-02, z_dist: 1.715
+2026-02-15 12:21:13,596 reid_baseline.train INFO: Epoch[8] Iter[100/2235] Loss: 6.785, Acc: 0.895, AccCDN: 0.827, Lr: 3.97e-02, z_dist: 1.715
+2026-02-15 12:21:21,097 reid_baseline.train INFO: Epoch[8] Iter[120/2235] Loss: 7.033, Acc: 0.856, AccCDN: 0.799, Lr: 3.97e-02, z_dist: 1.716
+2026-02-15 12:21:28,585 reid_baseline.train INFO: Epoch[8] Iter[140/2235] Loss: 7.199, Acc: 0.841, AccCDN: 0.779, Lr: 3.97e-02, z_dist: 1.718
+2026-02-15 12:21:36,073 reid_baseline.train INFO: Epoch[8] Iter[160/2235] Loss: 7.160, Acc: 0.845, AccCDN: 0.769, Lr: 3.97e-02, z_dist: 1.718
+2026-02-15 12:21:43,572 reid_baseline.train INFO: Epoch[8] Iter[180/2235] Loss: 7.218, Acc: 0.841, AccCDN: 0.762, Lr: 3.97e-02, z_dist: 1.719
+2026-02-15 12:21:51,069 reid_baseline.train INFO: Epoch[8] Iter[200/2235] Loss: 7.642, Acc: 0.822, AccCDN: 0.730, Lr: 3.97e-02, z_dist: 1.716
+2026-02-15 12:21:58,556 reid_baseline.train INFO: Epoch[8] Iter[220/2235] Loss: 7.325, Acc: 0.834, AccCDN: 0.749, Lr: 3.97e-02, z_dist: 1.717
+2026-02-15 12:22:06,045 reid_baseline.train INFO: Epoch[8] Iter[240/2235] Loss: 7.288, Acc: 0.832, AccCDN: 0.739, Lr: 3.97e-02, z_dist: 1.717
+2026-02-15 12:22:13,538 reid_baseline.train INFO: Epoch[8] Iter[260/2235] Loss: 7.341, Acc: 0.815, AccCDN: 0.724, Lr: 3.97e-02, z_dist: 1.718
+2026-02-15 12:22:21,047 reid_baseline.train INFO: Epoch[8] Iter[280/2235] Loss: 7.202, Acc: 0.820, AccCDN: 0.730, Lr: 3.97e-02, z_dist: 1.718
+2026-02-15 12:22:28,540 reid_baseline.train INFO: Epoch[8] Iter[300/2235] Loss: 7.662, Acc: 0.787, AccCDN: 0.699, Lr: 3.97e-02, z_dist: 1.717
+2026-02-15 12:22:36,033 reid_baseline.train INFO: Epoch[8] Iter[320/2235] Loss: 7.620, Acc: 0.789, AccCDN: 0.696, Lr: 3.97e-02, z_dist: 1.718
+2026-02-15 12:22:43,532 reid_baseline.train INFO: Epoch[8] Iter[340/2235] Loss: 7.409, Acc: 0.796, AccCDN: 0.704, Lr: 3.97e-02, z_dist: 1.720
+2026-02-15 12:22:51,024 reid_baseline.train INFO: Epoch[8] Iter[360/2235] Loss: 7.394, Acc: 0.805, AccCDN: 0.705, Lr: 3.97e-02, z_dist: 1.717
+2026-02-15 12:22:58,512 reid_baseline.train INFO: Epoch[8] Iter[380/2235] Loss: 7.427, Acc: 0.805, AccCDN: 0.709, Lr: 3.97e-02, z_dist: 1.717
+2026-02-15 12:23:06,034 reid_baseline.train INFO: Epoch[8] Iter[400/2235] Loss: 7.560, Acc: 0.798, AccCDN: 0.698, Lr: 3.97e-02, z_dist: 1.714
+2026-02-15 12:23:13,523 reid_baseline.train INFO: Epoch[8] Iter[420/2235] Loss: 7.456, Acc: 0.798, AccCDN: 0.697, Lr: 3.97e-02, z_dist: 1.714
+2026-02-15 12:23:21,011 reid_baseline.train INFO: Epoch[8] Iter[440/2235] Loss: 7.472, Acc: 0.791, AccCDN: 0.689, Lr: 3.97e-02, z_dist: 1.717
+2026-02-15 12:23:28,490 reid_baseline.train INFO: Epoch[8] Iter[460/2235] Loss: 7.583, Acc: 0.783, AccCDN: 0.684, Lr: 3.97e-02, z_dist: 1.715
+2026-02-15 12:23:35,975 reid_baseline.train INFO: Epoch[8] Iter[480/2235] Loss: 7.527, Acc: 0.787, AccCDN: 0.683, Lr: 3.97e-02, z_dist: 1.718
+2026-02-15 12:23:43,466 reid_baseline.train INFO: Epoch[8] Iter[500/2235] Loss: 7.507, Acc: 0.788, AccCDN: 0.683, Lr: 3.97e-02, z_dist: 1.720
+2026-02-15 12:23:50,945 reid_baseline.train INFO: Epoch[8] Iter[520/2235] Loss: 7.347, Acc: 0.785, AccCDN: 0.695, Lr: 3.97e-02, z_dist: 1.719
+2026-02-15 12:23:58,420 reid_baseline.train INFO: Epoch[8] Iter[540/2235] Loss: 7.389, Acc: 0.780, AccCDN: 0.686, Lr: 3.97e-02, z_dist: 1.719
+2026-02-15 12:24:05,902 reid_baseline.train INFO: Epoch[8] Iter[560/2235] Loss: 7.471, Acc: 0.777, AccCDN: 0.680, Lr: 3.97e-02, z_dist: 1.719
+2026-02-15 12:24:13,380 reid_baseline.train INFO: Epoch[8] Iter[580/2235] Loss: 7.345, Acc: 0.778, AccCDN: 0.688, Lr: 3.97e-02, z_dist: 1.720
+2026-02-15 12:24:20,891 reid_baseline.train INFO: Epoch[8] Iter[600/2235] Loss: 8.101, Acc: 0.738, AccCDN: 0.646, Lr: 3.97e-02, z_dist: 1.721
+2026-02-15 12:24:28,379 reid_baseline.train INFO: Epoch[8] Iter[620/2235] Loss: 7.967, Acc: 0.739, AccCDN: 0.647, Lr: 3.97e-02, z_dist: 1.721
+2026-02-15 12:24:35,869 reid_baseline.train INFO: Epoch[8] Iter[640/2235] Loss: 7.656, Acc: 0.755, AccCDN: 0.663, Lr: 3.97e-02, z_dist: 1.719
+2026-02-15 12:24:43,351 reid_baseline.train INFO: Epoch[8] Iter[660/2235] Loss: 7.596, Acc: 0.758, AccCDN: 0.662, Lr: 3.97e-02, z_dist: 1.720
+2026-02-15 12:24:50,837 reid_baseline.train INFO: Epoch[8] Iter[680/2235] Loss: 7.618, Acc: 0.749, AccCDN: 0.661, Lr: 3.97e-02, z_dist: 1.720
+2026-02-15 12:24:58,323 reid_baseline.train INFO: Epoch[8] Iter[700/2235] Loss: 7.409, Acc: 0.766, AccCDN: 0.683, Lr: 3.97e-02, z_dist: 1.720
+2026-02-15 12:25:05,836 reid_baseline.train INFO: Epoch[8] Iter[720/2235] Loss: 7.459, Acc: 0.755, AccCDN: 0.675, Lr: 3.97e-02, z_dist: 1.722
+2026-02-15 12:25:13,335 reid_baseline.train INFO: Epoch[8] Iter[740/2235] Loss: 7.569, Acc: 0.745, AccCDN: 0.664, Lr: 3.97e-02, z_dist: 1.723
+2026-02-15 12:25:20,822 reid_baseline.train INFO: Epoch[8] Iter[760/2235] Loss: 7.417, Acc: 0.758, AccCDN: 0.674, Lr: 3.97e-02, z_dist: 1.721
+2026-02-15 12:25:28,308 reid_baseline.train INFO: Epoch[8] Iter[780/2235] Loss: 7.470, Acc: 0.756, AccCDN: 0.663, Lr: 3.97e-02, z_dist: 1.720
+2026-02-15 12:25:35,796 reid_baseline.train INFO: Epoch[8] Iter[800/2235] Loss: 7.820, Acc: 0.729, AccCDN: 0.646, Lr: 3.97e-02, z_dist: 1.714
+2026-02-15 12:25:43,290 reid_baseline.train INFO: Epoch[8] Iter[820/2235] Loss: 7.561, Acc: 0.737, AccCDN: 0.665, Lr: 3.97e-02, z_dist: 1.717
+2026-02-15 12:25:50,798 reid_baseline.train INFO: Epoch[8] Iter[840/2235] Loss: 7.529, Acc: 0.746, AccCDN: 0.667, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:25:58,288 reid_baseline.train INFO: Epoch[8] Iter[860/2235] Loss: 7.582, Acc: 0.740, AccCDN: 0.662, Lr: 3.96e-02, z_dist: 1.721
+2026-02-15 12:26:05,771 reid_baseline.train INFO: Epoch[8] Iter[880/2235] Loss: 7.413, Acc: 0.757, AccCDN: 0.675, Lr: 3.96e-02, z_dist: 1.722
+2026-02-15 12:26:13,260 reid_baseline.train INFO: Epoch[8] Iter[900/2235] Loss: 7.541, Acc: 0.748, AccCDN: 0.663, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:26:20,742 reid_baseline.train INFO: Epoch[8] Iter[920/2235] Loss: 7.606, Acc: 0.739, AccCDN: 0.654, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:26:28,227 reid_baseline.train INFO: Epoch[8] Iter[940/2235] Loss: 7.408, Acc: 0.746, AccCDN: 0.668, Lr: 3.96e-02, z_dist: 1.722
+2026-02-15 12:26:35,710 reid_baseline.train INFO: Epoch[8] Iter[960/2235] Loss: 7.526, Acc: 0.730, AccCDN: 0.659, Lr: 3.96e-02, z_dist: 1.723
+2026-02-15 12:26:43,207 reid_baseline.train INFO: Epoch[8] Iter[980/2235] Loss: 7.624, Acc: 0.731, AccCDN: 0.651, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:26:50,695 reid_baseline.train INFO: Epoch[8] Iter[1000/2235] Loss: 7.715, Acc: 0.723, AccCDN: 0.653, Lr: 3.96e-02, z_dist: 1.718
+2026-02-15 12:26:58,173 reid_baseline.train INFO: Epoch[8] Iter[1020/2235] Loss: 7.668, Acc: 0.719, AccCDN: 0.653, Lr: 3.96e-02, z_dist: 1.721
+2026-02-15 12:27:05,682 reid_baseline.train INFO: Epoch[8] Iter[1040/2235] Loss: 7.775, Acc: 0.718, AccCDN: 0.647, Lr: 3.96e-02, z_dist: 1.723
+2026-02-15 12:27:13,161 reid_baseline.train INFO: Epoch[8] Iter[1060/2235] Loss: 7.567, Acc: 0.724, AccCDN: 0.658, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:27:20,638 reid_baseline.train INFO: Epoch[8] Iter[1080/2235] Loss: 7.645, Acc: 0.714, AccCDN: 0.648, Lr: 3.96e-02, z_dist: 1.718
+2026-02-15 12:27:28,129 reid_baseline.train INFO: Epoch[8] Iter[1100/2235] Loss: 7.690, Acc: 0.715, AccCDN: 0.648, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:27:35,610 reid_baseline.train INFO: Epoch[8] Iter[1120/2235] Loss: 7.520, Acc: 0.730, AccCDN: 0.661, Lr: 3.96e-02, z_dist: 1.722
+2026-02-15 12:27:43,115 reid_baseline.train INFO: Epoch[8] Iter[1140/2235] Loss: 7.568, Acc: 0.728, AccCDN: 0.656, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:27:50,607 reid_baseline.train INFO: Epoch[8] Iter[1160/2235] Loss: 7.698, Acc: 0.716, AccCDN: 0.644, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:27:58,094 reid_baseline.train INFO: Epoch[8] Iter[1180/2235] Loss: 7.585, Acc: 0.719, AccCDN: 0.657, Lr: 3.96e-02, z_dist: 1.721
+2026-02-15 12:28:05,584 reid_baseline.train INFO: Epoch[8] Iter[1200/2235] Loss: 7.919, Acc: 0.706, AccCDN: 0.638, Lr: 3.96e-02, z_dist: 1.708
+2026-02-15 12:28:13,073 reid_baseline.train INFO: Epoch[8] Iter[1220/2235] Loss: 7.912, Acc: 0.701, AccCDN: 0.635, Lr: 3.96e-02, z_dist: 1.712
+2026-02-15 12:28:20,556 reid_baseline.train INFO: Epoch[8] Iter[1240/2235] Loss: 7.651, Acc: 0.713, AccCDN: 0.653, Lr: 3.96e-02, z_dist: 1.714
+2026-02-15 12:28:28,043 reid_baseline.train INFO: Epoch[8] Iter[1260/2235] Loss: 7.672, Acc: 0.708, AccCDN: 0.651, Lr: 3.96e-02, z_dist: 1.716
+2026-02-15 12:28:35,534 reid_baseline.train INFO: Epoch[8] Iter[1280/2235] Loss: 7.800, Acc: 0.697, AccCDN: 0.645, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:28:43,023 reid_baseline.train INFO: Epoch[8] Iter[1300/2235] Loss: 7.635, Acc: 0.708, AccCDN: 0.655, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:28:50,513 reid_baseline.train INFO: Epoch[8] Iter[1320/2235] Loss: 7.657, Acc: 0.710, AccCDN: 0.652, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:28:57,997 reid_baseline.train INFO: Epoch[8] Iter[1340/2235] Loss: 7.821, Acc: 0.699, AccCDN: 0.639, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:29:05,492 reid_baseline.train INFO: Epoch[8] Iter[1360/2235] Loss: 7.615, Acc: 0.719, AccCDN: 0.653, Lr: 3.96e-02, z_dist: 1.716
+2026-02-15 12:29:12,982 reid_baseline.train INFO: Epoch[8] Iter[1380/2235] Loss: 7.679, Acc: 0.707, AccCDN: 0.644, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:29:20,469 reid_baseline.train INFO: Epoch[8] Iter[1400/2235] Loss: 8.046, Acc: 0.685, AccCDN: 0.630, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:29:27,947 reid_baseline.train INFO: Epoch[8] Iter[1420/2235] Loss: 7.729, Acc: 0.706, AccCDN: 0.652, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:29:35,445 reid_baseline.train INFO: Epoch[8] Iter[1440/2235] Loss: 7.741, Acc: 0.703, AccCDN: 0.650, Lr: 3.96e-02, z_dist: 1.721
+2026-02-15 12:29:42,946 reid_baseline.train INFO: Epoch[8] Iter[1460/2235] Loss: 7.842, Acc: 0.696, AccCDN: 0.641, Lr: 3.96e-02, z_dist: 1.721
+2026-02-15 12:29:50,463 reid_baseline.train INFO: Epoch[8] Iter[1480/2235] Loss: 7.727, Acc: 0.705, AccCDN: 0.647, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:29:57,955 reid_baseline.train INFO: Epoch[8] Iter[1500/2235] Loss: 8.036, Acc: 0.685, AccCDN: 0.629, Lr: 3.96e-02, z_dist: 1.722
+2026-02-15 12:30:05,436 reid_baseline.train INFO: Epoch[8] Iter[1520/2235] Loss: 8.034, Acc: 0.684, AccCDN: 0.629, Lr: 3.96e-02, z_dist: 1.723
+2026-02-15 12:30:12,923 reid_baseline.train INFO: Epoch[8] Iter[1540/2235] Loss: 7.766, Acc: 0.700, AccCDN: 0.648, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:30:20,406 reid_baseline.train INFO: Epoch[8] Iter[1560/2235] Loss: 7.825, Acc: 0.690, AccCDN: 0.643, Lr: 3.96e-02, z_dist: 1.723
+2026-02-15 12:30:27,884 reid_baseline.train INFO: Epoch[8] Iter[1580/2235] Loss: 7.926, Acc: 0.683, AccCDN: 0.638, Lr: 3.96e-02, z_dist: 1.724
+2026-02-15 12:30:35,374 reid_baseline.train INFO: Epoch[8] Iter[1600/2235] Loss: 7.924, Acc: 0.682, AccCDN: 0.641, Lr: 3.96e-02, z_dist: 1.714
+2026-02-15 12:30:42,884 reid_baseline.train INFO: Epoch[8] Iter[1620/2235] Loss: 7.843, Acc: 0.692, AccCDN: 0.642, Lr: 3.96e-02, z_dist: 1.713
+2026-02-15 12:30:50,371 reid_baseline.train INFO: Epoch[8] Iter[1640/2235] Loss: 8.257, Acc: 0.669, AccCDN: 0.623, Lr: 3.96e-02, z_dist: 1.712
+2026-02-15 12:30:57,851 reid_baseline.train INFO: Epoch[8] Iter[1660/2235] Loss: 7.963, Acc: 0.685, AccCDN: 0.640, Lr: 3.96e-02, z_dist: 1.715
+2026-02-15 12:31:05,385 reid_baseline.train INFO: Epoch[8] Iter[1680/2235] Loss: 7.936, Acc: 0.687, AccCDN: 0.641, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:31:12,895 reid_baseline.train INFO: Epoch[8] Iter[1700/2235] Loss: 7.957, Acc: 0.687, AccCDN: 0.641, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:31:20,380 reid_baseline.train INFO: Epoch[8] Iter[1720/2235] Loss: 7.767, Acc: 0.691, AccCDN: 0.654, Lr: 3.96e-02, z_dist: 1.718
+2026-02-15 12:31:27,864 reid_baseline.train INFO: Epoch[8] Iter[1740/2235] Loss: 7.796, Acc: 0.687, AccCDN: 0.649, Lr: 3.96e-02, z_dist: 1.718
+2026-02-15 12:31:35,359 reid_baseline.train INFO: Epoch[8] Iter[1760/2235] Loss: 7.903, Acc: 0.679, AccCDN: 0.642, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:31:42,855 reid_baseline.train INFO: Epoch[8] Iter[1780/2235] Loss: 8.158, Acc: 0.669, AccCDN: 0.635, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:31:50,338 reid_baseline.train INFO: Epoch[8] Iter[1800/2235] Loss: 8.320, Acc: 0.652, AccCDN: 0.621, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:31:57,826 reid_baseline.train INFO: Epoch[8] Iter[1820/2235] Loss: 8.235, Acc: 0.653, AccCDN: 0.623, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:32:05,310 reid_baseline.train INFO: Epoch[8] Iter[1840/2235] Loss: 7.925, Acc: 0.678, AccCDN: 0.641, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:32:12,816 reid_baseline.train INFO: Epoch[8] Iter[1860/2235] Loss: 7.931, Acc: 0.677, AccCDN: 0.640, Lr: 3.96e-02, z_dist: 1.722
+2026-02-15 12:32:20,301 reid_baseline.train INFO: Epoch[8] Iter[1880/2235] Loss: 7.980, Acc: 0.671, AccCDN: 0.636, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:32:27,782 reid_baseline.train INFO: Epoch[8] Iter[1900/2235] Loss: 7.785, Acc: 0.682, AccCDN: 0.649, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:32:35,265 reid_baseline.train INFO: Epoch[8] Iter[1920/2235] Loss: 7.819, Acc: 0.681, AccCDN: 0.647, Lr: 3.96e-02, z_dist: 1.716
+2026-02-15 12:32:42,759 reid_baseline.train INFO: Epoch[8] Iter[1940/2235] Loss: 7.944, Acc: 0.674, AccCDN: 0.638, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:32:50,242 reid_baseline.train INFO: Epoch[8] Iter[1960/2235] Loss: 7.802, Acc: 0.685, AccCDN: 0.649, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:32:57,728 reid_baseline.train INFO: Epoch[8] Iter[1980/2235] Loss: 8.245, Acc: 0.659, AccCDN: 0.626, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:33:05,238 reid_baseline.train INFO: Epoch[8] Iter[2000/2235] Loss: 8.191, Acc: 0.659, AccCDN: 0.627, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:33:12,732 reid_baseline.train INFO: Epoch[8] Iter[2020/2235] Loss: 7.902, Acc: 0.676, AccCDN: 0.646, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:33:20,218 reid_baseline.train INFO: Epoch[8] Iter[2040/2235] Loss: 7.907, Acc: 0.675, AccCDN: 0.642, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:33:27,696 reid_baseline.train INFO: Epoch[8] Iter[2060/2235] Loss: 7.990, Acc: 0.666, AccCDN: 0.634, Lr: 3.96e-02, z_dist: 1.723
+2026-02-15 12:33:35,186 reid_baseline.train INFO: Epoch[8] Iter[2080/2235] Loss: 7.899, Acc: 0.677, AccCDN: 0.645, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:33:42,714 reid_baseline.train INFO: Epoch[8] Iter[2100/2235] Loss: 7.941, Acc: 0.672, AccCDN: 0.640, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:33:50,250 reid_baseline.train INFO: Epoch[8] Iter[2120/2235] Loss: 8.064, Acc: 0.664, AccCDN: 0.634, Lr: 3.96e-02, z_dist: 1.721
+2026-02-15 12:33:57,757 reid_baseline.train INFO: Epoch[8] Iter[2140/2235] Loss: 7.848, Acc: 0.679, AccCDN: 0.648, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:34:05,256 reid_baseline.train INFO: Epoch[8] Iter[2160/2235] Loss: 7.950, Acc: 0.668, AccCDN: 0.640, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:34:12,742 reid_baseline.train INFO: Epoch[8] Iter[2180/2235] Loss: 8.392, Acc: 0.644, AccCDN: 0.617, Lr: 3.96e-02, z_dist: 1.713
+2026-02-15 12:34:20,228 reid_baseline.train INFO: Epoch[8] Iter[2200/2235] Loss: 8.050, Acc: 0.665, AccCDN: 0.639, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:34:27,718 reid_baseline.train INFO: Epoch[8] Iter[2220/2235] Loss: 8.029, Acc: 0.666, AccCDN: 0.636, Lr: 3.96e-02, z_dist: 1.725
+2026-02-15 12:34:33,404 reid_baseline.train INFO: Epoch 8 done. Time per batch: 821.902[s]
+2026-02-15 12:34:42,134 reid_baseline.train INFO: Epoch[9] Iter[20/2235] Loss: 5.457, Acc: 0.935, AccCDN: 0.902, Lr: 3.96e-02, z_dist: 1.722
+2026-02-15 12:34:49,630 reid_baseline.train INFO: Epoch[9] Iter[40/2235] Loss: 5.835, Acc: 0.933, AccCDN: 0.887, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:34:57,111 reid_baseline.train INFO: Epoch[9] Iter[60/2235] Loss: 6.255, Acc: 0.918, AccCDN: 0.862, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:35:04,643 reid_baseline.train INFO: Epoch[9] Iter[80/2235] Loss: 6.557, Acc: 0.912, AccCDN: 0.830, Lr: 3.96e-02, z_dist: 1.714
+2026-02-15 12:35:12,139 reid_baseline.train INFO: Epoch[9] Iter[100/2235] Loss: 6.612, Acc: 0.903, AccCDN: 0.816, Lr: 3.96e-02, z_dist: 1.718
+2026-02-15 12:35:19,635 reid_baseline.train INFO: Epoch[9] Iter[120/2235] Loss: 6.805, Acc: 0.896, AccCDN: 0.794, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:35:27,126 reid_baseline.train INFO: Epoch[9] Iter[140/2235] Loss: 7.005, Acc: 0.879, AccCDN: 0.769, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:35:34,614 reid_baseline.train INFO: Epoch[9] Iter[160/2235] Loss: 6.985, Acc: 0.864, AccCDN: 0.761, Lr: 3.96e-02, z_dist: 1.726
+2026-02-15 12:35:42,101 reid_baseline.train INFO: Epoch[9] Iter[180/2235] Loss: 7.095, Acc: 0.848, AccCDN: 0.744, Lr: 3.96e-02, z_dist: 1.713
+2026-02-15 12:35:49,584 reid_baseline.train INFO: Epoch[9] Iter[200/2235] Loss: 7.547, Acc: 0.819, AccCDN: 0.710, Lr: 3.96e-02, z_dist: 1.707
+2026-02-15 12:35:57,067 reid_baseline.train INFO: Epoch[9] Iter[220/2235] Loss: 7.278, Acc: 0.829, AccCDN: 0.724, Lr: 3.96e-02, z_dist: 1.714
+2026-02-15 12:36:04,561 reid_baseline.train INFO: Epoch[9] Iter[240/2235] Loss: 7.260, Acc: 0.822, AccCDN: 0.720, Lr: 3.96e-02, z_dist: 1.714
+2026-02-15 12:36:12,047 reid_baseline.train INFO: Epoch[9] Iter[260/2235] Loss: 7.282, Acc: 0.828, AccCDN: 0.715, Lr: 3.96e-02, z_dist: 1.715
+2026-02-15 12:36:19,537 reid_baseline.train INFO: Epoch[9] Iter[280/2235] Loss: 7.157, Acc: 0.827, AccCDN: 0.715, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:36:27,028 reid_baseline.train INFO: Epoch[9] Iter[300/2235] Loss: 7.249, Acc: 0.822, AccCDN: 0.706, Lr: 3.96e-02, z_dist: 1.716
+2026-02-15 12:36:34,523 reid_baseline.train INFO: Epoch[9] Iter[320/2235] Loss: 7.266, Acc: 0.833, AccCDN: 0.710, Lr: 3.96e-02, z_dist: 1.721
+2026-02-15 12:36:42,015 reid_baseline.train INFO: Epoch[9] Iter[340/2235] Loss: 7.128, Acc: 0.823, AccCDN: 0.716, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:36:49,502 reid_baseline.train INFO: Epoch[9] Iter[360/2235] Loss: 7.286, Acc: 0.810, AccCDN: 0.703, Lr: 3.96e-02, z_dist: 1.718
+2026-02-15 12:36:56,989 reid_baseline.train INFO: Epoch[9] Iter[380/2235] Loss: 7.375, Acc: 0.797, AccCDN: 0.691, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:37:04,513 reid_baseline.train INFO: Epoch[9] Iter[400/2235] Loss: 7.579, Acc: 0.784, AccCDN: 0.681, Lr: 3.96e-02, z_dist: 1.702
+2026-02-15 12:37:12,010 reid_baseline.train INFO: Epoch[9] Iter[420/2235] Loss: 7.483, Acc: 0.793, AccCDN: 0.680, Lr: 3.96e-02, z_dist: 1.706
+2026-02-15 12:37:19,506 reid_baseline.train INFO: Epoch[9] Iter[440/2235] Loss: 7.490, Acc: 0.789, AccCDN: 0.675, Lr: 3.96e-02, z_dist: 1.712
+2026-02-15 12:37:26,992 reid_baseline.train INFO: Epoch[9] Iter[460/2235] Loss: 7.319, Acc: 0.801, AccCDN: 0.680, Lr: 3.96e-02, z_dist: 1.710
+2026-02-15 12:37:34,484 reid_baseline.train INFO: Epoch[9] Iter[480/2235] Loss: 7.297, Acc: 0.803, AccCDN: 0.682, Lr: 3.96e-02, z_dist: 1.709
+2026-02-15 12:37:41,998 reid_baseline.train INFO: Epoch[9] Iter[500/2235] Loss: 7.373, Acc: 0.802, AccCDN: 0.680, Lr: 3.96e-02, z_dist: 1.710
+2026-02-15 12:37:49,488 reid_baseline.train INFO: Epoch[9] Iter[520/2235] Loss: 7.232, Acc: 0.798, AccCDN: 0.689, Lr: 3.96e-02, z_dist: 1.713
+2026-02-15 12:37:56,982 reid_baseline.train INFO: Epoch[9] Iter[540/2235] Loss: 7.277, Acc: 0.792, AccCDN: 0.687, Lr: 3.96e-02, z_dist: 1.708
+2026-02-15 12:38:04,475 reid_baseline.train INFO: Epoch[9] Iter[560/2235] Loss: 7.362, Acc: 0.783, AccCDN: 0.675, Lr: 3.96e-02, z_dist: 1.711
+2026-02-15 12:38:11,964 reid_baseline.train INFO: Epoch[9] Iter[580/2235] Loss: 7.226, Acc: 0.793, AccCDN: 0.688, Lr: 3.96e-02, z_dist: 1.712
+2026-02-15 12:38:19,453 reid_baseline.train INFO: Epoch[9] Iter[600/2235] Loss: 7.605, Acc: 0.773, AccCDN: 0.665, Lr: 3.96e-02, z_dist: 1.711
+2026-02-15 12:38:26,944 reid_baseline.train INFO: Epoch[9] Iter[620/2235] Loss: 7.538, Acc: 0.780, AccCDN: 0.663, Lr: 3.96e-02, z_dist: 1.714
+2026-02-15 12:38:34,436 reid_baseline.train INFO: Epoch[9] Iter[640/2235] Loss: 7.339, Acc: 0.782, AccCDN: 0.670, Lr: 3.96e-02, z_dist: 1.717
+2026-02-15 12:38:41,938 reid_baseline.train INFO: Epoch[9] Iter[660/2235] Loss: 7.360, Acc: 0.779, AccCDN: 0.666, Lr: 3.96e-02, z_dist: 1.715
+2026-02-15 12:38:49,429 reid_baseline.train INFO: Epoch[9] Iter[680/2235] Loss: 7.450, Acc: 0.770, AccCDN: 0.659, Lr: 3.96e-02, z_dist: 1.718
+2026-02-15 12:38:56,919 reid_baseline.train INFO: Epoch[9] Iter[700/2235] Loss: 7.299, Acc: 0.776, AccCDN: 0.669, Lr: 3.96e-02, z_dist: 1.720
+2026-02-15 12:39:04,446 reid_baseline.train INFO: Epoch[9] Iter[720/2235] Loss: 7.357, Acc: 0.773, AccCDN: 0.668, Lr: 3.96e-02, z_dist: 1.719
+2026-02-15 12:39:11,943 reid_baseline.train INFO: Epoch[9] Iter[740/2235] Loss: 7.556, Acc: 0.764, AccCDN: 0.658, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:39:19,431 reid_baseline.train INFO: Epoch[9] Iter[760/2235] Loss: 7.402, Acc: 0.769, AccCDN: 0.671, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:39:26,907 reid_baseline.train INFO: Epoch[9] Iter[780/2235] Loss: 7.455, Acc: 0.758, AccCDN: 0.667, Lr: 3.95e-02, z_dist: 1.717
+2026-02-15 12:39:34,387 reid_baseline.train INFO: Epoch[9] Iter[800/2235] Loss: 7.788, Acc: 0.740, AccCDN: 0.649, Lr: 3.95e-02, z_dist: 1.722
+2026-02-15 12:39:41,875 reid_baseline.train INFO: Epoch[9] Iter[820/2235] Loss: 7.518, Acc: 0.760, AccCDN: 0.663, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:39:49,354 reid_baseline.train INFO: Epoch[9] Iter[840/2235] Loss: 7.487, Acc: 0.758, AccCDN: 0.660, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:39:56,830 reid_baseline.train INFO: Epoch[9] Iter[860/2235] Loss: 7.533, Acc: 0.753, AccCDN: 0.657, Lr: 3.95e-02, z_dist: 1.713
+2026-02-15 12:40:04,303 reid_baseline.train INFO: Epoch[9] Iter[880/2235] Loss: 7.344, Acc: 0.766, AccCDN: 0.673, Lr: 3.95e-02, z_dist: 1.715
+2026-02-15 12:40:11,788 reid_baseline.train INFO: Epoch[9] Iter[900/2235] Loss: 7.414, Acc: 0.758, AccCDN: 0.666, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:40:19,274 reid_baseline.train INFO: Epoch[9] Iter[920/2235] Loss: 7.532, Acc: 0.733, AccCDN: 0.654, Lr: 3.95e-02, z_dist: 1.724
+2026-02-15 12:40:26,760 reid_baseline.train INFO: Epoch[9] Iter[940/2235] Loss: 7.398, Acc: 0.746, AccCDN: 0.664, Lr: 3.95e-02, z_dist: 1.717
+2026-02-15 12:40:34,261 reid_baseline.train INFO: Epoch[9] Iter[960/2235] Loss: 7.471, Acc: 0.743, AccCDN: 0.660, Lr: 3.95e-02, z_dist: 1.715
+2026-02-15 12:40:41,767 reid_baseline.train INFO: Epoch[9] Iter[980/2235] Loss: 7.578, Acc: 0.736, AccCDN: 0.653, Lr: 3.95e-02, z_dist: 1.721
+2026-02-15 12:40:49,257 reid_baseline.train INFO: Epoch[9] Iter[1000/2235] Loss: 7.673, Acc: 0.735, AccCDN: 0.653, Lr: 3.95e-02, z_dist: 1.711
+2026-02-15 12:40:56,755 reid_baseline.train INFO: Epoch[9] Iter[1020/2235] Loss: 7.623, Acc: 0.729, AccCDN: 0.650, Lr: 3.95e-02, z_dist: 1.713
+2026-02-15 12:41:04,301 reid_baseline.train INFO: Epoch[9] Iter[1040/2235] Loss: 7.660, Acc: 0.729, AccCDN: 0.647, Lr: 3.95e-02, z_dist: 1.715
+2026-02-15 12:41:11,799 reid_baseline.train INFO: Epoch[9] Iter[1060/2235] Loss: 7.479, Acc: 0.732, AccCDN: 0.656, Lr: 3.95e-02, z_dist: 1.712
+2026-02-15 12:41:19,294 reid_baseline.train INFO: Epoch[9] Iter[1080/2235] Loss: 7.538, Acc: 0.731, AccCDN: 0.651, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:41:26,787 reid_baseline.train INFO: Epoch[9] Iter[1100/2235] Loss: 7.620, Acc: 0.729, AccCDN: 0.646, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:41:34,274 reid_baseline.train INFO: Epoch[9] Iter[1120/2235] Loss: 7.441, Acc: 0.741, AccCDN: 0.660, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:41:41,775 reid_baseline.train INFO: Epoch[9] Iter[1140/2235] Loss: 7.512, Acc: 0.733, AccCDN: 0.654, Lr: 3.95e-02, z_dist: 1.720
+2026-02-15 12:41:49,260 reid_baseline.train INFO: Epoch[9] Iter[1160/2235] Loss: 7.636, Acc: 0.725, AccCDN: 0.648, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:41:56,745 reid_baseline.train INFO: Epoch[9] Iter[1180/2235] Loss: 7.563, Acc: 0.734, AccCDN: 0.659, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:42:04,236 reid_baseline.train INFO: Epoch[9] Iter[1200/2235] Loss: 7.841, Acc: 0.714, AccCDN: 0.642, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:42:11,738 reid_baseline.train INFO: Epoch[9] Iter[1220/2235] Loss: 7.815, Acc: 0.715, AccCDN: 0.640, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:42:19,231 reid_baseline.train INFO: Epoch[9] Iter[1240/2235] Loss: 7.558, Acc: 0.723, AccCDN: 0.657, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:42:26,727 reid_baseline.train INFO: Epoch[9] Iter[1260/2235] Loss: 7.606, Acc: 0.725, AccCDN: 0.651, Lr: 3.95e-02, z_dist: 1.715
+2026-02-15 12:42:34,217 reid_baseline.train INFO: Epoch[9] Iter[1280/2235] Loss: 7.683, Acc: 0.720, AccCDN: 0.645, Lr: 3.95e-02, z_dist: 1.720
+2026-02-15 12:42:41,743 reid_baseline.train INFO: Epoch[9] Iter[1300/2235] Loss: 7.504, Acc: 0.737, AccCDN: 0.658, Lr: 3.95e-02, z_dist: 1.717
+2026-02-15 12:42:49,225 reid_baseline.train INFO: Epoch[9] Iter[1320/2235] Loss: 7.543, Acc: 0.727, AccCDN: 0.652, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:42:56,708 reid_baseline.train INFO: Epoch[9] Iter[1340/2235] Loss: 7.683, Acc: 0.722, AccCDN: 0.645, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:43:04,206 reid_baseline.train INFO: Epoch[9] Iter[1360/2235] Loss: 7.525, Acc: 0.730, AccCDN: 0.657, Lr: 3.95e-02, z_dist: 1.712
+2026-02-15 12:43:11,686 reid_baseline.train INFO: Epoch[9] Iter[1380/2235] Loss: 7.627, Acc: 0.722, AccCDN: 0.649, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:43:19,164 reid_baseline.train INFO: Epoch[9] Iter[1400/2235] Loss: 7.930, Acc: 0.704, AccCDN: 0.632, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:43:26,646 reid_baseline.train INFO: Epoch[9] Iter[1420/2235] Loss: 7.683, Acc: 0.711, AccCDN: 0.648, Lr: 3.95e-02, z_dist: 1.723
+2026-02-15 12:43:34,128 reid_baseline.train INFO: Epoch[9] Iter[1440/2235] Loss: 7.696, Acc: 0.709, AccCDN: 0.646, Lr: 3.95e-02, z_dist: 1.726
+2026-02-15 12:43:41,626 reid_baseline.train INFO: Epoch[9] Iter[1460/2235] Loss: 7.751, Acc: 0.706, AccCDN: 0.645, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:43:49,096 reid_baseline.train INFO: Epoch[9] Iter[1480/2235] Loss: 7.717, Acc: 0.703, AccCDN: 0.644, Lr: 3.95e-02, z_dist: 1.723
+2026-02-15 12:43:56,580 reid_baseline.train INFO: Epoch[9] Iter[1500/2235] Loss: 7.727, Acc: 0.702, AccCDN: 0.644, Lr: 3.95e-02, z_dist: 1.720
+2026-02-15 12:44:04,062 reid_baseline.train INFO: Epoch[9] Iter[1520/2235] Loss: 7.772, Acc: 0.697, AccCDN: 0.635, Lr: 3.95e-02, z_dist: 1.721
+2026-02-15 12:44:11,538 reid_baseline.train INFO: Epoch[9] Iter[1540/2235] Loss: 7.619, Acc: 0.706, AccCDN: 0.649, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:44:19,018 reid_baseline.train INFO: Epoch[9] Iter[1560/2235] Loss: 7.666, Acc: 0.704, AccCDN: 0.643, Lr: 3.95e-02, z_dist: 1.720
+2026-02-15 12:44:26,495 reid_baseline.train INFO: Epoch[9] Iter[1580/2235] Loss: 7.786, Acc: 0.697, AccCDN: 0.638, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:44:33,970 reid_baseline.train INFO: Epoch[9] Iter[1600/2235] Loss: 7.841, Acc: 0.699, AccCDN: 0.640, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:44:41,463 reid_baseline.train INFO: Epoch[9] Iter[1620/2235] Loss: 8.181, Acc: 0.676, AccCDN: 0.622, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:44:48,947 reid_baseline.train INFO: Epoch[9] Iter[1640/2235] Loss: 8.091, Acc: 0.679, AccCDN: 0.624, Lr: 3.95e-02, z_dist: 1.721
+2026-02-15 12:44:56,418 reid_baseline.train INFO: Epoch[9] Iter[1660/2235] Loss: 7.781, Acc: 0.700, AccCDN: 0.644, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:45:03,922 reid_baseline.train INFO: Epoch[9] Iter[1680/2235] Loss: 7.798, Acc: 0.690, AccCDN: 0.642, Lr: 3.95e-02, z_dist: 1.704
+2026-02-15 12:45:11,412 reid_baseline.train INFO: Epoch[9] Iter[1700/2235] Loss: 7.848, Acc: 0.687, AccCDN: 0.638, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:45:18,894 reid_baseline.train INFO: Epoch[9] Iter[1720/2235] Loss: 7.725, Acc: 0.695, AccCDN: 0.648, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:45:26,371 reid_baseline.train INFO: Epoch[9] Iter[1740/2235] Loss: 7.773, Acc: 0.696, AccCDN: 0.641, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:45:33,845 reid_baseline.train INFO: Epoch[9] Iter[1760/2235] Loss: 7.835, Acc: 0.689, AccCDN: 0.636, Lr: 3.95e-02, z_dist: 1.714
+2026-02-15 12:45:41,341 reid_baseline.train INFO: Epoch[9] Iter[1780/2235] Loss: 8.123, Acc: 0.674, AccCDN: 0.620, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:45:48,827 reid_baseline.train INFO: Epoch[9] Iter[1800/2235] Loss: 8.026, Acc: 0.675, AccCDN: 0.624, Lr: 3.95e-02, z_dist: 1.724
+2026-02-15 12:45:56,304 reid_baseline.train INFO: Epoch[9] Iter[1820/2235] Loss: 7.983, Acc: 0.681, AccCDN: 0.630, Lr: 3.95e-02, z_dist: 1.717
+2026-02-15 12:46:03,787 reid_baseline.train INFO: Epoch[9] Iter[1840/2235] Loss: 7.731, Acc: 0.694, AccCDN: 0.649, Lr: 3.95e-02, z_dist: 1.711
+2026-02-15 12:46:11,276 reid_baseline.train INFO: Epoch[9] Iter[1860/2235] Loss: 7.757, Acc: 0.690, AccCDN: 0.646, Lr: 3.95e-02, z_dist: 1.714
+2026-02-15 12:46:18,767 reid_baseline.train INFO: Epoch[9] Iter[1880/2235] Loss: 7.824, Acc: 0.689, AccCDN: 0.641, Lr: 3.95e-02, z_dist: 1.715
+2026-02-15 12:46:26,242 reid_baseline.train INFO: Epoch[9] Iter[1900/2235] Loss: 7.618, Acc: 0.697, AccCDN: 0.656, Lr: 3.95e-02, z_dist: 1.714
+2026-02-15 12:46:33,711 reid_baseline.train INFO: Epoch[9] Iter[1920/2235] Loss: 7.837, Acc: 0.684, AccCDN: 0.637, Lr: 3.95e-02, z_dist: 1.713
+2026-02-15 12:46:41,207 reid_baseline.train INFO: Epoch[9] Iter[1940/2235] Loss: 7.935, Acc: 0.676, AccCDN: 0.632, Lr: 3.95e-02, z_dist: 1.715
+2026-02-15 12:46:48,679 reid_baseline.train INFO: Epoch[9] Iter[1960/2235] Loss: 7.784, Acc: 0.691, AccCDN: 0.644, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:46:56,164 reid_baseline.train INFO: Epoch[9] Iter[1980/2235] Loss: 8.213, Acc: 0.662, AccCDN: 0.622, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:47:03,676 reid_baseline.train INFO: Epoch[9] Iter[2000/2235] Loss: 8.163, Acc: 0.661, AccCDN: 0.625, Lr: 3.95e-02, z_dist: 1.720
+2026-02-15 12:47:11,162 reid_baseline.train INFO: Epoch[9] Iter[2020/2235] Loss: 7.880, Acc: 0.679, AccCDN: 0.643, Lr: 3.95e-02, z_dist: 1.709
+2026-02-15 12:47:18,653 reid_baseline.train INFO: Epoch[9] Iter[2040/2235] Loss: 7.853, Acc: 0.677, AccCDN: 0.641, Lr: 3.95e-02, z_dist: 1.713
+2026-02-15 12:47:26,155 reid_baseline.train INFO: Epoch[9] Iter[2060/2235] Loss: 7.896, Acc: 0.673, AccCDN: 0.636, Lr: 3.95e-02, z_dist: 1.717
+2026-02-15 12:47:33,638 reid_baseline.train INFO: Epoch[9] Iter[2080/2235] Loss: 7.750, Acc: 0.686, AccCDN: 0.648, Lr: 3.95e-02, z_dist: 1.719
+2026-02-15 12:47:41,126 reid_baseline.train INFO: Epoch[9] Iter[2100/2235] Loss: 7.824, Acc: 0.678, AccCDN: 0.641, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:47:48,628 reid_baseline.train INFO: Epoch[9] Iter[2120/2235] Loss: 7.943, Acc: 0.668, AccCDN: 0.634, Lr: 3.95e-02, z_dist: 1.713
+2026-02-15 12:47:56,106 reid_baseline.train INFO: Epoch[9] Iter[2140/2235] Loss: 7.801, Acc: 0.678, AccCDN: 0.645, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:48:03,597 reid_baseline.train INFO: Epoch[9] Iter[2160/2235] Loss: 7.855, Acc: 0.667, AccCDN: 0.640, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:48:11,099 reid_baseline.train INFO: Epoch[9] Iter[2180/2235] Loss: 8.321, Acc: 0.647, AccCDN: 0.619, Lr: 3.95e-02, z_dist: 1.705
+2026-02-15 12:48:18,586 reid_baseline.train INFO: Epoch[9] Iter[2200/2235] Loss: 8.046, Acc: 0.666, AccCDN: 0.641, Lr: 3.95e-02, z_dist: 1.702
+2026-02-15 12:48:26,065 reid_baseline.train INFO: Epoch[9] Iter[2220/2235] Loss: 8.045, Acc: 0.665, AccCDN: 0.638, Lr: 3.95e-02, z_dist: 1.709
+2026-02-15 12:48:31,745 reid_baseline.train INFO: Epoch 9 done. Time per batch: 822.187[s]
+2026-02-15 12:48:40,280 reid_baseline.train INFO: Epoch[10] Iter[20/2235] Loss: 5.145, Acc: 0.944, AccCDN: 0.943, Lr: 3.95e-02, z_dist: 1.709
+2026-02-15 12:48:47,781 reid_baseline.train INFO: Epoch[10] Iter[40/2235] Loss: 5.622, Acc: 0.934, AccCDN: 0.912, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:48:55,271 reid_baseline.train INFO: Epoch[10] Iter[60/2235] Loss: 6.082, Acc: 0.927, AccCDN: 0.878, Lr: 3.95e-02, z_dist: 1.714
+2026-02-15 12:49:02,774 reid_baseline.train INFO: Epoch[10] Iter[80/2235] Loss: 6.494, Acc: 0.915, AccCDN: 0.834, Lr: 3.95e-02, z_dist: 1.714
+2026-02-15 12:49:10,266 reid_baseline.train INFO: Epoch[10] Iter[100/2235] Loss: 6.580, Acc: 0.904, AccCDN: 0.810, Lr: 3.95e-02, z_dist: 1.712
+2026-02-15 12:49:17,747 reid_baseline.train INFO: Epoch[10] Iter[120/2235] Loss: 6.745, Acc: 0.900, AccCDN: 0.795, Lr: 3.95e-02, z_dist: 1.712
+2026-02-15 12:49:25,230 reid_baseline.train INFO: Epoch[10] Iter[140/2235] Loss: 6.959, Acc: 0.882, AccCDN: 0.765, Lr: 3.95e-02, z_dist: 1.711
+2026-02-15 12:49:32,720 reid_baseline.train INFO: Epoch[10] Iter[160/2235] Loss: 6.949, Acc: 0.879, AccCDN: 0.749, Lr: 3.95e-02, z_dist: 1.714
+2026-02-15 12:49:40,198 reid_baseline.train INFO: Epoch[10] Iter[180/2235] Loss: 7.046, Acc: 0.866, AccCDN: 0.735, Lr: 3.95e-02, z_dist: 1.723
+2026-02-15 12:49:47,695 reid_baseline.train INFO: Epoch[10] Iter[200/2235] Loss: 7.479, Acc: 0.844, AccCDN: 0.712, Lr: 3.95e-02, z_dist: 1.701
+2026-02-15 12:49:55,185 reid_baseline.train INFO: Epoch[10] Iter[220/2235] Loss: 7.193, Acc: 0.852, AccCDN: 0.724, Lr: 3.95e-02, z_dist: 1.711
+2026-02-15 12:50:02,680 reid_baseline.train INFO: Epoch[10] Iter[240/2235] Loss: 7.182, Acc: 0.844, AccCDN: 0.709, Lr: 3.95e-02, z_dist: 1.713
+2026-02-15 12:50:10,175 reid_baseline.train INFO: Epoch[10] Iter[260/2235] Loss: 7.208, Acc: 0.835, AccCDN: 0.708, Lr: 3.95e-02, z_dist: 1.716
+2026-02-15 12:50:17,666 reid_baseline.train INFO: Epoch[10] Iter[280/2235] Loss: 7.046, Acc: 0.840, AccCDN: 0.714, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:50:25,162 reid_baseline.train INFO: Epoch[10] Iter[300/2235] Loss: 7.156, Acc: 0.829, AccCDN: 0.704, Lr: 3.95e-02, z_dist: 1.718
+2026-02-15 12:50:32,659 reid_baseline.train INFO: Epoch[10] Iter[320/2235] Loss: 7.245, Acc: 0.831, AccCDN: 0.697, Lr: 3.95e-02, z_dist: 1.725
+2026-02-15 12:50:40,150 reid_baseline.train INFO: Epoch[10] Iter[340/2235] Loss: 7.063, Acc: 0.836, AccCDN: 0.710, Lr: 3.95e-02, z_dist: 1.709
+2026-02-15 12:50:47,673 reid_baseline.train INFO: Epoch[10] Iter[360/2235] Loss: 7.162, Acc: 0.821, AccCDN: 0.697, Lr: 3.95e-02, z_dist: 1.713
+2026-02-15 12:50:55,180 reid_baseline.train INFO: Epoch[10] Iter[380/2235] Loss: 7.256, Acc: 0.814, AccCDN: 0.690, Lr: 3.95e-02, z_dist: 1.717
+2026-02-15 12:51:02,707 reid_baseline.train INFO: Epoch[10] Iter[400/2235] Loss: 7.410, Acc: 0.803, AccCDN: 0.683, Lr: 3.95e-02, z_dist: 1.712
+2026-02-15 12:51:10,221 reid_baseline.train INFO: Epoch[10] Iter[420/2235] Loss: 7.357, Acc: 0.807, AccCDN: 0.677, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:51:17,707 reid_baseline.train INFO: Epoch[10] Iter[440/2235] Loss: 7.356, Acc: 0.802, AccCDN: 0.671, Lr: 3.94e-02, z_dist: 1.722
+2026-02-15 12:51:25,192 reid_baseline.train INFO: Epoch[10] Iter[460/2235] Loss: 7.173, Acc: 0.821, AccCDN: 0.685, Lr: 3.94e-02, z_dist: 1.719
+2026-02-15 12:51:32,675 reid_baseline.train INFO: Epoch[10] Iter[480/2235] Loss: 7.211, Acc: 0.815, AccCDN: 0.679, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:51:40,151 reid_baseline.train INFO: Epoch[10] Iter[500/2235] Loss: 7.302, Acc: 0.809, AccCDN: 0.670, Lr: 3.94e-02, z_dist: 1.709
+2026-02-15 12:51:47,623 reid_baseline.train INFO: Epoch[10] Iter[520/2235] Loss: 7.179, Acc: 0.806, AccCDN: 0.680, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:51:55,111 reid_baseline.train INFO: Epoch[10] Iter[540/2235] Loss: 7.215, Acc: 0.808, AccCDN: 0.675, Lr: 3.94e-02, z_dist: 1.718
+2026-02-15 12:52:02,598 reid_baseline.train INFO: Epoch[10] Iter[560/2235] Loss: 7.323, Acc: 0.802, AccCDN: 0.664, Lr: 3.94e-02, z_dist: 1.710
+2026-02-15 12:52:10,075 reid_baseline.train INFO: Epoch[10] Iter[580/2235] Loss: 7.222, Acc: 0.803, AccCDN: 0.673, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:52:17,567 reid_baseline.train INFO: Epoch[10] Iter[600/2235] Loss: 7.596, Acc: 0.790, AccCDN: 0.657, Lr: 3.94e-02, z_dist: 1.709
+2026-02-15 12:52:25,063 reid_baseline.train INFO: Epoch[10] Iter[620/2235] Loss: 7.553, Acc: 0.779, AccCDN: 0.657, Lr: 3.94e-02, z_dist: 1.707
+2026-02-15 12:52:32,536 reid_baseline.train INFO: Epoch[10] Iter[640/2235] Loss: 7.323, Acc: 0.788, AccCDN: 0.674, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:52:40,031 reid_baseline.train INFO: Epoch[10] Iter[660/2235] Loss: 7.281, Acc: 0.795, AccCDN: 0.673, Lr: 3.94e-02, z_dist: 1.721
+2026-02-15 12:52:47,535 reid_baseline.train INFO: Epoch[10] Iter[680/2235] Loss: 7.357, Acc: 0.789, AccCDN: 0.667, Lr: 3.94e-02, z_dist: 1.710
+2026-02-15 12:52:55,022 reid_baseline.train INFO: Epoch[10] Iter[700/2235] Loss: 7.207, Acc: 0.794, AccCDN: 0.679, Lr: 3.94e-02, z_dist: 1.714
+2026-02-15 12:53:02,524 reid_baseline.train INFO: Epoch[10] Iter[720/2235] Loss: 7.288, Acc: 0.790, AccCDN: 0.669, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:53:10,019 reid_baseline.train INFO: Epoch[10] Iter[740/2235] Loss: 7.436, Acc: 0.787, AccCDN: 0.662, Lr: 3.94e-02, z_dist: 1.711
+2026-02-15 12:53:17,504 reid_baseline.train INFO: Epoch[10] Iter[760/2235] Loss: 7.299, Acc: 0.784, AccCDN: 0.673, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:53:24,991 reid_baseline.train INFO: Epoch[10] Iter[780/2235] Loss: 7.382, Acc: 0.777, AccCDN: 0.659, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:53:32,474 reid_baseline.train INFO: Epoch[10] Iter[800/2235] Loss: 7.768, Acc: 0.749, AccCDN: 0.637, Lr: 3.94e-02, z_dist: 1.710
+2026-02-15 12:53:39,973 reid_baseline.train INFO: Epoch[10] Iter[820/2235] Loss: 7.487, Acc: 0.757, AccCDN: 0.658, Lr: 3.94e-02, z_dist: 1.714
+2026-02-15 12:53:47,467 reid_baseline.train INFO: Epoch[10] Iter[840/2235] Loss: 7.471, Acc: 0.756, AccCDN: 0.656, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:53:54,957 reid_baseline.train INFO: Epoch[10] Iter[860/2235] Loss: 7.514, Acc: 0.753, AccCDN: 0.648, Lr: 3.94e-02, z_dist: 1.709
+2026-02-15 12:54:02,436 reid_baseline.train INFO: Epoch[10] Iter[880/2235] Loss: 7.330, Acc: 0.764, AccCDN: 0.666, Lr: 3.94e-02, z_dist: 1.711
+2026-02-15 12:54:09,930 reid_baseline.train INFO: Epoch[10] Iter[900/2235] Loss: 7.657, Acc: 0.743, AccCDN: 0.645, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:54:17,434 reid_baseline.train INFO: Epoch[10] Iter[920/2235] Loss: 7.628, Acc: 0.751, AccCDN: 0.643, Lr: 3.94e-02, z_dist: 1.711
+2026-02-15 12:54:24,923 reid_baseline.train INFO: Epoch[10] Iter[940/2235] Loss: 7.416, Acc: 0.765, AccCDN: 0.659, Lr: 3.94e-02, z_dist: 1.711
+2026-02-15 12:54:32,407 reid_baseline.train INFO: Epoch[10] Iter[960/2235] Loss: 7.421, Acc: 0.769, AccCDN: 0.657, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:54:39,903 reid_baseline.train INFO: Epoch[10] Iter[980/2235] Loss: 7.553, Acc: 0.753, AccCDN: 0.646, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:54:47,389 reid_baseline.train INFO: Epoch[10] Iter[1000/2235] Loss: 7.636, Acc: 0.748, AccCDN: 0.647, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:54:54,873 reid_baseline.train INFO: Epoch[10] Iter[1020/2235] Loss: 7.596, Acc: 0.762, AccCDN: 0.647, Lr: 3.94e-02, z_dist: 1.713
+2026-02-15 12:55:02,387 reid_baseline.train INFO: Epoch[10] Iter[1040/2235] Loss: 7.645, Acc: 0.756, AccCDN: 0.640, Lr: 3.94e-02, z_dist: 1.713
+2026-02-15 12:55:09,890 reid_baseline.train INFO: Epoch[10] Iter[1060/2235] Loss: 7.440, Acc: 0.756, AccCDN: 0.653, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:55:17,379 reid_baseline.train INFO: Epoch[10] Iter[1080/2235] Loss: 7.469, Acc: 0.746, AccCDN: 0.649, Lr: 3.94e-02, z_dist: 1.722
+2026-02-15 12:55:24,875 reid_baseline.train INFO: Epoch[10] Iter[1100/2235] Loss: 7.580, Acc: 0.732, AccCDN: 0.640, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:55:32,357 reid_baseline.train INFO: Epoch[10] Iter[1120/2235] Loss: 7.389, Acc: 0.738, AccCDN: 0.658, Lr: 3.94e-02, z_dist: 1.707
+2026-02-15 12:55:39,856 reid_baseline.train INFO: Epoch[10] Iter[1140/2235] Loss: 7.504, Acc: 0.731, AccCDN: 0.648, Lr: 3.94e-02, z_dist: 1.720
+2026-02-15 12:55:47,365 reid_baseline.train INFO: Epoch[10] Iter[1160/2235] Loss: 7.585, Acc: 0.732, AccCDN: 0.644, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:55:54,882 reid_baseline.train INFO: Epoch[10] Iter[1180/2235] Loss: 7.438, Acc: 0.749, AccCDN: 0.658, Lr: 3.94e-02, z_dist: 1.714
+2026-02-15 12:56:02,399 reid_baseline.train INFO: Epoch[10] Iter[1200/2235] Loss: 7.754, Acc: 0.734, AccCDN: 0.641, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:56:09,905 reid_baseline.train INFO: Epoch[10] Iter[1220/2235] Loss: 7.718, Acc: 0.738, AccCDN: 0.643, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:56:17,389 reid_baseline.train INFO: Epoch[10] Iter[1240/2235] Loss: 7.486, Acc: 0.749, AccCDN: 0.658, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:56:24,873 reid_baseline.train INFO: Epoch[10] Iter[1260/2235] Loss: 7.529, Acc: 0.738, AccCDN: 0.651, Lr: 3.94e-02, z_dist: 1.711
+2026-02-15 12:56:32,368 reid_baseline.train INFO: Epoch[10] Iter[1280/2235] Loss: 7.658, Acc: 0.720, AccCDN: 0.641, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:56:39,864 reid_baseline.train INFO: Epoch[10] Iter[1300/2235] Loss: 7.488, Acc: 0.731, AccCDN: 0.656, Lr: 3.94e-02, z_dist: 1.718
+2026-02-15 12:56:47,366 reid_baseline.train INFO: Epoch[10] Iter[1320/2235] Loss: 7.547, Acc: 0.727, AccCDN: 0.651, Lr: 3.94e-02, z_dist: 1.708
+2026-02-15 12:56:54,879 reid_baseline.train INFO: Epoch[10] Iter[1340/2235] Loss: 7.702, Acc: 0.723, AccCDN: 0.642, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:57:02,384 reid_baseline.train INFO: Epoch[10] Iter[1360/2235] Loss: 7.522, Acc: 0.734, AccCDN: 0.654, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:57:09,913 reid_baseline.train INFO: Epoch[10] Iter[1380/2235] Loss: 7.588, Acc: 0.730, AccCDN: 0.644, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:57:17,394 reid_baseline.train INFO: Epoch[10] Iter[1400/2235] Loss: 7.869, Acc: 0.715, AccCDN: 0.629, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:57:24,879 reid_baseline.train INFO: Epoch[10] Iter[1420/2235] Loss: 7.631, Acc: 0.725, AccCDN: 0.646, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:57:32,363 reid_baseline.train INFO: Epoch[10] Iter[1440/2235] Loss: 7.631, Acc: 0.726, AccCDN: 0.647, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:57:39,854 reid_baseline.train INFO: Epoch[10] Iter[1460/2235] Loss: 7.688, Acc: 0.720, AccCDN: 0.642, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:57:47,348 reid_baseline.train INFO: Epoch[10] Iter[1480/2235] Loss: 7.583, Acc: 0.730, AccCDN: 0.653, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:57:54,879 reid_baseline.train INFO: Epoch[10] Iter[1500/2235] Loss: 7.626, Acc: 0.720, AccCDN: 0.648, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:58:02,384 reid_baseline.train INFO: Epoch[10] Iter[1520/2235] Loss: 7.699, Acc: 0.718, AccCDN: 0.640, Lr: 3.94e-02, z_dist: 1.706
+2026-02-15 12:58:09,904 reid_baseline.train INFO: Epoch[10] Iter[1540/2235] Loss: 7.529, Acc: 0.733, AccCDN: 0.653, Lr: 3.94e-02, z_dist: 1.714
+2026-02-15 12:58:17,422 reid_baseline.train INFO: Epoch[10] Iter[1560/2235] Loss: 7.598, Acc: 0.726, AccCDN: 0.648, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 12:58:24,918 reid_baseline.train INFO: Epoch[10] Iter[1580/2235] Loss: 7.742, Acc: 0.714, AccCDN: 0.637, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:58:32,409 reid_baseline.train INFO: Epoch[10] Iter[1600/2235] Loss: 7.781, Acc: 0.716, AccCDN: 0.638, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:58:39,920 reid_baseline.train INFO: Epoch[10] Iter[1620/2235] Loss: 7.781, Acc: 0.714, AccCDN: 0.640, Lr: 3.94e-02, z_dist: 1.718
+2026-02-15 12:58:47,417 reid_baseline.train INFO: Epoch[10] Iter[1640/2235] Loss: 7.805, Acc: 0.708, AccCDN: 0.637, Lr: 3.94e-02, z_dist: 1.722
+2026-02-15 12:58:54,909 reid_baseline.train INFO: Epoch[10] Iter[1660/2235] Loss: 7.590, Acc: 0.719, AccCDN: 0.650, Lr: 3.94e-02, z_dist: 1.711
+2026-02-15 12:59:02,429 reid_baseline.train INFO: Epoch[10] Iter[1680/2235] Loss: 7.651, Acc: 0.710, AccCDN: 0.645, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:59:09,941 reid_baseline.train INFO: Epoch[10] Iter[1700/2235] Loss: 7.743, Acc: 0.701, AccCDN: 0.638, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 12:59:17,446 reid_baseline.train INFO: Epoch[10] Iter[1720/2235] Loss: 7.589, Acc: 0.709, AccCDN: 0.651, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 12:59:24,941 reid_baseline.train INFO: Epoch[10] Iter[1740/2235] Loss: 7.655, Acc: 0.703, AccCDN: 0.647, Lr: 3.94e-02, z_dist: 1.721
+2026-02-15 12:59:32,442 reid_baseline.train INFO: Epoch[10] Iter[1760/2235] Loss: 7.749, Acc: 0.698, AccCDN: 0.640, Lr: 3.94e-02, z_dist: 1.709
+2026-02-15 12:59:39,959 reid_baseline.train INFO: Epoch[10] Iter[1780/2235] Loss: 7.967, Acc: 0.688, AccCDN: 0.632, Lr: 3.94e-02, z_dist: 1.704
+2026-02-15 12:59:47,463 reid_baseline.train INFO: Epoch[10] Iter[1800/2235] Loss: 7.868, Acc: 0.699, AccCDN: 0.640, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 12:59:54,965 reid_baseline.train INFO: Epoch[10] Iter[1820/2235] Loss: 7.901, Acc: 0.687, AccCDN: 0.636, Lr: 3.94e-02, z_dist: 1.716
+2026-02-15 13:00:02,466 reid_baseline.train INFO: Epoch[10] Iter[1840/2235] Loss: 7.720, Acc: 0.699, AccCDN: 0.649, Lr: 3.94e-02, z_dist: 1.710
+2026-02-15 13:00:09,967 reid_baseline.train INFO: Epoch[10] Iter[1860/2235] Loss: 7.744, Acc: 0.692, AccCDN: 0.644, Lr: 3.94e-02, z_dist: 1.706
+2026-02-15 13:00:17,474 reid_baseline.train INFO: Epoch[10] Iter[1880/2235] Loss: 7.810, Acc: 0.689, AccCDN: 0.637, Lr: 3.94e-02, z_dist: 1.708
+2026-02-15 13:00:24,965 reid_baseline.train INFO: Epoch[10] Iter[1900/2235] Loss: 7.625, Acc: 0.703, AccCDN: 0.651, Lr: 3.94e-02, z_dist: 1.719
+2026-02-15 13:00:32,462 reid_baseline.train INFO: Epoch[10] Iter[1920/2235] Loss: 7.732, Acc: 0.698, AccCDN: 0.647, Lr: 3.94e-02, z_dist: 1.714
+2026-02-15 13:00:39,956 reid_baseline.train INFO: Epoch[10] Iter[1940/2235] Loss: 7.869, Acc: 0.683, AccCDN: 0.636, Lr: 3.94e-02, z_dist: 1.712
+2026-02-15 13:00:47,447 reid_baseline.train INFO: Epoch[10] Iter[1960/2235] Loss: 7.748, Acc: 0.693, AccCDN: 0.645, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 13:00:54,946 reid_baseline.train INFO: Epoch[10] Iter[1980/2235] Loss: 8.178, Acc: 0.669, AccCDN: 0.624, Lr: 3.94e-02, z_dist: 1.713
+2026-02-15 13:01:02,473 reid_baseline.train INFO: Epoch[10] Iter[2000/2235] Loss: 8.082, Acc: 0.680, AccCDN: 0.627, Lr: 3.94e-02, z_dist: 1.717
+2026-02-15 13:01:09,988 reid_baseline.train INFO: Epoch[10] Iter[2020/2235] Loss: 7.816, Acc: 0.696, AccCDN: 0.644, Lr: 3.94e-02, z_dist: 1.714
+2026-02-15 13:01:17,480 reid_baseline.train INFO: Epoch[10] Iter[2040/2235] Loss: 7.829, Acc: 0.687, AccCDN: 0.640, Lr: 3.94e-02, z_dist: 1.718
+2026-02-15 13:01:24,975 reid_baseline.train INFO: Epoch[10] Iter[2060/2235] Loss: 7.906, Acc: 0.682, AccCDN: 0.636, Lr: 3.94e-02, z_dist: 1.711
+2026-02-15 13:01:32,464 reid_baseline.train INFO: Epoch[10] Iter[2080/2235] Loss: 7.743, Acc: 0.699, AccCDN: 0.647, Lr: 3.94e-02, z_dist: 1.715
+2026-02-15 13:01:39,964 reid_baseline.train INFO: Epoch[10] Iter[2100/2235] Loss: 7.811, Acc: 0.692, AccCDN: 0.642, Lr: 3.94e-02, z_dist: 1.719
+2026-02-15 13:01:47,464 reid_baseline.train INFO: Epoch[10] Iter[2120/2235] Loss: 7.901, Acc: 0.683, AccCDN: 0.634, Lr: 3.94e-02, z_dist: 1.718
+2026-02-15 13:01:54,965 reid_baseline.train INFO: Epoch[10] Iter[2140/2235] Loss: 7.748, Acc: 0.696, AccCDN: 0.646, Lr: 3.94e-02, z_dist: 1.718
+2026-02-15 13:02:02,460 reid_baseline.train INFO: Epoch[10] Iter[2160/2235] Loss: 7.850, Acc: 0.686, AccCDN: 0.641, Lr: 3.94e-02, z_dist: 1.713
+2026-02-15 13:02:09,963 reid_baseline.train INFO: Epoch[10] Iter[2180/2235] Loss: 8.271, Acc: 0.657, AccCDN: 0.615, Lr: 3.93e-02, z_dist: 1.713
+2026-02-15 13:02:17,460 reid_baseline.train INFO: Epoch[10] Iter[2200/2235] Loss: 7.952, Acc: 0.677, AccCDN: 0.638, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:02:24,953 reid_baseline.train INFO: Epoch[10] Iter[2220/2235] Loss: 7.958, Acc: 0.678, AccCDN: 0.636, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:02:33,173 reid_baseline.train INFO: Epoch 10 done. Time per batch: 822.428[s]
+2026-02-15 13:04:46,923 reid_baseline.train INFO: Validation Results - Epoch: 10
+2026-02-15 13:04:46,924 reid_baseline.train INFO: mAP: 37.2%
+2026-02-15 13:04:46,924 reid_baseline.train INFO: CMC curve, Rank-1  :63.4%
+2026-02-15 13:04:46,924 reid_baseline.train INFO: CMC curve, Rank-5  :79.5%
+2026-02-15 13:04:46,924 reid_baseline.train INFO: CMC curve, Rank-10 :84.9%
+2026-02-15 13:04:55,829 reid_baseline.train INFO: Epoch[11] Iter[20/2235] Loss: 4.965, Acc: 0.946, AccCDN: 0.929, Lr: 3.93e-02, z_dist: 1.711
+2026-02-15 13:05:03,293 reid_baseline.train INFO: Epoch[11] Iter[40/2235] Loss: 5.468, Acc: 0.949, AccCDN: 0.899, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:05:10,766 reid_baseline.train INFO: Epoch[11] Iter[60/2235] Loss: 5.971, Acc: 0.939, AccCDN: 0.860, Lr: 3.93e-02, z_dist: 1.718
+2026-02-15 13:05:18,250 reid_baseline.train INFO: Epoch[11] Iter[80/2235] Loss: 6.401, Acc: 0.918, AccCDN: 0.825, Lr: 3.93e-02, z_dist: 1.716
+2026-02-15 13:05:25,712 reid_baseline.train INFO: Epoch[11] Iter[100/2235] Loss: 6.524, Acc: 0.908, AccCDN: 0.799, Lr: 3.93e-02, z_dist: 1.705
+2026-02-15 13:05:33,180 reid_baseline.train INFO: Epoch[11] Iter[120/2235] Loss: 6.730, Acc: 0.897, AccCDN: 0.773, Lr: 3.93e-02, z_dist: 1.706
+2026-02-15 13:05:40,655 reid_baseline.train INFO: Epoch[11] Iter[140/2235] Loss: 6.890, Acc: 0.890, AccCDN: 0.750, Lr: 3.93e-02, z_dist: 1.712
+2026-02-15 13:05:48,118 reid_baseline.train INFO: Epoch[11] Iter[160/2235] Loss: 6.864, Acc: 0.883, AccCDN: 0.747, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:05:55,610 reid_baseline.train INFO: Epoch[11] Iter[180/2235] Loss: 6.953, Acc: 0.875, AccCDN: 0.733, Lr: 3.93e-02, z_dist: 1.712
+2026-02-15 13:06:03,087 reid_baseline.train INFO: Epoch[11] Iter[200/2235] Loss: 7.412, Acc: 0.848, AccCDN: 0.699, Lr: 3.93e-02, z_dist: 1.706
+2026-02-15 13:06:10,570 reid_baseline.train INFO: Epoch[11] Iter[220/2235] Loss: 7.137, Acc: 0.862, AccCDN: 0.712, Lr: 3.93e-02, z_dist: 1.712
+2026-02-15 13:06:18,046 reid_baseline.train INFO: Epoch[11] Iter[240/2235] Loss: 7.126, Acc: 0.862, AccCDN: 0.711, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:06:25,523 reid_baseline.train INFO: Epoch[11] Iter[260/2235] Loss: 7.178, Acc: 0.853, AccCDN: 0.704, Lr: 3.93e-02, z_dist: 1.721
+2026-02-15 13:06:32,999 reid_baseline.train INFO: Epoch[11] Iter[280/2235] Loss: 7.010, Acc: 0.857, AccCDN: 0.710, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:06:40,480 reid_baseline.train INFO: Epoch[11] Iter[300/2235] Loss: 7.128, Acc: 0.843, AccCDN: 0.699, Lr: 3.93e-02, z_dist: 1.707
+2026-02-15 13:06:47,959 reid_baseline.train INFO: Epoch[11] Iter[320/2235] Loss: 7.248, Acc: 0.826, AccCDN: 0.686, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:06:55,439 reid_baseline.train INFO: Epoch[11] Iter[340/2235] Loss: 7.073, Acc: 0.837, AccCDN: 0.692, Lr: 3.93e-02, z_dist: 1.717
+2026-02-15 13:07:02,939 reid_baseline.train INFO: Epoch[11] Iter[360/2235] Loss: 7.154, Acc: 0.830, AccCDN: 0.683, Lr: 3.93e-02, z_dist: 1.712
+2026-02-15 13:07:10,423 reid_baseline.train INFO: Epoch[11] Iter[380/2235] Loss: 7.233, Acc: 0.824, AccCDN: 0.674, Lr: 3.93e-02, z_dist: 1.711
+2026-02-15 13:07:17,898 reid_baseline.train INFO: Epoch[11] Iter[400/2235] Loss: 7.406, Acc: 0.815, AccCDN: 0.668, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:07:25,372 reid_baseline.train INFO: Epoch[11] Iter[420/2235] Loss: 7.335, Acc: 0.813, AccCDN: 0.665, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:07:32,875 reid_baseline.train INFO: Epoch[11] Iter[440/2235] Loss: 7.396, Acc: 0.806, AccCDN: 0.657, Lr: 3.93e-02, z_dist: 1.713
+2026-02-15 13:07:40,377 reid_baseline.train INFO: Epoch[11] Iter[460/2235] Loss: 7.218, Acc: 0.812, AccCDN: 0.670, Lr: 3.93e-02, z_dist: 1.709
+2026-02-15 13:07:47,872 reid_baseline.train INFO: Epoch[11] Iter[480/2235] Loss: 7.239, Acc: 0.799, AccCDN: 0.667, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:07:55,385 reid_baseline.train INFO: Epoch[11] Iter[500/2235] Loss: 7.301, Acc: 0.792, AccCDN: 0.665, Lr: 3.93e-02, z_dist: 1.710
+2026-02-15 13:08:02,881 reid_baseline.train INFO: Epoch[11] Iter[520/2235] Loss: 7.141, Acc: 0.807, AccCDN: 0.681, Lr: 3.93e-02, z_dist: 1.710
+2026-02-15 13:08:10,362 reid_baseline.train INFO: Epoch[11] Iter[540/2235] Loss: 7.191, Acc: 0.794, AccCDN: 0.670, Lr: 3.93e-02, z_dist: 1.706
+2026-02-15 13:08:17,850 reid_baseline.train INFO: Epoch[11] Iter[560/2235] Loss: 7.298, Acc: 0.797, AccCDN: 0.660, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:08:25,330 reid_baseline.train INFO: Epoch[11] Iter[580/2235] Loss: 7.146, Acc: 0.807, AccCDN: 0.675, Lr: 3.93e-02, z_dist: 1.716
+2026-02-15 13:08:32,824 reid_baseline.train INFO: Epoch[11] Iter[600/2235] Loss: 7.537, Acc: 0.784, AccCDN: 0.652, Lr: 3.93e-02, z_dist: 1.707
+2026-02-15 13:08:40,320 reid_baseline.train INFO: Epoch[11] Iter[620/2235] Loss: 7.477, Acc: 0.790, AccCDN: 0.653, Lr: 3.93e-02, z_dist: 1.717
+2026-02-15 13:08:47,801 reid_baseline.train INFO: Epoch[11] Iter[640/2235] Loss: 7.241, Acc: 0.801, AccCDN: 0.668, Lr: 3.93e-02, z_dist: 1.712
+2026-02-15 13:08:55,287 reid_baseline.train INFO: Epoch[11] Iter[660/2235] Loss: 7.272, Acc: 0.793, AccCDN: 0.662, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:09:02,814 reid_baseline.train INFO: Epoch[11] Iter[680/2235] Loss: 7.336, Acc: 0.791, AccCDN: 0.660, Lr: 3.93e-02, z_dist: 1.724
+2026-02-15 13:09:10,321 reid_baseline.train INFO: Epoch[11] Iter[700/2235] Loss: 7.231, Acc: 0.789, AccCDN: 0.673, Lr: 3.93e-02, z_dist: 1.704
+2026-02-15 13:09:17,811 reid_baseline.train INFO: Epoch[11] Iter[720/2235] Loss: 7.281, Acc: 0.790, AccCDN: 0.664, Lr: 3.93e-02, z_dist: 1.717
+2026-02-15 13:09:25,300 reid_baseline.train INFO: Epoch[11] Iter[740/2235] Loss: 7.395, Acc: 0.787, AccCDN: 0.655, Lr: 3.93e-02, z_dist: 1.718
+2026-02-15 13:09:32,783 reid_baseline.train INFO: Epoch[11] Iter[760/2235] Loss: 7.246, Acc: 0.793, AccCDN: 0.664, Lr: 3.93e-02, z_dist: 1.718
+2026-02-15 13:09:40,270 reid_baseline.train INFO: Epoch[11] Iter[780/2235] Loss: 7.286, Acc: 0.795, AccCDN: 0.658, Lr: 3.93e-02, z_dist: 1.711
+2026-02-15 13:09:47,761 reid_baseline.train INFO: Epoch[11] Iter[800/2235] Loss: 7.657, Acc: 0.773, AccCDN: 0.637, Lr: 3.93e-02, z_dist: 1.706
+2026-02-15 13:09:55,250 reid_baseline.train INFO: Epoch[11] Iter[820/2235] Loss: 7.371, Acc: 0.778, AccCDN: 0.659, Lr: 3.93e-02, z_dist: 1.724
+2026-02-15 13:10:02,758 reid_baseline.train INFO: Epoch[11] Iter[840/2235] Loss: 7.393, Acc: 0.774, AccCDN: 0.651, Lr: 3.93e-02, z_dist: 1.710
+2026-02-15 13:10:10,257 reid_baseline.train INFO: Epoch[11] Iter[860/2235] Loss: 7.419, Acc: 0.777, AccCDN: 0.645, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:10:17,743 reid_baseline.train INFO: Epoch[11] Iter[880/2235] Loss: 7.299, Acc: 0.784, AccCDN: 0.662, Lr: 3.93e-02, z_dist: 1.713
+2026-02-15 13:10:25,230 reid_baseline.train INFO: Epoch[11] Iter[900/2235] Loss: 7.347, Acc: 0.782, AccCDN: 0.653, Lr: 3.93e-02, z_dist: 1.713
+2026-02-15 13:10:32,715 reid_baseline.train INFO: Epoch[11] Iter[920/2235] Loss: 7.442, Acc: 0.776, AccCDN: 0.647, Lr: 3.93e-02, z_dist: 1.710
+2026-02-15 13:10:40,202 reid_baseline.train INFO: Epoch[11] Iter[940/2235] Loss: 7.312, Acc: 0.783, AccCDN: 0.661, Lr: 3.93e-02, z_dist: 1.713
+2026-02-15 13:10:47,692 reid_baseline.train INFO: Epoch[11] Iter[960/2235] Loss: 7.392, Acc: 0.774, AccCDN: 0.652, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:10:55,180 reid_baseline.train INFO: Epoch[11] Iter[980/2235] Loss: 7.488, Acc: 0.760, AccCDN: 0.646, Lr: 3.93e-02, z_dist: 1.714
+2026-02-15 13:11:02,701 reid_baseline.train INFO: Epoch[11] Iter[1000/2235] Loss: 7.590, Acc: 0.750, AccCDN: 0.648, Lr: 3.93e-02, z_dist: 1.707
+2026-02-15 13:11:10,211 reid_baseline.train INFO: Epoch[11] Iter[1020/2235] Loss: 7.490, Acc: 0.758, AccCDN: 0.649, Lr: 3.93e-02, z_dist: 1.716
+2026-02-15 13:11:17,698 reid_baseline.train INFO: Epoch[11] Iter[1040/2235] Loss: 7.550, Acc: 0.754, AccCDN: 0.646, Lr: 3.93e-02, z_dist: 1.717
+2026-02-15 13:11:25,188 reid_baseline.train INFO: Epoch[11] Iter[1060/2235] Loss: 7.365, Acc: 0.768, AccCDN: 0.657, Lr: 3.93e-02, z_dist: 1.708
+2026-02-15 13:11:32,688 reid_baseline.train INFO: Epoch[11] Iter[1080/2235] Loss: 7.403, Acc: 0.761, AccCDN: 0.651, Lr: 3.93e-02, z_dist: 1.710
+2026-02-15 13:11:40,193 reid_baseline.train INFO: Epoch[11] Iter[1100/2235] Loss: 7.488, Acc: 0.751, AccCDN: 0.645, Lr: 3.93e-02, z_dist: 1.717
+2026-02-15 13:11:47,692 reid_baseline.train INFO: Epoch[11] Iter[1120/2235] Loss: 7.348, Acc: 0.759, AccCDN: 0.657, Lr: 3.93e-02, z_dist: 1.720
+2026-02-15 13:11:55,187 reid_baseline.train INFO: Epoch[11] Iter[1140/2235] Loss: 7.407, Acc: 0.756, AccCDN: 0.650, Lr: 3.93e-02, z_dist: 1.720
+2026-02-15 13:12:02,685 reid_baseline.train INFO: Epoch[11] Iter[1160/2235] Loss: 7.530, Acc: 0.749, AccCDN: 0.644, Lr: 3.93e-02, z_dist: 1.706
+2026-02-15 13:12:10,172 reid_baseline.train INFO: Epoch[11] Iter[1180/2235] Loss: 7.443, Acc: 0.755, AccCDN: 0.652, Lr: 3.93e-02, z_dist: 1.707
+2026-02-15 13:12:17,669 reid_baseline.train INFO: Epoch[11] Iter[1200/2235] Loss: 7.741, Acc: 0.727, AccCDN: 0.634, Lr: 3.93e-02, z_dist: 1.709
+2026-02-15 13:12:25,168 reid_baseline.train INFO: Epoch[11] Iter[1220/2235] Loss: 7.728, Acc: 0.720, AccCDN: 0.635, Lr: 3.93e-02, z_dist: 1.707
+2026-02-15 13:12:32,668 reid_baseline.train INFO: Epoch[11] Iter[1240/2235] Loss: 7.480, Acc: 0.731, AccCDN: 0.651, Lr: 3.93e-02, z_dist: 1.712
+2026-02-15 13:12:40,186 reid_baseline.train INFO: Epoch[11] Iter[1260/2235] Loss: 7.495, Acc: 0.735, AccCDN: 0.650, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:12:47,672 reid_baseline.train INFO: Epoch[11] Iter[1280/2235] Loss: 7.563, Acc: 0.736, AccCDN: 0.644, Lr: 3.93e-02, z_dist: 1.718
+2026-02-15 13:12:55,156 reid_baseline.train INFO: Epoch[11] Iter[1300/2235] Loss: 7.426, Acc: 0.738, AccCDN: 0.655, Lr: 3.93e-02, z_dist: 1.712
+2026-02-15 13:13:02,669 reid_baseline.train INFO: Epoch[11] Iter[1320/2235] Loss: 7.468, Acc: 0.743, AccCDN: 0.651, Lr: 3.93e-02, z_dist: 1.717
+2026-02-15 13:13:10,168 reid_baseline.train INFO: Epoch[11] Iter[1340/2235] Loss: 7.590, Acc: 0.734, AccCDN: 0.640, Lr: 3.93e-02, z_dist: 1.711
+2026-02-15 13:13:17,657 reid_baseline.train INFO: Epoch[11] Iter[1360/2235] Loss: 7.428, Acc: 0.747, AccCDN: 0.651, Lr: 3.93e-02, z_dist: 1.709
+2026-02-15 13:13:25,140 reid_baseline.train INFO: Epoch[11] Iter[1380/2235] Loss: 7.476, Acc: 0.736, AccCDN: 0.648, Lr: 3.93e-02, z_dist: 1.713
+2026-02-15 13:13:32,629 reid_baseline.train INFO: Epoch[11] Iter[1400/2235] Loss: 7.838, Acc: 0.717, AccCDN: 0.630, Lr: 3.93e-02, z_dist: 1.711
+2026-02-15 13:13:40,119 reid_baseline.train INFO: Epoch[11] Iter[1420/2235] Loss: 7.580, Acc: 0.729, AccCDN: 0.645, Lr: 3.93e-02, z_dist: 1.710
+2026-02-15 13:13:47,614 reid_baseline.train INFO: Epoch[11] Iter[1440/2235] Loss: 7.610, Acc: 0.723, AccCDN: 0.642, Lr: 3.93e-02, z_dist: 1.708
+2026-02-15 13:13:55,108 reid_baseline.train INFO: Epoch[11] Iter[1460/2235] Loss: 7.647, Acc: 0.718, AccCDN: 0.636, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:14:02,638 reid_baseline.train INFO: Epoch[11] Iter[1480/2235] Loss: 7.481, Acc: 0.730, AccCDN: 0.648, Lr: 3.93e-02, z_dist: 1.717
+2026-02-15 13:14:10,156 reid_baseline.train INFO: Epoch[11] Iter[1500/2235] Loss: 7.524, Acc: 0.731, AccCDN: 0.644, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:14:17,651 reid_baseline.train INFO: Epoch[11] Iter[1520/2235] Loss: 7.617, Acc: 0.725, AccCDN: 0.638, Lr: 3.93e-02, z_dist: 1.715
+2026-02-15 13:14:25,152 reid_baseline.train INFO: Epoch[11] Iter[1540/2235] Loss: 7.476, Acc: 0.736, AccCDN: 0.652, Lr: 3.93e-02, z_dist: 1.718
+2026-02-15 13:14:32,655 reid_baseline.train INFO: Epoch[11] Iter[1560/2235] Loss: 7.556, Acc: 0.729, AccCDN: 0.645, Lr: 3.93e-02, z_dist: 1.716
+2026-02-15 13:14:40,164 reid_baseline.train INFO: Epoch[11] Iter[1580/2235] Loss: 7.699, Acc: 0.715, AccCDN: 0.637, Lr: 3.92e-02, z_dist: 1.708
+2026-02-15 13:14:47,673 reid_baseline.train INFO: Epoch[11] Iter[1600/2235] Loss: 7.836, Acc: 0.705, AccCDN: 0.639, Lr: 3.92e-02, z_dist: 1.714
+2026-02-15 13:14:55,192 reid_baseline.train INFO: Epoch[11] Iter[1620/2235] Loss: 7.854, Acc: 0.696, AccCDN: 0.633, Lr: 3.92e-02, z_dist: 1.720
+2026-02-15 13:15:02,720 reid_baseline.train INFO: Epoch[11] Iter[1640/2235] Loss: 7.846, Acc: 0.697, AccCDN: 0.633, Lr: 3.92e-02, z_dist: 1.718
+2026-02-15 13:15:10,229 reid_baseline.train INFO: Epoch[11] Iter[1660/2235] Loss: 7.615, Acc: 0.713, AccCDN: 0.649, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:15:17,727 reid_baseline.train INFO: Epoch[11] Iter[1680/2235] Loss: 7.628, Acc: 0.717, AccCDN: 0.643, Lr: 3.92e-02, z_dist: 1.720
+2026-02-15 13:15:25,224 reid_baseline.train INFO: Epoch[11] Iter[1700/2235] Loss: 7.733, Acc: 0.706, AccCDN: 0.635, Lr: 3.92e-02, z_dist: 1.719
+2026-02-15 13:15:32,727 reid_baseline.train INFO: Epoch[11] Iter[1720/2235] Loss: 7.560, Acc: 0.715, AccCDN: 0.650, Lr: 3.92e-02, z_dist: 1.709
+2026-02-15 13:15:40,228 reid_baseline.train INFO: Epoch[11] Iter[1740/2235] Loss: 7.620, Acc: 0.710, AccCDN: 0.645, Lr: 3.92e-02, z_dist: 1.717
+2026-02-15 13:15:47,730 reid_baseline.train INFO: Epoch[11] Iter[1760/2235] Loss: 7.749, Acc: 0.701, AccCDN: 0.638, Lr: 3.92e-02, z_dist: 1.710
+2026-02-15 13:15:55,223 reid_baseline.train INFO: Epoch[11] Iter[1780/2235] Loss: 7.989, Acc: 0.692, AccCDN: 0.629, Lr: 3.92e-02, z_dist: 1.711
+2026-02-15 13:16:02,718 reid_baseline.train INFO: Epoch[11] Iter[1800/2235] Loss: 7.894, Acc: 0.696, AccCDN: 0.632, Lr: 3.92e-02, z_dist: 1.707
+2026-02-15 13:16:10,227 reid_baseline.train INFO: Epoch[11] Iter[1820/2235] Loss: 7.878, Acc: 0.698, AccCDN: 0.632, Lr: 3.92e-02, z_dist: 1.713
+2026-02-15 13:16:17,726 reid_baseline.train INFO: Epoch[11] Iter[1840/2235] Loss: 7.622, Acc: 0.711, AccCDN: 0.650, Lr: 3.92e-02, z_dist: 1.717
+2026-02-15 13:16:25,215 reid_baseline.train INFO: Epoch[11] Iter[1860/2235] Loss: 7.662, Acc: 0.708, AccCDN: 0.649, Lr: 3.92e-02, z_dist: 1.719
+2026-02-15 13:16:32,713 reid_baseline.train INFO: Epoch[11] Iter[1880/2235] Loss: 7.744, Acc: 0.708, AccCDN: 0.640, Lr: 3.92e-02, z_dist: 1.714
+2026-02-15 13:16:40,218 reid_baseline.train INFO: Epoch[11] Iter[1900/2235] Loss: 7.572, Acc: 0.718, AccCDN: 0.651, Lr: 3.92e-02, z_dist: 1.720
+2026-02-15 13:16:47,716 reid_baseline.train INFO: Epoch[11] Iter[1920/2235] Loss: 7.687, Acc: 0.705, AccCDN: 0.642, Lr: 3.92e-02, z_dist: 1.717
+2026-02-15 13:16:55,215 reid_baseline.train INFO: Epoch[11] Iter[1940/2235] Loss: 7.802, Acc: 0.696, AccCDN: 0.634, Lr: 3.92e-02, z_dist: 1.710
+2026-02-15 13:17:02,743 reid_baseline.train INFO: Epoch[11] Iter[1960/2235] Loss: 7.637, Acc: 0.706, AccCDN: 0.652, Lr: 3.92e-02, z_dist: 1.710
+2026-02-15 13:17:10,241 reid_baseline.train INFO: Epoch[11] Iter[1980/2235] Loss: 8.084, Acc: 0.681, AccCDN: 0.627, Lr: 3.92e-02, z_dist: 1.712
+2026-02-15 13:17:17,732 reid_baseline.train INFO: Epoch[11] Iter[2000/2235] Loss: 8.038, Acc: 0.681, AccCDN: 0.631, Lr: 3.92e-02, z_dist: 1.721
+2026-02-15 13:17:25,212 reid_baseline.train INFO: Epoch[11] Iter[2020/2235] Loss: 7.747, Acc: 0.701, AccCDN: 0.646, Lr: 3.92e-02, z_dist: 1.702
+2026-02-15 13:17:32,704 reid_baseline.train INFO: Epoch[11] Iter[2040/2235] Loss: 7.722, Acc: 0.712, AccCDN: 0.644, Lr: 3.92e-02, z_dist: 1.709
+2026-02-15 13:17:40,198 reid_baseline.train INFO: Epoch[11] Iter[2060/2235] Loss: 7.845, Acc: 0.700, AccCDN: 0.635, Lr: 3.92e-02, z_dist: 1.714
+2026-02-15 13:17:47,703 reid_baseline.train INFO: Epoch[11] Iter[2080/2235] Loss: 7.628, Acc: 0.712, AccCDN: 0.651, Lr: 3.92e-02, z_dist: 1.708
+2026-02-15 13:17:55,196 reid_baseline.train INFO: Epoch[11] Iter[2100/2235] Loss: 7.683, Acc: 0.707, AccCDN: 0.647, Lr: 3.92e-02, z_dist: 1.717
+2026-02-15 13:18:02,690 reid_baseline.train INFO: Epoch[11] Iter[2120/2235] Loss: 7.847, Acc: 0.697, AccCDN: 0.638, Lr: 3.92e-02, z_dist: 1.716
+2026-02-15 13:18:10,199 reid_baseline.train INFO: Epoch[11] Iter[2140/2235] Loss: 7.690, Acc: 0.700, AccCDN: 0.652, Lr: 3.92e-02, z_dist: 1.719
+2026-02-15 13:18:17,695 reid_baseline.train INFO: Epoch[11] Iter[2160/2235] Loss: 7.768, Acc: 0.696, AccCDN: 0.645, Lr: 3.92e-02, z_dist: 1.716
+2026-02-15 13:18:25,191 reid_baseline.train INFO: Epoch[11] Iter[2180/2235] Loss: 8.169, Acc: 0.673, AccCDN: 0.623, Lr: 3.92e-02, z_dist: 1.711
+2026-02-15 13:18:32,682 reid_baseline.train INFO: Epoch[11] Iter[2200/2235] Loss: 7.864, Acc: 0.689, AccCDN: 0.643, Lr: 3.92e-02, z_dist: 1.725
+2026-02-15 13:18:40,177 reid_baseline.train INFO: Epoch[11] Iter[2220/2235] Loss: 7.884, Acc: 0.689, AccCDN: 0.639, Lr: 3.92e-02, z_dist: 1.714
+2026-02-15 13:18:45,857 reid_baseline.train INFO: Epoch 11 done. Time per batch: 823.014[s]
+2026-02-15 13:18:54,618 reid_baseline.train INFO: Epoch[12] Iter[20/2235] Loss: 5.021, Acc: 0.971, AccCDN: 0.899, Lr: 3.92e-02, z_dist: 1.711
+2026-02-15 13:19:02,136 reid_baseline.train INFO: Epoch[12] Iter[40/2235] Loss: 5.511, Acc: 0.960, AccCDN: 0.885, Lr: 3.92e-02, z_dist: 1.717
+2026-02-15 13:19:09,662 reid_baseline.train INFO: Epoch[12] Iter[60/2235] Loss: 6.046, Acc: 0.950, AccCDN: 0.844, Lr: 3.92e-02, z_dist: 1.712
+2026-02-15 13:19:17,162 reid_baseline.train INFO: Epoch[12] Iter[80/2235] Loss: 6.439, Acc: 0.933, AccCDN: 0.820, Lr: 3.92e-02, z_dist: 1.714
+2026-02-15 13:19:24,651 reid_baseline.train INFO: Epoch[12] Iter[100/2235] Loss: 6.541, Acc: 0.927, AccCDN: 0.803, Lr: 3.92e-02, z_dist: 1.718
+2026-02-15 13:19:32,147 reid_baseline.train INFO: Epoch[12] Iter[120/2235] Loss: 6.708, Acc: 0.912, AccCDN: 0.782, Lr: 3.92e-02, z_dist: 1.712
+2026-02-15 13:19:39,641 reid_baseline.train INFO: Epoch[12] Iter[140/2235] Loss: 6.898, Acc: 0.900, AccCDN: 0.762, Lr: 3.92e-02, z_dist: 1.705
+2026-02-15 13:19:47,119 reid_baseline.train INFO: Epoch[12] Iter[160/2235] Loss: 6.856, Acc: 0.896, AccCDN: 0.758, Lr: 3.92e-02, z_dist: 1.707
+2026-02-15 13:19:54,600 reid_baseline.train INFO: Epoch[12] Iter[180/2235] Loss: 6.932, Acc: 0.889, AccCDN: 0.748, Lr: 3.92e-02, z_dist: 1.707
+2026-02-15 13:20:02,077 reid_baseline.train INFO: Epoch[12] Iter[200/2235] Loss: 7.382, Acc: 0.865, AccCDN: 0.712, Lr: 3.92e-02, z_dist: 1.711
+2026-02-15 13:20:09,555 reid_baseline.train INFO: Epoch[12] Iter[220/2235] Loss: 7.101, Acc: 0.872, AccCDN: 0.718, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:20:17,034 reid_baseline.train INFO: Epoch[12] Iter[240/2235] Loss: 7.098, Acc: 0.869, AccCDN: 0.708, Lr: 3.92e-02, z_dist: 1.706
+2026-02-15 13:20:24,519 reid_baseline.train INFO: Epoch[12] Iter[260/2235] Loss: 7.142, Acc: 0.863, AccCDN: 0.697, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:20:32,006 reid_baseline.train INFO: Epoch[12] Iter[280/2235] Loss: 6.949, Acc: 0.871, AccCDN: 0.709, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:20:39,495 reid_baseline.train INFO: Epoch[12] Iter[300/2235] Loss: 7.037, Acc: 0.869, AccCDN: 0.699, Lr: 3.92e-02, z_dist: 1.716
+2026-02-15 13:20:46,994 reid_baseline.train INFO: Epoch[12] Iter[320/2235] Loss: 7.111, Acc: 0.854, AccCDN: 0.688, Lr: 3.92e-02, z_dist: 1.703
+2026-02-15 13:20:54,512 reid_baseline.train INFO: Epoch[12] Iter[340/2235] Loss: 6.993, Acc: 0.856, AccCDN: 0.700, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:21:02,089 reid_baseline.train INFO: Epoch[12] Iter[360/2235] Loss: 7.045, Acc: 0.852, AccCDN: 0.692, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:21:09,636 reid_baseline.train INFO: Epoch[12] Iter[380/2235] Loss: 7.158, Acc: 0.838, AccCDN: 0.678, Lr: 3.92e-02, z_dist: 1.699
+2026-02-15 13:21:17,117 reid_baseline.train INFO: Epoch[12] Iter[400/2235] Loss: 7.347, Acc: 0.821, AccCDN: 0.671, Lr: 3.92e-02, z_dist: 1.704
+2026-02-15 13:21:24,599 reid_baseline.train INFO: Epoch[12] Iter[420/2235] Loss: 7.260, Acc: 0.823, AccCDN: 0.672, Lr: 3.92e-02, z_dist: 1.711
+2026-02-15 13:21:32,083 reid_baseline.train INFO: Epoch[12] Iter[440/2235] Loss: 7.279, Acc: 0.821, AccCDN: 0.669, Lr: 3.92e-02, z_dist: 1.717
+2026-02-15 13:21:39,577 reid_baseline.train INFO: Epoch[12] Iter[460/2235] Loss: 7.116, Acc: 0.827, AccCDN: 0.679, Lr: 3.92e-02, z_dist: 1.722
+2026-02-15 13:21:47,064 reid_baseline.train INFO: Epoch[12] Iter[480/2235] Loss: 7.154, Acc: 0.827, AccCDN: 0.671, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:21:54,548 reid_baseline.train INFO: Epoch[12] Iter[500/2235] Loss: 7.255, Acc: 0.821, AccCDN: 0.663, Lr: 3.92e-02, z_dist: 1.727
+2026-02-15 13:22:02,032 reid_baseline.train INFO: Epoch[12] Iter[520/2235] Loss: 7.104, Acc: 0.826, AccCDN: 0.675, Lr: 3.92e-02, z_dist: 1.723
+2026-02-15 13:22:09,537 reid_baseline.train INFO: Epoch[12] Iter[540/2235] Loss: 7.141, Acc: 0.821, AccCDN: 0.670, Lr: 3.92e-02, z_dist: 1.703
+2026-02-15 13:22:17,022 reid_baseline.train INFO: Epoch[12] Iter[560/2235] Loss: 7.242, Acc: 0.810, AccCDN: 0.660, Lr: 3.92e-02, z_dist: 1.708
+2026-02-15 13:22:24,513 reid_baseline.train INFO: Epoch[12] Iter[580/2235] Loss: 7.130, Acc: 0.812, AccCDN: 0.669, Lr: 3.92e-02, z_dist: 1.708
+2026-02-15 13:22:32,014 reid_baseline.train INFO: Epoch[12] Iter[600/2235] Loss: 7.517, Acc: 0.798, AccCDN: 0.650, Lr: 3.92e-02, z_dist: 1.709
+2026-02-15 13:22:39,531 reid_baseline.train INFO: Epoch[12] Iter[620/2235] Loss: 7.465, Acc: 0.802, AccCDN: 0.648, Lr: 3.92e-02, z_dist: 1.712
+2026-02-15 13:22:47,041 reid_baseline.train INFO: Epoch[12] Iter[640/2235] Loss: 7.241, Acc: 0.805, AccCDN: 0.659, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:22:54,564 reid_baseline.train INFO: Epoch[12] Iter[660/2235] Loss: 7.236, Acc: 0.798, AccCDN: 0.655, Lr: 3.92e-02, z_dist: 1.712
+2026-02-15 13:23:02,076 reid_baseline.train INFO: Epoch[12] Iter[680/2235] Loss: 7.343, Acc: 0.790, AccCDN: 0.652, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:23:09,597 reid_baseline.train INFO: Epoch[12] Iter[700/2235] Loss: 7.199, Acc: 0.802, AccCDN: 0.664, Lr: 3.92e-02, z_dist: 1.720
+2026-02-15 13:23:17,079 reid_baseline.train INFO: Epoch[12] Iter[720/2235] Loss: 7.251, Acc: 0.796, AccCDN: 0.659, Lr: 3.92e-02, z_dist: 1.712
+2026-02-15 13:23:24,559 reid_baseline.train INFO: Epoch[12] Iter[740/2235] Loss: 7.396, Acc: 0.790, AccCDN: 0.647, Lr: 3.92e-02, z_dist: 1.717
+2026-02-15 13:23:32,047 reid_baseline.train INFO: Epoch[12] Iter[760/2235] Loss: 7.211, Acc: 0.800, AccCDN: 0.660, Lr: 3.92e-02, z_dist: 1.723
+2026-02-15 13:23:39,533 reid_baseline.train INFO: Epoch[12] Iter[780/2235] Loss: 7.250, Acc: 0.796, AccCDN: 0.657, Lr: 3.92e-02, z_dist: 1.715
+2026-02-15 13:23:47,033 reid_baseline.train INFO: Epoch[12] Iter[800/2235] Loss: 7.633, Acc: 0.776, AccCDN: 0.636, Lr: 3.92e-02, z_dist: 1.712
+2026-02-15 13:23:54,520 reid_baseline.train INFO: Epoch[12] Iter[820/2235] Loss: 7.333, Acc: 0.792, AccCDN: 0.658, Lr: 3.92e-02, z_dist: 1.719
+2026-02-15 13:24:02,007 reid_baseline.train INFO: Epoch[12] Iter[840/2235] Loss: 7.356, Acc: 0.783, AccCDN: 0.656, Lr: 3.92e-02, z_dist: 1.724
+2026-02-15 13:24:09,499 reid_baseline.train INFO: Epoch[12] Iter[860/2235] Loss: 7.390, Acc: 0.780, AccCDN: 0.649, Lr: 3.91e-02, z_dist: 1.723
+2026-02-15 13:24:16,979 reid_baseline.train INFO: Epoch[12] Iter[880/2235] Loss: 7.199, Acc: 0.791, AccCDN: 0.664, Lr: 3.91e-02, z_dist: 1.714
+2026-02-15 13:24:24,464 reid_baseline.train INFO: Epoch[12] Iter[900/2235] Loss: 7.270, Acc: 0.784, AccCDN: 0.658, Lr: 3.91e-02, z_dist: 1.715
+2026-02-15 13:24:31,945 reid_baseline.train INFO: Epoch[12] Iter[920/2235] Loss: 7.372, Acc: 0.782, AccCDN: 0.653, Lr: 3.91e-02, z_dist: 1.718
+2026-02-15 13:24:39,428 reid_baseline.train INFO: Epoch[12] Iter[940/2235] Loss: 7.237, Acc: 0.781, AccCDN: 0.659, Lr: 3.91e-02, z_dist: 1.716
+2026-02-15 13:24:46,912 reid_baseline.train INFO: Epoch[12] Iter[960/2235] Loss: 7.312, Acc: 0.775, AccCDN: 0.655, Lr: 3.91e-02, z_dist: 1.712
+2026-02-15 13:24:54,408 reid_baseline.train INFO: Epoch[12] Iter[980/2235] Loss: 7.415, Acc: 0.777, AccCDN: 0.643, Lr: 3.91e-02, z_dist: 1.717
+2026-02-15 13:25:01,917 reid_baseline.train INFO: Epoch[12] Iter[1000/2235] Loss: 7.531, Acc: 0.762, AccCDN: 0.646, Lr: 3.91e-02, z_dist: 1.718
+2026-02-15 13:25:09,410 reid_baseline.train INFO: Epoch[12] Iter[1020/2235] Loss: 7.451, Acc: 0.767, AccCDN: 0.647, Lr: 3.91e-02, z_dist: 1.726
+2026-02-15 13:25:16,899 reid_baseline.train INFO: Epoch[12] Iter[1040/2235] Loss: 7.489, Acc: 0.760, AccCDN: 0.643, Lr: 3.91e-02, z_dist: 1.715
+2026-02-15 13:25:24,385 reid_baseline.train INFO: Epoch[12] Iter[1060/2235] Loss: 7.318, Acc: 0.762, AccCDN: 0.656, Lr: 3.91e-02, z_dist: 1.713
+2026-02-15 13:25:31,876 reid_baseline.train INFO: Epoch[12] Iter[1080/2235] Loss: 7.403, Acc: 0.751, AccCDN: 0.649, Lr: 3.91e-02, z_dist: 1.710
+2026-02-15 13:25:39,362 reid_baseline.train INFO: Epoch[12] Iter[1100/2235] Loss: 7.495, Acc: 0.753, AccCDN: 0.644, Lr: 3.91e-02, z_dist: 1.720
+2026-02-15 13:25:46,839 reid_baseline.train INFO: Epoch[12] Iter[1120/2235] Loss: 7.340, Acc: 0.764, AccCDN: 0.655, Lr: 3.91e-02, z_dist: 1.722
+2026-02-15 13:25:54,320 reid_baseline.train INFO: Epoch[12] Iter[1140/2235] Loss: 7.424, Acc: 0.762, AccCDN: 0.649, Lr: 3.91e-02, z_dist: 1.723
+2026-02-15 13:26:01,794 reid_baseline.train INFO: Epoch[12] Iter[1160/2235] Loss: 7.510, Acc: 0.748, AccCDN: 0.642, Lr: 3.91e-02, z_dist: 1.719
+2026-02-15 13:26:09,278 reid_baseline.train INFO: Epoch[12] Iter[1180/2235] Loss: 7.784, Acc: 0.735, AccCDN: 0.633, Lr: 3.91e-02, z_dist: 1.720
+2026-02-15 13:26:16,757 reid_baseline.train INFO: Epoch[12] Iter[1200/2235] Loss: 7.984, Acc: 0.722, AccCDN: 0.621, Lr: 3.91e-02, z_dist: 1.721
+2026-02-15 13:26:24,250 reid_baseline.train INFO: Epoch[12] Iter[1220/2235] Loss: 7.885, Acc: 0.718, AccCDN: 0.624, Lr: 3.91e-02, z_dist: 1.718
+2026-02-15 13:26:31,757 reid_baseline.train INFO: Epoch[12] Iter[1240/2235] Loss: 7.545, Acc: 0.742, AccCDN: 0.644, Lr: 3.91e-02, z_dist: 1.719
+2026-02-15 13:26:39,259 reid_baseline.train INFO: Epoch[12] Iter[1260/2235] Loss: 7.522, Acc: 0.738, AccCDN: 0.642, Lr: 3.91e-02, z_dist: 1.719
+2026-02-15 13:26:46,761 reid_baseline.train INFO: Epoch[12] Iter[1280/2235] Loss: 7.577, Acc: 0.727, AccCDN: 0.638, Lr: 3.91e-02, z_dist: 1.720
+2026-02-15 13:26:54,251 reid_baseline.train INFO: Epoch[12] Iter[1300/2235] Loss: 7.399, Acc: 0.744, AccCDN: 0.651, Lr: 3.91e-02, z_dist: 1.716
+2026-02-15 13:27:01,761 reid_baseline.train INFO: Epoch[12] Iter[1320/2235] Loss: 7.443, Acc: 0.739, AccCDN: 0.648, Lr: 3.91e-02, z_dist: 1.720
+2026-02-15 13:27:09,276 reid_baseline.train INFO: Epoch[12] Iter[1340/2235] Loss: 7.906, Acc: 0.716, AccCDN: 0.623, Lr: 3.91e-02, z_dist: 1.727
+2026-02-15 13:27:16,771 reid_baseline.train INFO: Epoch[12] Iter[1360/2235] Loss: 7.630, Acc: 0.733, AccCDN: 0.643, Lr: 3.91e-02, z_dist: 1.717
+2026-02-15 13:27:24,269 reid_baseline.train INFO: Epoch[12] Iter[1380/2235] Loss: 7.654, Acc: 0.732, AccCDN: 0.639, Lr: 3.91e-02, z_dist: 1.710
+2026-02-15 13:27:31,767 reid_baseline.train INFO: Epoch[12] Iter[1400/2235] Loss: 7.933, Acc: 0.716, AccCDN: 0.622, Lr: 3.91e-02, z_dist: 1.708
+2026-02-15 13:27:39,264 reid_baseline.train INFO: Epoch[12] Iter[1420/2235] Loss: 7.643, Acc: 0.725, AccCDN: 0.641, Lr: 3.91e-02, z_dist: 1.713
+2026-02-15 13:27:46,779 reid_baseline.train INFO: Epoch[12] Iter[1440/2235] Loss: 7.616, Acc: 0.724, AccCDN: 0.640, Lr: 3.91e-02, z_dist: 1.716
+2026-02-15 13:27:54,291 reid_baseline.train INFO: Epoch[12] Iter[1460/2235] Loss: 7.671, Acc: 0.721, AccCDN: 0.635, Lr: 3.91e-02, z_dist: 1.717
+2026-02-15 13:28:01,793 reid_baseline.train INFO: Epoch[12] Iter[1480/2235] Loss: 7.522, Acc: 0.732, AccCDN: 0.652, Lr: 3.91e-02, z_dist: 1.719
+2026-02-15 13:28:09,297 reid_baseline.train INFO: Epoch[12] Iter[1500/2235] Loss: 7.604, Acc: 0.720, AccCDN: 0.646, Lr: 3.91e-02, z_dist: 1.718
+2026-02-15 13:28:16,800 reid_baseline.train INFO: Epoch[12] Iter[1520/2235] Loss: 7.699, Acc: 0.721, AccCDN: 0.639, Lr: 3.91e-02, z_dist: 1.717
+2026-02-15 13:28:24,300 reid_baseline.train INFO: Epoch[12] Iter[1540/2235] Loss: 7.519, Acc: 0.734, AccCDN: 0.651, Lr: 3.91e-02, z_dist: 1.719
+2026-02-15 13:28:31,796 reid_baseline.train INFO: Epoch[12] Iter[1560/2235] Loss: 7.534, Acc: 0.731, AccCDN: 0.647, Lr: 3.91e-02, z_dist: 1.716
+2026-02-15 13:28:39,311 reid_baseline.train INFO: Epoch[12] Iter[1580/2235] Loss: 7.633, Acc: 0.725, AccCDN: 0.638, Lr: 3.91e-02, z_dist: 1.716
+2026-02-15 13:28:46,812 reid_baseline.train INFO: Epoch[12] Iter[1600/2235] Loss: 7.721, Acc: 0.722, AccCDN: 0.640, Lr: 3.91e-02, z_dist: 1.718
+2026-02-15 13:28:54,300 reid_baseline.train INFO: Epoch[12] Iter[1620/2235] Loss: 7.732, Acc: 0.719, AccCDN: 0.641, Lr: 3.91e-02, z_dist: 1.721
+2026-02-15 13:29:01,811 reid_baseline.train INFO: Epoch[12] Iter[1640/2235] Loss: 7.765, Acc: 0.714, AccCDN: 0.640, Lr: 3.91e-02, z_dist: 1.717
+2026-02-15 13:29:09,318 reid_baseline.train INFO: Epoch[12] Iter[1660/2235] Loss: 7.562, Acc: 0.726, AccCDN: 0.653, Lr: 3.91e-02, z_dist: 1.724
+2026-02-15 13:29:16,821 reid_baseline.train INFO: Epoch[12] Iter[1680/2235] Loss: 7.599, Acc: 0.722, AccCDN: 0.649, Lr: 3.91e-02, z_dist: 1.714
+2026-02-15 13:29:24,327 reid_baseline.train INFO: Epoch[12] Iter[1700/2235] Loss: 7.677, Acc: 0.718, AccCDN: 0.641, Lr: 3.91e-02, z_dist: 1.716
+2026-02-15 13:29:31,834 reid_baseline.train INFO: Epoch[12] Iter[1720/2235] Loss: 7.503, Acc: 0.731, AccCDN: 0.654, Lr: 3.91e-02, z_dist: 1.724
