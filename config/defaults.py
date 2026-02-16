@@ -48,6 +48,15 @@ _C.MODEL.NUM_EXPERTS = 3
 # Number of domains for multi-domain training
 _C.MODEL.NUM_DOMAINS = 2
 
+# Residual Aggregation (breaks convex hull limitation)
+_C.MODEL.RESIDUAL_ENABLED = False
+_C.MODEL.RESIDUAL_HIDDEN_DIM = 256  # MLP hidden dim for residual generator
+
+# Cross-Expert Relational Alignment
+_C.MODEL.ALIGN_ENABLED = False
+_C.MODEL.ALIGN_WEIGHT = 0.1   # Weight for alignment loss
+_C.MODEL.ALIGN_TAU = 0.1      # Temperature for softmax in relation matrix
+
 
 # -----------------------------------------------------------------------------
 # INPUT

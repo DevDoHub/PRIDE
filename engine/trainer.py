@@ -210,12 +210,18 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         feat_final_before_bn = output_dict.get('feat_final_before_bn', feat_final)
         feat_agg_before_bn = output_dict.get('feat_agg_before_bn', feat_agg)
         
+        # Cross-expert alignment loss (computed inside model forward)
+        loss_align = output_dict.get('loss_align', torch.tensor(0.0, device=img.device))
+        
         # Calculate loss
         # ⭐ 传入before_bn特征用于triplet loss和metric loss
         loss = loss_fn(score_expert, score_final, score_agg, 
                       feat_expert, feat_final, feat_agg,
                       target, target_agg, domain_label,
                       feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn)
+        
+        # Add alignment loss
+        loss = loss + loss_align
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:

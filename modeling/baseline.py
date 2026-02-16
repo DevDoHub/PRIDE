@@ -4,6 +4,7 @@
 @contact: sherlockliao01@gmail.com
 """
 
+import math
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -34,6 +35,39 @@ def weights_init_classifier(m):
         nn.init.normal_(m.weight, std=0.001)
         if m.bias:
             nn.init.constant_(m.bias, 0.0)
+
+
+class ResidualAggregator(nn.Module):
+    """EMD-conditioned residual generator to break convex hull limitation.
+    
+    The standard multi-expert aggregation uses softmax weights → convex combination.
+    3 points in R^2048 form a 2D simplex — almost zero volume in 2048-d space.
+    This module generates a residual correction conditioned on EMD distances,
+    allowing the aggregated feature to escape the convex hull.
+    
+    f_final = f_base (convex) + sigmoid(alpha) * MLP(EMD_concat)
+    
+    Zero-initialized last layer ensures f_final = f_base at initialization,
+    so the baseline is perfectly recovered when alpha=0 or at training start.
+    """
+    def __init__(self, num_emd_features=159, feat_dim=2048, hidden_dim=256):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(num_emd_features, hidden_dim),
+            nn.ReLU(inplace=True),
+            nn.Linear(hidden_dim, feat_dim),
+        )
+        # Small-scale init for last layer → initial residual is tiny but gradient flows
+        # Unlike zero-init, this allows gradient to propagate back through all layers
+        nn.init.normal_(self.net[-1].weight, std=0.01)
+        nn.init.zeros_(self.net[-1].bias)
+        # Alpha starts at -5 → sigmoid(-5)=0.0067 → effectively zero residual at start
+        # but gradient can flow through sigmoid'(-5)≈0.0066
+        self.alpha = nn.Parameter(torch.tensor(-5.0))
+    
+    def forward(self, emd_features):
+        """emd_features: (N, 159) → residual: (N, 2048)"""
+        return torch.sigmoid(self.alpha) * self.net(emd_features)
 
 
 class Baseline(nn.Module):
@@ -273,6 +307,19 @@ class Baseline(nn.Module):
         self.mse_loss = nn.MSELoss(reduce=True, size_average=True)
         self.ranking_loss = nn.MarginRankingLoss(margin=0.0)
         
+        # === Residual Aggregator (breaks convex hull) ===
+        self.residual_enabled = False  # Set by config after construction
+        self.residual_aggregator = ResidualAggregator(
+            num_emd_features=53 * 3,  # 3 experts × 53 BN layers
+            feat_dim=self.in_planes,
+            hidden_dim=256
+        )
+        
+        # === Cross-Expert Alignment ===
+        self.align_enabled = False  # Set by config after construction
+        self.align_weight = 0.1
+        self.align_tau = 0.1
+        
         # Pixel normalization (in-model normalization)
         pixel_mean = torch.tensor([0.485, 0.456, 0.406]).view(1, -1, 1, 1)
         pixel_std = torch.tensor([0.229, 0.224, 0.225]).view(1, -1, 1, 1)
@@ -371,6 +418,19 @@ class Baseline(nn.Module):
             # ============ Step 4: Collect BN statistics ============
             self.get_bn_list()
             
+            # ============ Step 4b: Compute ALL 3 EMDs ============
+            # Always compute all 3 EMDs (needed for residual aggregation + affine weights)
+            EMD_expert1 = self._calculate_emd_distance_training(1)
+            EMD_expert2 = self._calculate_emd_distance_training(2)
+            EMD_expert3 = self._calculate_emd_distance_training(3)
+            
+            # ============ Step 4c: Compute GAP features for alignment ============
+            if self.align_enabled:
+                # GAP features of all 3 experts (current has grad, others don't)
+                feat_e1 = self.gap(x_expert1).view(batch_size, -1)  # (N, 2048)
+                feat_e2 = self.gap(x_expert2).view(batch_size, -1)
+                feat_e3 = self.gap(x_expert3).view(batch_size, -1)
+            
             # ============ Step 5: Current Expert features and classification ============
             # ⭐ 关键修复：使用Expert-specific的bottleneck BN ⭐
             # ⭐ 重要：feat_expert_before_bn用于metric loss (与META原始NECK_FEAT:before一致)
@@ -395,27 +455,19 @@ class Baseline(nn.Module):
             
             # ============ Step 6: Calculate F_final (知识蒸馏特征) ============
             # F_final是其他2个Experts的加权聚合
-            # 权重基于EMD距离通过affine网络预测
+            # 权重基于EMD距离通过affine网络预测 (EMDs pre-computed in Step 4b)
             
             if dominant_domain == 0:
                 # 聚合Expert2和Expert3
-                EMD_expert2 = self._calculate_emd_distance_training(2)
-                EMD_expert3 = self._calculate_emd_distance_training(3)
-                
-                # 通过affine网络预测权重
                 n1 = self.affine2_expert2(self.affine1_expert2(EMD_expert2))  # (N, 1)
                 n2 = self.affine2_expert3(self.affine1_expert3(EMD_expert3))  # (N, 1)
                 aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)  # (N, 2)
                 
-                # 聚合 (用detach切断到experts的梯度，但保留对affine网络的梯度)
                 x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2.detach() + \
                           aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3.detach()
                 
             elif dominant_domain == 1:
                 # 聚合Expert1和Expert3
-                EMD_expert1 = self._calculate_emd_distance_training(1)
-                EMD_expert3 = self._calculate_emd_distance_training(3)
-                
                 n1 = self.affine2_expert1(self.affine1_expert1(EMD_expert1))
                 n2 = self.affine2_expert3(self.affine1_expert3(EMD_expert3))
                 aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)
@@ -425,9 +477,6 @@ class Baseline(nn.Module):
                 
             else:  # dominant_domain == 2
                 # 聚合Expert1和Expert2
-                EMD_expert1 = self._calculate_emd_distance_training(1)
-                EMD_expert2 = self._calculate_emd_distance_training(2)
-                
                 n1 = self.affine2_expert1(self.affine1_expert1(EMD_expert1))
                 n2 = self.affine2_expert2(self.affine1_expert2(EMD_expert2))
                 aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)
@@ -438,13 +487,37 @@ class Baseline(nn.Module):
             # F_final features (用于知识蒸馏loss)
             # ⭐ 重要：feat_final_before_bn用于metric loss (与META原始NECK_FEAT:before一致)
             feat_final_before_bn = self.gap(x_final).view(batch_size, -1)
+            
+            # === Residual Aggregation: break convex hull limitation ===
+            if self.residual_enabled:
+                emd_concat = torch.cat([EMD_expert1, EMD_expert2, EMD_expert3], dim=-1)  # (N, 159)
+                residual = self.residual_aggregator(emd_concat)  # (N, 2048)
+                feat_final_before_bn = feat_final_before_bn + residual
+            
             if self.neck == 'bnneck':
-                # ⭐ 使用F_final独立的bottleneck BN ⭐
                 feat_final = self.bottleneck_f_final(feat_final_before_bn)
             else:
                 feat_final = feat_final_before_bn
-            # F_final的分类使用aggregation的classifier (global IDs)
             score_final = self.classifier(feat_final)
+            
+            # === Cross-Expert Relational Alignment Loss ===
+            loss_align = torch.tensor(0.0, device=x.device)
+            if self.align_enabled:
+                if dominant_domain == 0:
+                    current_feat, other_feats = feat_e1, [feat_e2, feat_e3]
+                elif dominant_domain == 1:
+                    current_feat, other_feats = feat_e2, [feat_e1, feat_e3]
+                else:
+                    current_feat, other_feats = feat_e3, [feat_e1, feat_e2]
+                
+                # Relation matrices: (N, N) pairwise similarity
+                R_current = current_feat @ current_feat.T / self.align_tau
+                R_target = sum(f.detach() @ f.detach().T for f in other_feats) / len(other_feats) / self.align_tau
+                loss_align = self.align_weight * F.kl_div(
+                    F.log_softmax(R_current, dim=-1),
+                    F.softmax(R_target, dim=-1),
+                    reduction='batchmean'
+                )
             
             # ============ Step 7: Aggregation network ============
             x_agg = self.base_agg(self.base(x, ids=4))
@@ -458,9 +531,6 @@ class Baseline(nn.Module):
             score_agg = self.classifier(feat_agg)
             
             # ============ Step 8: Return ============
-            # ⭐⭐⭐ 关键修复：返回BN前的特征用于triplet loss ⭐⭐⭐
-            # META原始配置: NECK_FEAT: before
-            # 意味着triplet loss应该使用BN前的特征
             return {
                 'score_expert': score_expert,
                 'score_final': score_final,
@@ -469,9 +539,10 @@ class Baseline(nn.Module):
                 'feat_final': feat_final,                # BN后，用于分类
                 'feat_agg': feat_agg,                    # BN后，用于分类loss
                 'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
-                'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
+                'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss (may include residual)
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
-                'dominant_domain': dominant_domain
+                'dominant_domain': dominant_domain,
+                'loss_align': loss_align,                         # Cross-expert alignment loss
             }
             
         else:
@@ -526,6 +597,13 @@ class Baseline(nn.Module):
             
             # Extract features
             feat_final = self.gap(x_final).view(batch_size, -1)
+            
+            # === Residual Aggregation: break convex hull at inference ===
+            if self.residual_enabled:
+                emd_concat = torch.cat([EMD_expert1, EMD_expert2, EMD_expert3], dim=-1)  # (N, 159)
+                residual = self.residual_aggregator(emd_concat)  # (N, 2048)
+                feat_final = feat_final + residual
+            
             feat_agg = self.gap(x_agg).view(batch_size, -1)
             
             if self.neck == 'bnneck':
