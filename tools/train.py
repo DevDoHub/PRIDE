@@ -8,10 +8,28 @@ import argparse
 import os
 import sys
 import torch
+import random
+import numpy as np
 
 from torch.backends import cudnn
 
 sys.path.append('.')
+
+
+def set_seed(seed=3407):
+    """固定随机种子以确保实验可复现
+    
+    Args:
+        seed: 随机种子，默认3407 (Torchseed论文推荐的最优种子)
+    """
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    # 确保CUDA运算确定性
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False  # 牺牲少量性能换取可复现性
+    print(f"🔒 Random seed fixed to {seed} for reproducibility")
 from config import cfg
 from data import make_data_loader
 from engine.trainer import do_train, do_train_with_center
@@ -185,7 +203,10 @@ def main():
 
     if cfg.MODEL.DEVICE == "cuda":
         os.environ['CUDA_VISIBLE_DEVICES'] = cfg.MODEL.DEVICE_ID    # new add by gu
-    cudnn.benchmark = True
+    
+    # ⭐ 固定随机种子以确保实验可复现（论文发表必需）
+    set_seed(seed=3407)
+    
     train(cfg)
 
 
