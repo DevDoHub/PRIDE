@@ -1,0 +1,40 @@
+2026-02-17 08:18:55 ================================================================================
+2026-02-17 08:18:55 Step 0: 特征提取
+2026-02-17 08:18:55 模型: /root/reid-strong-baseline/resnet50_model_110.pth
+2026-02-17 08:18:55 保存目录: /root/reid-strong-baseline/META_EXPERIMENTS/data
+2026-02-17 08:18:55 日志: /root/reid-strong-baseline/META_EXPERIMENTS/logs/step0_extract_20260217_081855.log
+2026-02-17 08:18:55 ================================================================================
+2026-02-17 08:18:59 数据集: query=3368, gallery=15913, total=19281
+2026-02-17 08:18:59 
+[提取特征] Forward all experts + aggregation...
+2026-02-17 08:19:55 特征维度: (19281, 2048)
+2026-02-17 08:19:55 EMD weights 维度: (19281, 3)
+2026-02-17 08:19:55 
+[保存 BN 参数]...
+2026-02-17 08:19:55   bottleneck_f_final: mean_avg=0.063549, var_avg=0.000191
+2026-02-17 08:19:55   bottleneck_f_final_test: mean_avg=0.000000, var_avg=1.000000
+2026-02-17 08:19:55   bottleneck_agg: mean_avg=0.038723, var_avg=0.000255
+2026-02-17 08:19:55   bottleneck_expert1: mean_avg=0.075200, var_avg=0.000308
+2026-02-17 08:19:55   bottleneck_expert2: mean_avg=0.082739, var_avg=0.000538
+2026-02-17 08:19:55   bottleneck_expert3: mean_avg=0.038117, var_avg=0.000252
+2026-02-17 08:19:55 
+[Sanity Check]
+2026-02-17 08:19:55   cos(E1,E2)=0.9476, cos(E1,E3)=0.9393, cos(E2,E3)=0.9272
+2026-02-17 08:19:55   ✓ Expert 特征确实不同
+2026-02-17 08:19:55   cos(Agg, Expert_fused) 分布: mean=0.8737, std=0.0096, min=0.8195, max=0.8960
+2026-02-17 08:19:55   📊 Agg 和 Expert_fused 中等相似，可能有部分互补信息
+2026-02-17 08:19:55 
+  EMD 权重统计:
+2026-02-17 08:19:55     E2(CSYSU): mean=0.2275, std=0.1261
+2026-02-17 08:19:55     E3(CUHK03): mean=0.2167, std=0.1590
+2026-02-17 08:19:55     E1(MSMT):  mean=0.5558, std=0.1900
+2026-02-17 08:19:55 
+[保存文件]...
+2026-02-17 08:19:56   特征: /root/reid-strong-baseline/META_EXPERIMENTS/data/features.npz (632.3 MB)
+2026-02-17 08:19:56   BN 参数: /root/reid-strong-baseline/META_EXPERIMENTS/data/bn_params.pth
+2026-02-17 08:19:56   BN modules: /root/reid-strong-baseline/META_EXPERIMENTS/data/bn_modules.pth
+2026-02-17 08:19:56 
+================================================================================
+2026-02-17 08:19:56 Step 0 完成！
+2026-02-17 08:19:56 样本数: query=3368, gallery=15913, total=19281
+2026-02-17 08:19:56 ================================================================================

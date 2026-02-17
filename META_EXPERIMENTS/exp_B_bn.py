@@ -19,7 +19,7 @@ import torch
 sys.path.insert(0, '/root/reid-strong-baseline')
 sys.path.insert(0, '/root/reid-strong-baseline/META_EXPERIMENTS')
 
-from utils import (
+from META_EXPERIMENTS.utils import (
     setup_logger, load_features, load_bn_params, load_bn_modules,
     l2_normalize, apply_bn_numpy, apply_bn_module, recalibrate_bn, evaluate,
     fuse_experts, fuse_experts_emd,

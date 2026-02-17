@@ -19,7 +19,7 @@ import numpy as np
 sys.path.insert(0, '/root/reid-strong-baseline')
 sys.path.insert(0, '/root/reid-strong-baseline/META_EXPERIMENTS')
 
-from .utils import (
+from META_EXPERIMENTS.utils import (
     setup_logger, load_features,
     l2_normalize, evaluate,
     fuse_experts, fuse_experts_emd,

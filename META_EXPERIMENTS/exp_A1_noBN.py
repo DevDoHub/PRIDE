@@ -16,7 +16,7 @@ import os
 sys.path.insert(0, '/root/reid-strong-baseline')
 sys.path.insert(0, '/root/reid-strong-baseline/META_EXPERIMENTS')
 
-from utils import (
+from META_EXPERIMENTS.utils import (
     setup_logger, load_features, load_bn_params,
     l2_normalize, apply_bn_numpy, evaluate,
     fuse_experts, fuse_experts_emd,
@@ -151,7 +151,7 @@ def main():
     logger.info(f"{'A1-d  Affine最优 (noBN)':30s} {best_mAP_d:>7.1%} {best_r1_d:>7.1%}   w=({best_w_d[0]:.2f},{best_w_d[1]:.2f},{best_w_d[2]:.2f})")
     logger.info(f"{'A1-f  EMD逐样本 (noBN)':30s} {mAP_emd:>7.1%} {r1_emd:>7.1%}")
     logger.info(f"{'A1-b  等权平均 (noBN)':30s} {mAP_avg:>7.1%} {r1_avg:>7.1%}")
-    logger.info(f"{'A1'-b Agg (BN)':30s} {mAP_agg_bn:>7.1%} {r1_agg_bn:>7.1%}")
+    logger.info(f"{'A1 -b Agg (BN)':30s} {mAP_agg_bn:>7.1%} {r1_agg_bn:>7.1%}")
     logger.info("-" * 50)
     logger.info(f"Expert内在质量 (凸组合 vs Agg_noBN): {(best_mAP_c - mAP_agg_nobn)*100:+.2f}%")
     logger.info(f"凸包限制 (Affine vs 凸组合):         {(best_mAP_d - best_mAP_c)*100:+.2f}%")
