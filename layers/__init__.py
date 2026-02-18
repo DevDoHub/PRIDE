@@ -9,6 +9,7 @@ import torch.nn.functional as F
 
 from .triplet_loss import TripletLoss, CrossEntropyLabelSmooth
 from .center_loss import CenterLoss
+from .expert_diversity_loss import ExpertDiversityLoss
 import torch
 import torch.nn as nn
 

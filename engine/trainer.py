@@ -99,7 +99,8 @@ def create_supervised_trainer(model, optimizer, loss_fn,
 
 
 def create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, cetner_loss_weight,
-                              device=None, use_fp16=False, freeze_backbone_iters=500):
+                              device=None, use_fp16=False, freeze_backbone_iters=500, conflict_logger=None,
+                              expert_div_loss_fn=None):
     """
     Factory function for creating a trainer for supervised models
 
@@ -137,6 +138,7 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
     iteration_counter = [0]  # 使用list来在闭包中修改
     backbone_frozen = [False]
     backbone_unfrozen = [False]
+    _current_epoch = [1]  # 供 conflict_logger 使用，由外部 epoch handler 更新
     
     def _freeze_backbone(actual_model):
         """冻结backbone (base和base_agg)，并设置BN为eval模式"""
@@ -216,11 +218,21 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
                       feat_expert, feat_final, feat_agg,
                       target, target_agg, domain_label,
                       feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn)
-        
+
+        # ⭐ Expert BN Diversity Loss：最大化 Expert 间 BN 参数距离，防止 Expert collapse
+        if expert_div_loss_fn is not None:
+            _active_domain = int(domain_label[0].item())
+            div_loss = expert_div_loss_fn(_active_domain)
+            loss = loss + div_loss
+
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
+            # ⭐ Conflict logging: unscale 后梯度已还原成真实值，此时 snapshot
+            if conflict_logger is not None:
+                _domain_id = int(domain_label[0].item())
+                conflict_logger.after_backward(_domain_id, _current_epoch[0], current_iter)
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
             scaler.step(optimizer)
             scaler.update()
@@ -237,6 +249,10 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
             optimizer_center.step()
         else:
             loss.backward()
+            # ⭐ Conflict logging: FP32 路径，backward 后梯度直接可用
+            if conflict_logger is not None:
+                _domain_id = int(domain_label[0].item())
+                conflict_logger.after_backward(_domain_id, _current_epoch[0], current_iter)
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
             optimizer.step()
             
@@ -251,7 +267,9 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         acc = (score_agg.max(1)[1] == target_agg).float().mean()
         return loss.item(), acc.item()
 
-    return Engine(_update)
+    trainer = Engine(_update)
+    trainer._conflict_current_epoch = _current_epoch  # 暴露给外部 epoch handler 更新
+    return trainer
 
 
 def create_supervised_evaluator(model, metrics,
@@ -379,7 +397,10 @@ def do_train_with_center(
         scheduler,
         loss_fn,
         num_query,
-        start_epoch
+        start_epoch,
+        conflict_logger=None,
+        expert_div_loss_fn=None,
+        cka_logger=None
 ):
     log_period = cfg.SOLVER.LOG_PERIOD
     checkpoint_period = cfg.SOLVER.CHECKPOINT_PERIOD
@@ -397,7 +418,9 @@ def do_train_with_center(
     freeze_backbone_iters = cfg.SOLVER.FREEZE_BACKBONE_ITERS if hasattr(cfg.SOLVER, 'FREEZE_BACKBONE_ITERS') else 500
     trainer = create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, 
                                                      cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device, use_fp16=use_fp16,
-                                                     freeze_backbone_iters=freeze_backbone_iters)
+                                                     freeze_backbone_iters=freeze_backbone_iters,
+                                                     conflict_logger=conflict_logger,
+                                                     expert_div_loss_fn=expert_div_loss_fn)
     evaluator = create_supervised_evaluator(model, metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)}, device=device)
     checkpointer = ModelCheckpoint(output_dir, cfg.MODEL.NAME, checkpoint_period, n_saved=10, require_empty=False)
     timer = Timer(average=True)
@@ -417,6 +440,12 @@ def do_train_with_center(
     @trainer.on(Events.STARTED)
     def start_training(engine):
         engine.state.epoch = start_epoch
+
+    @trainer.on(Events.EPOCH_STARTED)
+    def update_conflict_epoch(engine):
+        # 同步当前 epoch 到 conflict_logger（_update 闭包中的 _current_epoch 共享引用）
+        if conflict_logger is not None:
+            trainer._conflict_current_epoch[0] = engine.state.epoch
 
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_training_loss(engine):
@@ -445,7 +474,14 @@ def do_train_with_center(
         timer.reset()
 
     @trainer.on(Events.EPOCH_COMPLETED)
-    def log_validation_results(engine):
+    def log_conflict_summary_and_validate(engine):
+        # 每 epoch 结束：打印 conflict 摘要
+        if conflict_logger is not None:
+            conflict_logger.print_summary(engine.state.epoch)
+        # ⭐ Expert BN 相似度日志（collapse 诊断，每 epoch 打印）
+        if expert_div_loss_fn is not None:
+            expert_div_loss_fn.log_similarity(engine.state.epoch)
+        # 定期 validation
         if engine.state.epoch % eval_period == 0:
             evaluator.run(val_loader)
             cmc, mAP = evaluator.state.metrics['r1_mAP']
@@ -453,5 +489,18 @@ def do_train_with_center(
             logger.info("mAP: {:.1%}".format(mAP))
             for r in [1, 5, 10]:
                 logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
+            # ⭐ Feature CKA：测量 Expert 特征子空间相似度
+            if cka_logger is not None:
+                cka_logger.compute_and_log(engine.state.epoch, mAP=mAP)
+            # ⭐ 记录 mAP 到 conflict logger
+            if conflict_logger is not None:
+                conflict_logger.after_eval(engine.state.epoch, mAP)
+
+    @trainer.on(Events.COMPLETED)
+    def save_conflict_data(engine):
+        if conflict_logger is not None:
+            conflict_logger.save(output_dir)
+        if cka_logger is not None:
+            cka_logger.save(output_dir)
 
     trainer.run(train_loader, max_epochs=epochs)
