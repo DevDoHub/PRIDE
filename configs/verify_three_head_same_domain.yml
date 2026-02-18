@@ -1,8 +1,13 @@
 # 验证实验3: 三头同域 (Three Heads Same Domain)
 # 目的: 区分 "多头结构正则化" vs "域多样性带来的梯度差异"
 # 
-# 设置: 3个Expert全部用MSMT17数据训练 (复制3份, 不同PID空间, 不同domain label)
+# 设置: 3个Expert全部用MSMT17数据训练 (复制3份，相同PID空间，不同domain label)
 # 保持多头结构完全不变, 只去掉了域多样性
+#
+# 训练调整:
+#   - MAX_EPOCHS增加到360（3倍），补偿单域数据导致的batch数少（96 vs 255）
+#   - 总iterations: 96*360=34560，与MSMT单域baseline（255*120=30600）相当
+#   - EVAL_PERIOD=30，减少validation开销
 #
 # 判读:
 #   - 若 Exp-3 ≈ Exp-1(68.4%) → 多头正则化是核心, 域多样性不重要
@@ -41,7 +46,8 @@ DATALOADER:
 
 SOLVER:
   OPTIMIZER_NAME: 'SGD'
-  MAX_EPOCHS: 120
+  MAX_EPOCHS: 360  # 增加到3倍，补偿单域数据量少（96 batch/epoch vs baseline 255）
+                   # 总iterations: 96*360=34560 vs baseline 255*120=30600
   BASE_LR: 0.08
   MOMENTUM: 0.9
   NESTEROV: True
@@ -61,16 +67,16 @@ SOLVER:
   WEIGHT_DECAY_BIAS: 0.0
   IMS_PER_BATCH: 128
   LR_SCHEDULER: 'CosineAnnealingLR'
-  STEPS: [40, 70]
+  STEPS: [40, 70]  # 这些step对CosineAnnealingLR无效，保留只是为了兼容
   GAMMA: 0.1
   ETA_MIN_LR: 0.00004
   WARMUP_FACTOR: 0.1
   WARMUP_ITERS: 500
   WARMUP_METHOD: 'linear'
   FREEZE_BACKBONE_ITERS: 500
-  CHECKPOINT_PERIOD: 10
+  CHECKPOINT_PERIOD: 30  # 每30 epochs保存一次（减少IO）
   LOG_PERIOD: 20
-  EVAL_PERIOD: 10
+  EVAL_PERIOD: 30  # 每30 epochs验证一次（加速训练）
 
 TEST:
   IMS_PER_BATCH: 128
