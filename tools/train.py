@@ -8,28 +8,10 @@ import argparse
 import os
 import sys
 import torch
-import random
-import numpy as np
 
 from torch.backends import cudnn
 
 sys.path.append('.')
-
-
-def set_seed(seed=3407):
-    """固定随机种子以确保实验可复现
-    
-    Args:
-        seed: 随机种子，默认3407 (Torchseed论文推荐的最优种子)
-    """
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
-    # 确保CUDA运算确定性
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False  # 牺牲少量性能换取可复现性
-    print(f"🔒 Random seed fixed to {seed} for reproducibility")
 from config import cfg
 from data import make_data_loader
 from engine.trainer import do_train, do_train_with_center
@@ -38,6 +20,7 @@ from layers import make_loss, make_loss_with_center
 from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR, WarmupCosineAnnealingLR
 
 from utils.logger import setup_logger
+from utils.env import seed_all_rng
 
 
 def make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch=0):
@@ -204,8 +187,24 @@ def main():
     if cfg.MODEL.DEVICE == "cuda":
         os.environ['CUDA_VISIBLE_DEVICES'] = cfg.MODEL.DEVICE_ID    # new add by gu
     
-    # ⭐ 固定随机种子以确保实验可复现（论文发表必需）
-    set_seed(seed=3407)
+    # Set random seed (like META)
+    # cfg.SEED=None: generate random seed (fast, non-reproducible) 
+    # cfg.SEED=1234: fixed seed (slightly slower, fully reproducible)
+    actual_seed = seed_all_rng(cfg.SEED)
+    if cfg.SEED is None:
+        logger.info(f"🎲 Using generated random seed {actual_seed} (non-reproducible)")
+    else:
+        logger.info(f"🔒 Using fixed seed {actual_seed} for full reproducibility")
+    
+    # Configure cudnn benchmark (like META)
+    # True: faster but non-deterministic
+    # False: slower but deterministic (for full reproducibility, set both SEED and CUDNN_BENCHMARK=False)
+    cudnn.benchmark = cfg.CUDNN_BENCHMARK
+    if cfg.CUDNN_BENCHMARK:
+        logger.info("⚡ cudnn.benchmark=True (faster training, non-deterministic)")
+    else:
+        logger.info("🐢 cudnn.benchmark=False (deterministic, slower training)")
+        cudnn.deterministic = True
     
     train(cfg)
 

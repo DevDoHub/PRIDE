@@ -197,3 +197,14 @@ _C.TEST.FEAT_NORM = 'yes'
 # ---------------------------------------------------------------------------- #
 # Path to checkpoint and saved log of trained model
 _C.OUTPUT_DIR = ""
+
+# Random seed for reproducibility
+# If None, will generate a random seed based on time and process ID (like META)
+# If set to a fixed number (e.g., 1234), training will be fully reproducible
+# Note: Setting a fixed seed may slightly reduce training speed
+_C.SEED = None
+
+# Benchmark different cudnn algorithms (like META)
+# If True: faster training but non-deterministic
+# If False: slower but deterministic (required for full reproducibility)
+_C.CUDNN_BENCHMARK = True
