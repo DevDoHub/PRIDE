@@ -100,7 +100,7 @@ def create_supervised_trainer(model, optimizer, loss_fn,
 
 def create_supervised_trainer_with_center(model, center_criterion, optimizer, optimizer_center, loss_fn, cetner_loss_weight,
                               device=None, use_fp16=False, freeze_backbone_iters=500, conflict_logger=None,
-                              expert_div_loss_fn=None):
+                              expert_div_loss_fn=None, domain_suppress_loss_fn=None):
     """
     Factory function for creating a trainer for supervised models
 
@@ -224,6 +224,15 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
             _active_domain = int(domain_label[0].item())
             div_loss = expert_div_loss_fn(_active_domain)
             loss = loss + div_loss
+        
+        # ⭐ Domain Drift Projection: iteration级日志（投影在model forward中已完成）
+        if domain_suppress_loss_fn is not None and current_iter % 100 == 0:
+            actual_model = model.module if hasattr(model, 'module') else model
+            dp = getattr(actual_model, 'drift_projection', None)
+            if dp is not None and dp.drift_basis_initialized:
+                logger.info(f"  [DriftProjection] iter={current_iter}: "
+                           f"proj_ratio={dp.last_proj_ratio:.4f}, "
+                           f"proj_norm={dp.last_proj_norm:.4f}")
 
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:
@@ -400,7 +409,8 @@ def do_train_with_center(
         start_epoch,
         conflict_logger=None,
         expert_div_loss_fn=None,
-        cka_logger=None
+        cka_logger=None,
+        domain_suppress_loss_fn=None
 ):
     log_period = cfg.SOLVER.LOG_PERIOD
     checkpoint_period = cfg.SOLVER.CHECKPOINT_PERIOD
@@ -420,7 +430,8 @@ def do_train_with_center(
                                                      cfg.SOLVER.CENTER_LOSS_WEIGHT, device=device, use_fp16=use_fp16,
                                                      freeze_backbone_iters=freeze_backbone_iters,
                                                      conflict_logger=conflict_logger,
-                                                     expert_div_loss_fn=expert_div_loss_fn)
+                                                     expert_div_loss_fn=expert_div_loss_fn,
+                                                     domain_suppress_loss_fn=domain_suppress_loss_fn)
     evaluator = create_supervised_evaluator(model, metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)}, device=device)
     checkpointer = ModelCheckpoint(output_dir, cfg.MODEL.NAME, checkpoint_period, n_saved=10, require_empty=False)
     timer = Timer(average=True)
@@ -481,6 +492,12 @@ def do_train_with_center(
         # ⭐ Expert BN 相似度日志（collapse 诊断，每 epoch 打印）
         if expert_div_loss_fn is not None:
             expert_div_loss_fn.log_similarity(engine.state.epoch)
+        # ⭐ Domain Drift Projection 日志
+        if domain_suppress_loss_fn is not None:
+            actual_model = model.module if hasattr(model, 'module') else model
+            dp = getattr(actual_model, 'drift_projection', None)
+            if dp is not None:
+                dp.log_status(engine.state.epoch)
         # 定期 validation
         if engine.state.epoch % eval_period == 0:
             evaluator.run(val_loader)

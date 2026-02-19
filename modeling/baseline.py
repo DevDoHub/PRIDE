@@ -279,6 +279,9 @@ class Baseline(nn.Module):
         self.register_buffer('pixel_mean', pixel_mean)
         self.register_buffer('pixel_std', pixel_std)
         
+        # Domain Drift Projection (set externally if enabled)
+        self.drift_projection = None
+        
         # Initialize BN statistics lists
         self.init_bn_lists()
         self.init_in_lists()
@@ -448,30 +451,37 @@ class Baseline(nn.Module):
             
             # ============ Step 7: Aggregation network ============
             x_agg = self.base_agg(self.base(x, ids=4))
-            # ⭐ 保存BN前的特征用于triplet loss
             feat_agg_before_bn = self.gap(x_agg).view(batch_size, -1)
+            
+            # ⭐⭐⭐ Domain Drift Projection: 结构性移除domain-sensitive分量 ⭐⭐⭐
+            if self.drift_projection is not None:
+                # 计算expert GAP特征用于更新drift basis
+                with torch.no_grad():
+                    feat_e1_gap = self.gap(x_expert1).view(batch_size, -1)
+                    feat_e2_gap = self.gap(x_expert2).view(batch_size, -1)
+                    feat_e3_gap = self.gap(x_expert3).view(batch_size, -1)
+                self.drift_projection.update_drift_basis([feat_e1_gap, feat_e2_gap, feat_e3_gap])
+                # 投影：移除feat_agg中的drift分量（可微分，梯度在正交补空间中传播）
+                feat_agg_before_bn = self.drift_projection.project(feat_agg_before_bn)
+            
             if self.neck == 'bnneck':
-                # ⭐ 使用Aggregation独立的bottleneck BN ⭐
                 feat_agg = self.bottleneck_agg(feat_agg_before_bn)
             else:
                 feat_agg = feat_agg_before_bn
             score_agg = self.classifier(feat_agg)
             
             # ============ Step 8: Return ============
-            # ⭐⭐⭐ 关键修复：返回BN前的特征用于triplet loss ⭐⭐⭐
-            # META原始配置: NECK_FEAT: before
-            # 意味着triplet loss应该使用BN前的特征
             return {
                 'score_expert': score_expert,
                 'score_final': score_final,
                 'score_agg': score_agg,
-                'feat_expert': feat_expert,              # BN后，用于分类loss
-                'feat_final': feat_final,                # BN后，用于分类
-                'feat_agg': feat_agg,                    # BN后，用于分类loss
-                'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
-                'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
-                'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
-                'dominant_domain': dominant_domain
+                'feat_expert': feat_expert,
+                'feat_final': feat_final,
+                'feat_agg': feat_agg,
+                'feat_expert_before_bn': feat_expert_before_bn,
+                'feat_final_before_bn': feat_final_before_bn,
+                'feat_agg_before_bn': feat_agg_before_bn,
+                'dominant_domain': dominant_domain,
             }
             
         else:
@@ -527,6 +537,10 @@ class Baseline(nn.Module):
             # Extract features
             feat_final = self.gap(x_final).view(batch_size, -1)
             feat_agg = self.gap(x_agg).view(batch_size, -1)
+            
+            # ⭐ 推理时也应用drift projection（使用训练时学到的drift_basis）
+            if self.drift_projection is not None:
+                feat_agg = self.drift_projection.project(feat_agg)
             
             if self.neck == 'bnneck':
                 # ⭐⭐⭐ 关键修复：推理时使用专用的 bottleneck_f_final_test ⭐⭐⭐

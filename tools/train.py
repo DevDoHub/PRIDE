@@ -17,6 +17,7 @@ from data import make_data_loader
 from engine.trainer import do_train, do_train_with_center
 from modeling import build_model
 from layers import make_loss, make_loss_with_center
+from layers import DomainSuppressLoss
 from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR, WarmupCosineAnnealingLR
 
 from utils.logger import setup_logger
@@ -135,6 +136,22 @@ def train(cfg):
         else:
             print('Only support pretrain_choice for imagenet and self, but got {}'.format(cfg.MODEL.PRETRAIN_CHOICE))
 
+        # ⭐ Domain Drift Projection: 挂载到model上，在forward中结构性移除drift分量
+        domain_suppress_loss_fn = None  # 保留变量名以兼容trainer签名
+        if getattr(cfg.SOLVER, 'DOMAIN_SUPPRESS_ENABLED', False):
+            drift_proj = DomainSuppressLoss(
+                feature_dim=2048,
+                top_k=getattr(cfg.SOLVER, 'DOMAIN_SUPPRESS_TOP_K', 2),
+                momentum=getattr(cfg.SOLVER, 'DOMAIN_SUPPRESS_MOMENTUM', 0.99),
+                warmup_iters=getattr(cfg.SOLVER, 'DOMAIN_SUPPRESS_WARMUP', 1000),
+                loss_weight=0.0  # 不用于loss，投影在forward中完成
+            ).to(cfg.MODEL.DEVICE)
+            model.drift_projection = drift_proj
+            domain_suppress_loss_fn = True  # 非None即可，用于trainer日志判断
+            print(f'✅ Domain Drift Projection enabled: '
+                  f'top_k={cfg.SOLVER.DOMAIN_SUPPRESS_TOP_K}, '
+                  f'warmup={cfg.SOLVER.DOMAIN_SUPPRESS_WARMUP}')
+
         do_train_with_center(
             cfg,
             model,
@@ -146,7 +163,8 @@ def train(cfg):
             scheduler,
             loss_func,
             num_query,
-            start_epoch
+            start_epoch,
+            domain_suppress_loss_fn=domain_suppress_loss_fn
         )
     else:
         print("Unsupported value for cfg.MODEL.IF_WITH_CENTER {}, only support yes or no!\n".format(cfg.MODEL.IF_WITH_CENTER))

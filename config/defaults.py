@@ -150,6 +150,14 @@ _C.SOLVER.EXPERT_DIV_LOSS_WEIGHT = 0.01
 _C.SOLVER.WEIGHT_DECAY = 0.0005
 _C.SOLVER.WEIGHT_DECAY_BIAS = 0.
 
+# Domain Suppress Loss settings
+# 约束Agg特征远离domain-sensitive子空间
+_C.SOLVER.DOMAIN_SUPPRESS_ENABLED = False  # 是否启用
+_C.SOLVER.DOMAIN_SUPPRESS_WEIGHT = 0.1     # loss权重
+_C.SOLVER.DOMAIN_SUPPRESS_TOP_K = 2        # 使用drift basis的前k个主成分
+_C.SOLVER.DOMAIN_SUPPRESS_MOMENTUM = 0.99  # EMA更新动量
+_C.SOLVER.DOMAIN_SUPPRESS_WARMUP = 1000    # warmup iterations
+
 # decay rate of learning rate
 _C.SOLVER.GAMMA = 0.1
 # decay step of learning rate
