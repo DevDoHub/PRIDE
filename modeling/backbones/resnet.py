@@ -90,11 +90,36 @@ class IN_cal(nn.Module):
         
         return x
     
+class DomainAdapter(nn.Module):
+    """低秩域特异性适配器 (Domain-Specific Low-Rank Adapter)
+    
+    类似 LoRA 的旁路结构，为每个 Expert 提供域特异性的特征修正。
+    结构: input -> down_proj (1x1 conv, C_in -> rank) -> up_proj (1x1 conv, rank -> C_out) -> output
+    
+    关键设计:
+    - up_proj 初始化为 0，确保训练初期 adapter 输出恒为 0，不破坏预训练权重
+    - 参数量极少：每个 adapter 仅 (C_in * rank + rank * C_out) 个参数
+    - stride 参数确保与对应 conv 层的空间维度一致
+    """
+    def __init__(self, in_channels, out_channels, rank=4, stride=1):
+        super(DomainAdapter, self).__init__()
+        self.down = nn.Conv2d(in_channels, rank, kernel_size=1, stride=stride, bias=False)
+        self.up = nn.Conv2d(rank, out_channels, kernel_size=1, bias=False)
+        nn.init.kaiming_normal_(self.down.weight, mode='fan_out')
+        nn.init.zeros_(self.up.weight)  # 关键：初始输出=0，平滑启动
+    
+    def forward(self, x):
+        return self.up(self.down(x))
+
+
 class Bottleneck(nn.Module):
     expansion = 4
 
-    def __init__(self, inplanes, planes, stride=1, downsample=None):
+    def __init__(self, inplanes, planes, stride=1, downsample=None,
+                 use_adapter=False, adapter_rank=4, num_experts=3):
         super(Bottleneck, self).__init__()
+        self.use_adapter = use_adapter
+        self.num_experts = num_experts
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.in1 = IN_cal(planes)
         self.bn11 = nn.BatchNorm2d(planes)
@@ -119,11 +144,32 @@ class Bottleneck(nn.Module):
         self.se = nn.Identity()
         self.downsample = downsample
         self.stride = stride
+        
+        # Domain Adapter: 每个 Expert 一组低秩旁路（Agg 不需要）
+        if self.use_adapter:
+            # adapter1: 与 conv1 并行，input=inplanes, output=planes, stride=1
+            self.adapter1 = nn.ModuleList([
+                DomainAdapter(inplanes, planes, rank=adapter_rank, stride=1)
+                for _ in range(num_experts)
+            ])
+            # adapter2: 与 conv2 并行，input=planes, output=planes, stride=stride
+            self.adapter2 = nn.ModuleList([
+                DomainAdapter(planes, planes, rank=adapter_rank, stride=stride)
+                for _ in range(num_experts)
+            ])
+            # adapter3: 与 conv3 并行，input=planes, output=planes*expansion, stride=1
+            self.adapter3 = nn.ModuleList([
+                DomainAdapter(planes, planes * self.expansion, rank=adapter_rank, stride=1)
+                for _ in range(num_experts)
+            ])
 
     def forward(self, x, ids=1):
         residual = x
 
         out = self.conv1(x)
+        # Domain Adapter: 低秩旁路修正 (仅 Expert 1-3, 不含 Agg)
+        if self.use_adapter and 1 <= ids <= self.num_experts:
+            out = out + self.adapter1[ids - 1](x)
         out = self.in1(out)
         if ids == 1:
             out = self.bn11(out)
@@ -135,7 +181,10 @@ class Bottleneck(nn.Module):
             out = self.bn14(out)
         out = self.relu(out)
 
+        inp2 = out  # 保存 adapter2 的输入
         out = self.conv2(out)
+        if self.use_adapter and 1 <= ids <= self.num_experts:
+            out = out + self.adapter2[ids - 1](inp2)
         out = self.in2(out)
         if ids == 1:
             out = self.bn21(out)
@@ -147,7 +196,10 @@ class Bottleneck(nn.Module):
             out = self.bn24(out)
         out = self.relu(out)
 
+        inp3 = out  # 保存 adapter3 的输入
         out = self.conv3(out)
+        if self.use_adapter and 1 <= ids <= self.num_experts:
+            out = out + self.adapter3[ids - 1](inp3)
         out = self.in3(out)
         if ids == 1:
             out = self.bn31(out)
@@ -269,9 +321,16 @@ class Bottleneck_agg_in(nn.Module):
 Bottleneck_agg = Bottleneck_agg_bn
     
 class ResNet(nn.Module):
-    def __init__(self, last_stride=2, block=Bottleneck, layers=[3, 4, 6, 3]):
+    def __init__(self, last_stride=2, block=Bottleneck, layers=[3, 4, 6, 3],
+                 adapter_layers=None, adapter_rank=4):
         self.inplanes = 64
         super().__init__()
+        
+        # adapter_layers: list of layer indices (1-4) that should use adapters
+        # e.g., [1, 2] means only layer1 and layer2 have adapters
+        self.adapter_layers = adapter_layers or []
+        self.adapter_rank = adapter_rank
+        
         self.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3,
                                bias=False)
         self.in1 = IN_cal(64)
@@ -282,17 +341,22 @@ class ResNet(nn.Module):
         self.relu = nn.ReLU(inplace=False)
         # self.relu = nn.ReLU(inplace=True)   # add missed relu
         self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
-        self.layer1 = self._make_layer(block, 64, layers[0])
-        self.layer2 = self._make_layer(block, 128, layers[1], stride=2)
-        self.layer3 = self._make_layer(block, 256, layers[2], stride=2)
+        self.layer1 = self._make_layer(block, 64, layers[0],
+                                       use_adapter=(1 in self.adapter_layers), adapter_rank=adapter_rank)
+        self.layer2 = self._make_layer(block, 128, layers[1], stride=2,
+                                       use_adapter=(2 in self.adapter_layers), adapter_rank=adapter_rank)
+        self.layer3 = self._make_layer(block, 256, layers[2], stride=2,
+                                       use_adapter=(3 in self.adapter_layers), adapter_rank=adapter_rank)
         self.layer4 = self._make_layer(
-            block, 512, layers[3], stride=last_stride)
+            block, 512, layers[3], stride=last_stride,
+            use_adapter=(4 in self.adapter_layers), adapter_rank=adapter_rank)
         
         # self.global_local_encoder_4 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
         # self.global_local_encoder_3 = GlobalLocalEncoder(in_channels=1024, mid_channels=1024, num_domains=2)
 
 
-    def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
+    def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False,
+                    use_adapter=False, adapter_rank=4):
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
             downsample = nn.ModuleList([
@@ -306,10 +370,12 @@ class ResNet(nn.Module):
             ])
 
         layers = []
-        layers.append(block(self.inplanes, planes, stride, downsample))
+        layers.append(block(self.inplanes, planes, stride, downsample,
+                           use_adapter=use_adapter, adapter_rank=adapter_rank))
         self.inplanes = planes * block.expansion
         for i in range(1, blocks):
-            layers.append(block(self.inplanes, planes))
+            layers.append(block(self.inplanes, planes,
+                               use_adapter=use_adapter, adapter_rank=adapter_rank))
 
         return nn.ModuleList(layers)
 
@@ -430,7 +496,7 @@ class ResNet(nn.Module):
                 param = modelW['module.' + name_t]
                 set_param(model, name_t_oral, param)
             else:
-                if 'num_batches_tracked' not in name_t_oral and 'mean_in' not in name_t_oral and 'var_in' not in name_t_oral:
+                if 'num_batches_tracked' not in name_t_oral and 'mean_in' not in name_t_oral and 'var_in' not in name_t_oral and 'adapter' not in name_t_oral:
                     print(name_t_oral, name_t)
                 continue
 

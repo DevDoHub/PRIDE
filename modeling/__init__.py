@@ -20,5 +20,8 @@ def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
         cfg.MODEL.PRETRAIN_CHOICE,
         num_domains=num_domains,
         domain_num_classes=domain_num_classes,
+        adapter_enabled=cfg.MODEL.ADAPTER_ENABLED,
+        adapter_rank=cfg.MODEL.ADAPTER_RANK,
+        adapter_layers=cfg.MODEL.ADAPTER_LAYERS,
     )
     return model

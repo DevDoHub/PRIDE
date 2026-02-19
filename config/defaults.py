@@ -48,6 +48,11 @@ _C.MODEL.NUM_EXPERTS = 3
 # Number of domains for multi-domain training
 _C.MODEL.NUM_DOMAINS = 2
 
+# Domain Adapter configuration
+_C.MODEL.ADAPTER_ENABLED = False   # Whether to use domain-specific low-rank adapters
+_C.MODEL.ADAPTER_RANK = 4          # Rank of the low-rank adapter (r)
+_C.MODEL.ADAPTER_LAYERS = [1, 2]   # Which layers to add adapters (1=layer1, 2=layer2, etc.)
+
 
 # -----------------------------------------------------------------------------
 # INPUT

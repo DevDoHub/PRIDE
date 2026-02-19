@@ -8,7 +8,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from .backbones.resnet import ResNet, BasicBlock, Bottleneck, ResNet_agg, Bottleneck_agg, Bottleneck_agg_bn, Bottleneck_agg_in
+from .backbones.resnet import ResNet, BasicBlock, Bottleneck, ResNet_agg, Bottleneck_agg, Bottleneck_agg_bn, Bottleneck_agg_in, DomainAdapter
 from .backbones.senet import SENet, SEResNetBottleneck, SEBottleneck, SEResNeXtBottleneck
 from .backbones.resnet_ibn_a import resnet50_ibn_a
 
@@ -39,7 +39,8 @@ def weights_init_classifier(m):
 class Baseline(nn.Module):
     in_planes = 2048
 
-    def __init__(self, num_classes, last_stride, model_path, neck, neck_feat, model_name, pretrain_choice, num_domains=2, num_experts=3, domain_num_classes=None):
+    def __init__(self, num_classes, last_stride, model_path, neck, neck_feat, model_name, pretrain_choice, num_domains=2, num_experts=3, domain_num_classes=None,
+                 adapter_enabled=False, adapter_rank=4, adapter_layers=None):
         super(Baseline, self).__init__()
         
         # 存僨expert数量
@@ -49,6 +50,11 @@ class Baseline(nn.Module):
         # domain_num_classes: [num_classes_domain0, num_classes_domain1, num_classes_domain2]
         # If not provided, fall back to using global num_classes for all experts
         self.domain_num_classes = domain_num_classes if domain_num_classes is not None else [num_classes] * num_experts
+        
+        # 存储adapter配置
+        self.adapter_enabled = adapter_enabled
+        self.adapter_layers = adapter_layers if adapter_layers is not None else [1, 2]
+        self.adapter_rank = adapter_rank
         
         if model_name == 'resnet18':
             self.in_planes = 512
@@ -63,7 +69,9 @@ class Baseline(nn.Module):
         elif model_name == 'resnet50':
             self.base = ResNet(last_stride=last_stride,
                                block=Bottleneck,
-                               layers=[3, 4, 6, 3])
+                               layers=[3, 4, 6, 3],
+                               adapter_layers=self.adapter_layers if self.adapter_enabled else [],
+                               adapter_rank=self.adapter_rank)
             self.base_agg = ResNet_agg(last_stride=last_stride,
                                block=Bottleneck_agg,
                                layers=[3, 4, 6, 3])
@@ -824,13 +832,14 @@ class Baseline(nn.Module):
         return ap_loss + an_loss
     
     def _set_expert_bn_mode(self, dominant_domain):
-        """Set BN layers train/eval mode based on current domain
+        """Set BN layers and adapter params train/eval mode based on current domain
         
         与META原始代码完全一致的BN模式管理:
-        - 只管理Expert 1, 2, 3的BN
+        - 只管理Expert 1, 2, 3的BN和adapter
         - Expert 4 (Aggregation)的BN始终保持默认状态(训练模式)
         - 当前域的Expert BN: train mode + requires_grad=True
         - 其他域的Expert BN: eval mode + requires_grad=False
+        - 同样管理adapter参数的requires_grad
         
         META原始代码位置: META/fastreid/engine/train_loop.py
         
@@ -845,8 +854,41 @@ class Baseline(nn.Module):
         current_expert = dominant_domain + 1  # domain 0 -> expert 1, etc.
         self._set_bn_train(current_expert)
         
+        # 管理adapter参数的requires_grad
+        if self.adapter_enabled:
+            self._set_adapter_mode(current_expert)
+        
         # 注意: Expert 4 (bn14, bn24, bn34, downsample.5) 用于Aggregation
         # 不在这里管理，始终保持训练状态（与META原始代码一致）
+    
+    def _set_adapter_mode(self, current_expert):
+        """管理adapter参数的requires_grad
+        
+        当前expert的adapter: requires_grad=True
+        其他expert的adapter: requires_grad=False
+        
+        这样：
+        1. 只有当前域的adapter会被更新
+        2. momentum buffer clearing会清除被冻结adapter的stale momentum
+        
+        Args:
+            current_expert: 1, 2, or 3
+        """
+        for name, module in self.base.named_modules():
+            if isinstance(module, DomainAdapter):
+                # adapter命名: layer1.0.adapter1.0 (layer1, block0, adapter1, expert0)
+                # 解析expert index: adapter ModuleList的index
+                parts = name.split('.')
+                # 找到adapter在ModuleList中的index
+                # 格式: layerX.Y.adapterZ.expert_idx
+                if len(parts) >= 4 and 'adapter' in parts[-2]:
+                    expert_idx = int(parts[-1])  # 0-indexed
+                    if expert_idx == current_expert - 1:
+                        for p in module.parameters():
+                            p.requires_grad_(True)
+                    else:
+                        for p in module.parameters():
+                            p.requires_grad_(False)
     
     def _set_bn_train(self, expert_id):
         """Set specific expert's BN layers to train mode

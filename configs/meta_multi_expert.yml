@@ -6,6 +6,10 @@ MODEL:
   IF_WITH_CENTER: 'yes'
   NAME: 'resnet50'  # META 原始代码用的是普通 ResNet50 (WITH_IBN: False)
   NUM_EXPERTS: 3  # Number of expert networks
+  # Domain Adapter: 轻量级域特异性低秩适配器
+  ADAPTER_ENABLED: True   # 启用 Domain Adapter
+  ADAPTER_RANK: 4          # 低秩维度 r=4
+  ADAPTER_LAYERS: [1, 2]   # 只在 layer1-2 添加 (浅层域敏感度高)
 
 INPUT:
   SIZE_TRAIN: [256, 128]  # META original resolution
