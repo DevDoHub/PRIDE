@@ -72,6 +72,12 @@ def make_optimizer_with_center(cfg, model, center_criterion):
             lr = lr * bias_lr_factor
             wd = weight_decay_bias
         
+        # ⭐ 关键修复：adapter 参数不加 weight decay
+        # adapter 的 up_proj 从零初始化，weight_decay 会持续将其拉回零
+        # 导致 adapter 等效矩阵在训练后期坍缩到 conv 的 0.02%，完全失效
+        if "adapter" in key:
+            wd = 0.0
+        
         params += [{
             "name": key,  # 添加name便于调试
             "params": [value], 
@@ -88,6 +94,11 @@ def make_optimizer_with_center(cfg, model, center_criterion):
             nesterov=nesterov
         )
         print(f"✅ Created SGD optimizer with lr={base_lr}, momentum={cfg.SOLVER.MOMENTUM}, nesterov={nesterov}")
+    
+    # 统计 adapter 参数
+    adapter_count = sum(1 for p in params if 'adapter' in p.get('name', ''))
+    if adapter_count > 0:
+        print(f"✅ Adapter params: {adapter_count} groups with weight_decay=0.0")
     elif cfg.SOLVER.OPTIMIZER_NAME == 'Adam':
         optimizer = torch.optim.Adam(params, betas=(0.9, 0.999))
         print(f"✅ Created Adam optimizer with lr={base_lr}")

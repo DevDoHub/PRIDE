@@ -18,6 +18,49 @@ global ITER
 ITER = 0
 
 
+def _log_adapter_health(model, epoch, logger):
+    """检查adapter等效矩阵幅度，判断adapter是否存活
+    
+    健康指标: adapter等效矩阵的Frobenius范数 / 对应conv权重的Frobenius范数
+    - > 1%: adapter在正常工作
+    - 0.1% ~ 1%: adapter较弱，可能效果有限
+    - < 0.1%: adapter几乎死亡，等于没加
+    """
+    actual_model = model.module if hasattr(model, 'module') else model
+    state = actual_model.state_dict()
+    
+    has_adapter = any('adapter' in k for k in state)
+    if not has_adapter:
+        return
+    
+    try:
+        import numpy as np
+        ratios = []
+        up_stds = []
+        for k in state:
+            if 'adapter' not in k or 'up.weight' not in k:
+                continue
+            up_w = state[k].float().squeeze()
+            down_key = k.replace('up.weight', 'down.weight')
+            down_w = state[down_key].float().squeeze()
+            adapter_idx = k.split('adapter')[1][0]
+            conv_key = k.split('adapter')[0] + f'conv{adapter_idx}.weight'
+            if conv_key in state:
+                conv_w = state[conv_key].float().squeeze()
+                equiv = up_w @ down_w
+                ratio = equiv.norm() / (conv_w.norm() + 1e-8) * 100
+                ratios.append(ratio.item())
+            up_stds.append(up_w.std().item())
+        if ratios:
+            mean_r = np.mean(ratios)
+            max_r = np.max(ratios)
+            status = "OK" if mean_r > 1.0 else ("WEAK" if mean_r > 0.1 else "DEAD")
+            logger.info("[Adapter] Epoch {} | ratio(adapter/conv): mean={:.4f}% max={:.4f}% | up_std: {:.6f} | status: {}"
+                       .format(epoch, mean_r, max_r, np.mean(up_stds), status))
+    except Exception as e:
+        logger.warning(f"[Adapter] Monitor failed: {e}")
+
+
 def _clear_momentum_for_frozen_params(optimizer, model):
     """清除被冻结参数的SGD momentum buffer
     
@@ -352,6 +395,7 @@ def do_train(
         logger.info('Epoch {} done. Time per batch: {:.3f}[s] Speed: {:.1f}[samples/s]'
                     .format(engine.state.epoch, timer.value() * timer.step_count,
                             train_loader.batch_size / timer.value()))
+        _log_adapter_health(model, engine.state.epoch, logger)
         logger.info('-' * 10)
         timer.reset()
 
@@ -441,6 +485,7 @@ def do_train_with_center(
         logger.info('Epoch {} done. Time per batch: {:.3f}[s] Speed: {:.1f}[samples/s]'
                     .format(engine.state.epoch, timer.value() * timer.step_count,
                             train_loader.batch_size / timer.value()))
+        _log_adapter_health(model, engine.state.epoch, logger)
         logger.info('-' * 10)
         timer.reset()
 
