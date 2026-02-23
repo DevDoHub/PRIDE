@@ -370,6 +370,8 @@ class Baseline(nn.Module):
             
             # ============ Step 4: Collect BN statistics ============
             self.get_bn_list()
+            # 余弦距离对抗损失（促进专家 BN 参数正交）
+            loss_cos_adv = self.compute_bn_cosine_adv_loss()
             
             # ============ Step 5: Current Expert features and classification ============
             # ⭐ 关键修复：使用Expert-specific的bottleneck BN ⭐
@@ -435,6 +437,7 @@ class Baseline(nn.Module):
                 x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1.detach() + \
                           aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2.detach()
             
+
             # F_final features (用于知识蒸馏loss)
             # ⭐ 重要：feat_final_before_bn用于metric loss (与META原始NECK_FEAT:before一致)
             feat_final_before_bn = self.gap(x_final).view(batch_size, -1)
@@ -471,7 +474,8 @@ class Baseline(nn.Module):
                 'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
-                'dominant_domain': dominant_domain
+                'dominant_domain': dominant_domain,
+                'loss_cos_adv': loss_cos_adv,            # BN参数余弦距离对抗损失
             }
             
         else:
@@ -641,6 +645,74 @@ class Baseline(nn.Module):
         self.bn_var_expert2 = []   
         self.bn_var_expert3 = []
 
+        self.bn_weight_expert1 = []
+        self.bn_weight_expert2 = []
+        self.bn_weight_expert3 = []
+
+        self.bn_bias_expert1 = []
+        self.bn_bias_expert2 = []
+        self.bn_bias_expert3 = []
+
+    def compute_bn_cosine_adv_loss(self):
+        """计算 BN weight/bias 的余弦距离对抗损失
+        
+        目标：最小化不同 Expert BN 可学习参数（γ, β）之间的余弦相似度，
+        强制三个专家学到尽量正交的归一化方向，从而促进专家多样性。
+        
+        与 init_bn_lists / get_bn_list 不同，这里直接访问 named_modules()
+        获取带有梯度的 BN.weight / BN.bias 参数，使 loss 可反向传播。
+        
+        Returns:
+            loss_cos_adv: 标量 Tensor；三对专家余弦相似度的平均值（≥0），最小化之。
+        """
+        # 收集各专家的 BN weight/bias（保留梯度）
+        params_expert = {1: [], 2: [], 3: []}
+
+        for name, module in self.base.named_modules():
+            if not isinstance(module, nn.BatchNorm2d):
+                continue
+
+            last = name.split('.')[-1]
+
+            # Bottleneck 内的 BN：bn1{k}, bn2{k}, bn3{k}
+            for k in [1, 2, 3]:
+                if last in (f'bn1{k}', f'bn2{k}', f'bn3{k}'):
+                    params_expert[k].append(module.weight)
+                    params_expert[k].append(module.bias)
+
+            # Downsample 内的 BN：downsample.{k+1}
+            if 'downsample' in name:
+                for k in [1, 2, 3]:
+                    if last == str(k + 1):
+                        params_expert[k].append(module.weight)
+                        params_expert[k].append(module.bias)
+
+        device = next(self.parameters()).device
+
+        # 若任一专家参数为空，跳过（warmup 阶段 backbone 冻结时）
+        if not params_expert[1] or not params_expert[2] or not params_expert[3]:
+            return torch.zeros(1, device=device, requires_grad=False).squeeze()
+
+        # 拼接成单一向量
+        vec1 = torch.cat([p.reshape(-1) for p in params_expert[1]])
+        vec2 = torch.cat([p.reshape(-1) for p in params_expert[2]])
+        vec3 = torch.cat([p.reshape(-1) for p in params_expert[3]])
+
+        # 余弦相似度：cos_sim(a, b) = (a·b) / (||a|| * ||b||)
+        # 值域 [-1, 1]；相似度越高（越接近 1）说明专家越雷同
+        def cos_sim(a, b):
+            return F.cosine_similarity(a.unsqueeze(0), b.unsqueeze(0))  # (1,)
+
+        sim_12 = cos_sim(vec1, vec2)
+        sim_13 = cos_sim(vec1, vec3)
+        sim_23 = cos_sim(vec2, vec3)
+
+        # Hinge 对抗损失：只惩罚 sim > 0（专家过于相似）的情况
+        # 当 sim <= 0（已正交或反向）时梯度为 0，停止推离
+        # 避免目标退化为"专家参数方向相反"
+        loss_cos_adv = (F.relu(sim_12) + F.relu(sim_13) + F.relu(sim_23)) / 3.0
+        return loss_cos_adv.squeeze()
+
     def init_in_lists(self):
         """Initialize Instance Norm statistics lists for each expert"""
         self.in_mean_expert1 = []  
@@ -676,6 +748,26 @@ class Baseline(nn.Module):
                 elif ('bn13.running_var' in module_name or 'bn23.running_var' in module_name or 
                       'bn33.running_var' in module_name):
                     self.bn_var_expert3.append(value)
+                # collect BN weight and bias for each expert (for potential future use, not used in EMD calculation)
+                # elif ('bn11.weight' in module_name or 'bn21.weight' in module_name or 
+                #         'bn31.weight' in module_name):
+                #         self.bn_weight_expert1.append(value)
+                # elif ('bn11.bias' in module_name or 'bn21.bias' in module_name or
+                #         'bn31.bias' in module_name):
+                #         self.bn_bias_expert1.append(value)
+                # elif ('bn12.weight' in module_name or 'bn22.weight' in module_name
+                #         or 'bn32.weight' in module_name):
+                #         self.bn_weight_expert2.append(value)
+                # elif ('bn12.bias' in module_name or 'bn22.bias' in module_name
+                #         or 'bn32.bias' in module_name):
+                #         self.bn_bias_expert2.append(value)
+                # elif ('bn13.weight' in module_name or 'bn23.weight' in module_name
+                #         or 'bn33.weight' in module_name):
+                #         self.bn_weight_expert3.append(value)    
+                # elif ('bn13.bias' in module_name or 'bn23.bias' in module_name  
+                #         or 'bn33.bias' in module_name):
+                #         self.bn_bias_expert3.append(value)
+
             else:
                 # Downsample layers: .2=expert1, .3=expert2, .4=expert3
                 if '.2.running_mean' in module_name:
@@ -690,10 +782,22 @@ class Baseline(nn.Module):
                     self.bn_mean_expert3.append(value)
                 elif '.4.running_var' in module_name:
                     self.bn_var_expert3.append(value)
-                elif '.4.running_mean' in module_name:
-                    self.bn_mean_expert3.append(value)
-                elif '.4.running_var' in module_name:
-                    self.bn_var_expert3.append(value)
+
+                #collect BN weight and bias for downsample layers
+                # elif '.2.weight' in module_name:
+                #     self.bn_weight_expert1.append(value)
+                # elif '.2.bias' in module_name:  
+                #     self.bn_bias_expert1.append(value)
+                # elif '.3.weight' in module_name:
+                #     self.bn_weight_expert2.append(value)
+                # elif '.3.bias' in module_name:
+                #     self.bn_bias_expert2.append(value)
+                # elif '.4.weight' in module_name:
+                #     self.bn_weight_expert3.append(value)
+                # elif '.4.bias' in module_name:
+                #     self.bn_bias_expert3.append(value)
+
+
     
     def get_in_expert_list(self, expert_id):
         """Collect Instance Norm statistics for specific expert

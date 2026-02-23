@@ -228,7 +228,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                   feat_expert, feat_final, feat_agg,
                   target, target_agg, domain_label=None,
                   feat_expert_before_bn=None, feat_final_before_bn=None,
-                  feat_agg_before_bn=None):
+                  feat_agg_before_bn=None, loss_cos_adv=None):
         """META-style loss function - 完整实现
         
         ⭐⭐⭐ 关键修复：与META原始代码一致，triplet loss使用BN前的特征！⭐⭐⭐
@@ -323,13 +323,21 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     feat_for_triplet_agg = feat_agg_before_bn if feat_agg_before_bn is not None else feat_agg
                     loss_triplet_agg = triplet(feat_for_triplet_agg, target_agg)[0]
                 
+                # ============ 余弦距离对抗损失 ============
+                cos_adv_weight = cfg.SOLVER.get('COS_ADV_WEIGHT', 0.1)
+                if loss_cos_adv is not None and cos_adv_weight > 0:
+                    loss_cos_adv_weighted = cos_adv_weight * loss_cos_adv
+                else:
+                    loss_cos_adv_weighted = torch.tensor(0.0, device=score_expert.device)
+
                 # ============ Total Loss ============
                 total_loss = (loss_cls_expert + 
                              loss_triplet_expert + 
                              loss_center +
                              loss_metric_F_final +
                              loss_cls_agg +
-                             loss_triplet_agg)
+                             loss_triplet_agg +
+                             loss_cos_adv_weighted)
                 
                 # 调试：定期打印各个loss的数值（每100个batch打印一次）
                 global _loss_debug_counter
@@ -340,6 +348,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
+                    logger.info(f"  loss_cos_adv={loss_cos_adv_weighted.item():.4f}")
                     logger.info(f"  total_loss={total_loss.item():.4f}\n")
                 
                 return total_loss
@@ -377,8 +386,16 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     # 使用BN后的特征做triplet loss
                     loss_triplet_agg = triplet(feat_agg, target_agg)[0]
                 
+                # 余弦距离对抗损失
+                cos_adv_weight = cfg.SOLVER.get('COS_ADV_WEIGHT', 0.1)
+                if loss_cos_adv is not None and cos_adv_weight > 0:
+                    loss_cos_adv_weighted = cos_adv_weight * loss_cos_adv
+                else:
+                    loss_cos_adv_weighted = torch.tensor(0.0, device=score_expert.device)
+
                 total_loss = (loss_cls_expert + loss_triplet_expert + loss_center +
-                             loss_metric_F_final + loss_cls_agg + loss_triplet_agg)
+                             loss_metric_F_final + loss_cls_agg + loss_triplet_agg +
+                             loss_cos_adv_weighted)
                 
                 return total_loss
 

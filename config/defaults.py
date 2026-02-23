@@ -129,6 +129,8 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 # META-specific loss weights
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
+# BN 参数余弦距离对抗损失权重（促进专家多样性）
+_C.SOLVER.COS_ADV_WEIGHT = 0.5
 
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone

@@ -92,7 +92,7 @@ OUTPUT_DIR: "/root/reid-strong-baseline/logs/meta_multi_expert"
 # ============ Reproducibility Settings (像META一样) ============
 # SEED: null → 每次生成随机种子 (快速训练, 不可复现, META默认方式)
 # SEED: 1234 → 固定种子 (完全可复现, 稍慢, 论文发表推荐)
-SEED: 55152726  # 默认和META一样，不固定种子
+SEED: 59459935  # 默认和META一样，不固定种子
 
 # CUDNN_BENCHMARK: True → 使用最快算法 (但不确定性, META默认)
 # CUDNN_BENCHMARK: False → 使用确定性算法 (慢但可复现)  
