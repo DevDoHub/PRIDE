@@ -370,8 +370,8 @@ class Baseline(nn.Module):
             
             # ============ Step 4: Collect BN statistics ============
             self.get_bn_list()
-            # 余弦距离对抗损失（促进专家 BN 参数正交）
-            loss_cos_adv = self.compute_bn_cosine_adv_loss()
+            # 余弦距离对抗损失：conv 和 BN 参数分开计算
+            loss_conv_cos_adv, loss_bn_cos_adv = self.compute_cosine_adv_losses()
             
             # ============ Step 5: Current Expert features and classification ============
             # ⭐ 关键修复：使用Expert-specific的bottleneck BN ⭐
@@ -475,7 +475,8 @@ class Baseline(nn.Module):
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
                 'dominant_domain': dominant_domain,
-                'loss_cos_adv': loss_cos_adv,            # BN参数余弦距离对抗损失
+                'loss_conv_cos_adv': loss_conv_cos_adv,  # Conv权重余弦距离对抗损失
+                'loss_bn_cos_adv': loss_bn_cos_adv,      # BN γ/β 余弦距离对抗损失
             }
             
         else:
@@ -653,65 +654,80 @@ class Baseline(nn.Module):
         self.bn_bias_expert2 = []
         self.bn_bias_expert3 = []
 
-    def compute_bn_cosine_adv_loss(self):
-        """计算 BN weight/bias 的余弦距离对抗损失
+    def compute_cosine_adv_losses(self):
+        """分别计算 Conv weight 和 BN (γ,β) 的余弦距离对抗损失
         
-        目标：最小化不同 Expert BN 可学习参数（γ, β）之间的余弦相似度，
-        强制三个专家学到尽量正交的归一化方向，从而促进专家多样性。
+        Conv 和 BN 参数特性不同（实验发现 conv 余弦已是负值，BN 仍有 ~65% 相似度），
+        分开计算可让两类参数各自收到独立的梯度信号，并在损失加权时灵活调节。
         
-        与 init_bn_lists / get_bn_list 不同，这里直接访问 named_modules()
-        获取带有梯度的 BN.weight / BN.bias 参数，使 loss 可反向传播。
+        均匀分布目标：3 个单位向量最均匀时两两 cos = -0.5（120°），
+        用 MSE 而非 relu，使 sim 过高时推开、过低时拉回。
         
         Returns:
-            loss_cos_adv: 标量 Tensor；三对专家余弦相似度的平均值（≥0），最小化之。
+            loss_conv: Conv 参数余弦均匀分布损失（标量 Tensor）
+            loss_bn:   BN γ/β 参数余弦均匀分布损失（标量 Tensor）
         """
-        # 收集各专家的 BN weight/bias（保留梯度）
-        params_expert = {1: [], 2: [], 3: []}
+        conv_params = {1: [], 2: [], 3: []}
+        bn_params   = {1: [], 2: [], 3: []}
 
         for name, module in self.base.named_modules():
-            if not isinstance(module, nn.BatchNorm2d):
-                continue
-
             last = name.split('.')[-1]
 
-            # Bottleneck 内的 BN：bn1{k}, bn2{k}, bn3{k}
-            for k in [1, 2, 3]:
-                if last in (f'bn1{k}', f'bn2{k}', f'bn3{k}'):
-                    params_expert[k].append(module.weight)
-                    params_expert[k].append(module.bias)
-
-            # Downsample 内的 BN：downsample.{k+1}
-            if 'downsample' in name:
+            # --- Conv2d ---
+            if isinstance(module, nn.Conv2d):
                 for k in [1, 2, 3]:
-                    if last == str(k + 1):
-                        params_expert[k].append(module.weight)
-                        params_expert[k].append(module.bias)
+                    if last in (f'conv1{k}', f'conv2{k}', f'conv3{k}'):
+                        conv_params[k].append(module.weight)
+                if 'downsample' in name:
+                    for k in [1, 2, 3]:
+                        if last == str(k - 1):   # k=1→'0', k=2→'1', k=3→'2'
+                            conv_params[k].append(module.weight)
+
+            # --- BatchNorm2d ---
+            elif isinstance(module, nn.BatchNorm2d):
+                for k in [1, 2, 3]:
+                    if last in (f'bn1{k}', f'bn2{k}', f'bn3{k}'):
+                        bn_params[k].append(module.weight)
+                        bn_params[k].append(module.bias)
+                if 'downsample' in name:
+                    for k in [1, 2, 3]:
+                        if last == str(k + 4):   # k=1→'5', k=2→'6', k=3→'7'
+                            bn_params[k].append(module.weight)
+                            bn_params[k].append(module.bias)
 
         device = next(self.parameters()).device
+        zero = torch.zeros(1, device=device, requires_grad=False).squeeze()
 
-        # 若任一专家参数为空，跳过（warmup 阶段 backbone 冻结时）
-        if not params_expert[1] or not params_expert[2] or not params_expert[3]:
-            return torch.zeros(1, device=device, requires_grad=False).squeeze()
+        def _uniform_cos_loss(params):
+            """计算三对专家参数的余弦均匀分布损失"""
+            if not params[1] or not params[2] or not params[3]:
+                return zero
+            v1 = torch.cat([p.reshape(-1) for p in params[1]])
+            v2 = torch.cat([p.reshape(-1) for p in params[2]])
+            v3 = torch.cat([p.reshape(-1) for p in params[3]])
 
-        # 拼接成单一向量
-        vec1 = torch.cat([p.reshape(-1) for p in params_expert[1]])
-        vec2 = torch.cat([p.reshape(-1) for p in params_expert[2]])
-        vec3 = torch.cat([p.reshape(-1) for p in params_expert[3]])
+            def cos_sim(a, b):
+                return F.cosine_similarity(a.unsqueeze(0), b.unsqueeze(0))
 
-        # 余弦相似度：cos_sim(a, b) = (a·b) / (||a|| * ||b||)
-        # 值域 [-1, 1]；相似度越高（越接近 1）说明专家越雷同
-        def cos_sim(a, b):
-            return F.cosine_similarity(a.unsqueeze(0), b.unsqueeze(0))  # (1,)
+            s12 = cos_sim(v1, v2)
+            s13 = cos_sim(v1, v3)
+            s23 = cos_sim(v2, v3)
 
-        sim_12 = cos_sim(vec1, vec2)
-        sim_13 = cos_sim(vec1, vec3)
-        sim_23 = cos_sim(vec2, vec3)
+            target = -0.5
+            e12 = (s12 - target).pow(2)
+            e13 = (s13 - target).pow(2)
+            e23 = (s23 - target).pow(2)
 
-        # Hinge 对抗损失：只惩罚 sim > 0（专家过于相似）的情况
-        # 当 sim <= 0（已正交或反向）时梯度为 0，停止推离
-        # 避免目标退化为"专家参数方向相反"
-        loss_cos_adv = (F.relu(sim_12) + F.relu(sim_13) + F.relu(sim_23)) / 3.0
-        return loss_cos_adv.squeeze()
+            # 自适应加权：sim 越高的 pair 权重越大，优先拉开最相似的 pair
+            with torch.no_grad():
+                tau = 0.3
+                weights = F.softmax(torch.stack([s12, s13, s23]).squeeze() / tau, dim=0)
+
+            return (weights[0] * e12 + weights[1] * e13 + weights[2] * e23).squeeze()
+
+        loss_conv = _uniform_cos_loss(conv_params)
+        loss_bn   = _uniform_cos_loss(bn_params)
+        return loss_conv, loss_bn
 
     def init_in_lists(self):
         """Initialize Instance Norm statistics lists for each expert"""
@@ -769,18 +785,19 @@ class Baseline(nn.Module):
                 #         self.bn_bias_expert3.append(value)
 
             else:
-                # Downsample layers: .2=expert1, .3=expert2, .4=expert3
-                if '.2.running_mean' in module_name:
+                # Downsample layers: [0-3]=expert conv, [4]=IN_cal, [5-8]=expert BN
+                # .5=expert1, .6=expert2, .7=expert3
+                if '.5.running_mean' in module_name:
                     self.bn_mean_expert1.append(value)
-                elif '.2.running_var' in module_name:
+                elif '.5.running_var' in module_name:
                     self.bn_var_expert1.append(value)
-                elif '.3.running_mean' in module_name:
+                elif '.6.running_mean' in module_name:
                     self.bn_mean_expert2.append(value)
-                elif '.3.running_var' in module_name:
+                elif '.6.running_var' in module_name:
                     self.bn_var_expert2.append(value)
-                elif '.4.running_mean' in module_name:
+                elif '.7.running_mean' in module_name:
                     self.bn_mean_expert3.append(value)
-                elif '.4.running_var' in module_name:
+                elif '.7.running_var' in module_name:
                     self.bn_var_expert3.append(value)
 
                 #collect BN weight and bias for downsample layers
@@ -972,8 +989,9 @@ class Baseline(nn.Module):
         # 与META原始代码匹配模式一致
         bn_suffixes = [f'bn1{expert_id}', f'bn2{expert_id}', f'bn3{expert_id}']
         
-        # downsample BN索引: expert1->2, expert2->3, expert3->4
-        downsample_idx = expert_id + 1
+        # downsample layout: [0-3]=expert conv, [4]=IN_cal, [5-8]=expert BN
+        # expert1->5, expert2->6, expert3->7
+        downsample_idx = expert_id + 4
         
         for name, module in self.base.named_modules():
             if isinstance(module, nn.BatchNorm2d):
@@ -1004,7 +1022,9 @@ class Baseline(nn.Module):
             expert_id: 1 for Expert1, 2 for Expert2, 3 for Expert3
         """
         bn_suffixes = [f'bn1{expert_id}', f'bn2{expert_id}', f'bn3{expert_id}']
-        downsample_idx = expert_id + 1
+        # downsample layout: [0-3]=expert conv, [4]=IN_cal, [5-8]=expert BN
+        # expert1->5, expert2->6, expert3->7
+        downsample_idx = expert_id + 4
         
         for name, module in self.base.named_modules():
             if isinstance(module, nn.BatchNorm2d):

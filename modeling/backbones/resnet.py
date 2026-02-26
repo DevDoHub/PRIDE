@@ -95,20 +95,35 @@ class Bottleneck(nn.Module):
 
     def __init__(self, inplanes, planes, stride=1, downsample=None):
         super(Bottleneck, self).__init__()
-        self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
+        # Expert-specific Conv1 (position 1, experts 1-4)
+        self.conv11 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
+        self.conv12 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
+        self.conv13 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
+        self.conv14 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.in1 = IN_cal(planes)
         self.bn11 = nn.BatchNorm2d(planes)
         self.bn12 = nn.BatchNorm2d(planes)
         self.bn13 = nn.BatchNorm2d(planes)
         self.bn14 = nn.BatchNorm2d(planes)
-        self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
+        # Expert-specific Conv2 (position 2, experts 1-4)
+        self.conv21 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
+                               padding=1, bias=False)
+        self.conv22 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
+                               padding=1, bias=False)
+        self.conv23 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
+                               padding=1, bias=False)
+        self.conv24 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride,
                                padding=1, bias=False)
         self.in2 = IN_cal(planes)
         self.bn21 = nn.BatchNorm2d(planes)
         self.bn22 = nn.BatchNorm2d(planes)
         self.bn23 = nn.BatchNorm2d(planes)
         self.bn24 = nn.BatchNorm2d(planes)
-        self.conv3 = nn.Conv2d(planes, planes * self.expansion, kernel_size=1, bias=False)
+        # Expert-specific Conv3 (position 3, experts 1-4)
+        self.conv31 = nn.Conv2d(planes, planes * self.expansion, kernel_size=1, bias=False)
+        self.conv32 = nn.Conv2d(planes, planes * self.expansion, kernel_size=1, bias=False)
+        self.conv33 = nn.Conv2d(planes, planes * self.expansion, kernel_size=1, bias=False)
+        self.conv34 = nn.Conv2d(planes, planes * self.expansion, kernel_size=1, bias=False)
         self.in3 = IN_cal(planes * self.expansion)
         self.bn31 = nn.BatchNorm2d(planes * self.expansion)
         self.bn32 = nn.BatchNorm2d(planes * self.expansion)
@@ -123,7 +138,14 @@ class Bottleneck(nn.Module):
     def forward(self, x, ids=1):
         residual = x
 
-        out = self.conv1(x)
+        if ids == 1:
+            out = self.conv11(x)
+        elif ids == 2:
+            out = self.conv12(x)
+        elif ids == 3:
+            out = self.conv13(x)
+        else:
+            out = self.conv14(x)
         out = self.in1(out)
         if ids == 1:
             out = self.bn11(out)
@@ -135,7 +157,14 @@ class Bottleneck(nn.Module):
             out = self.bn14(out)
         out = self.relu(out)
 
-        out = self.conv2(out)
+        if ids == 1:
+            out = self.conv21(out)
+        elif ids == 2:
+            out = self.conv22(out)
+        elif ids == 3:
+            out = self.conv23(out)
+        else:
+            out = self.conv24(out)
         out = self.in2(out)
         if ids == 1:
             out = self.bn21(out)
@@ -147,7 +176,14 @@ class Bottleneck(nn.Module):
             out = self.bn24(out)
         out = self.relu(out)
 
-        out = self.conv3(out)
+        if ids == 1:
+            out = self.conv31(out)
+        elif ids == 2:
+            out = self.conv32(out)
+        elif ids == 3:
+            out = self.conv33(out)
+        else:
+            out = self.conv34(out)
         out = self.in3(out)
         if ids == 1:
             out = self.bn31(out)
@@ -160,16 +196,24 @@ class Bottleneck(nn.Module):
         out = self.se(out)
 
         if self.downsample is not None:
-            residual = self.downsample[0](x)
-            residual = self.downsample[1](residual)
+            # downsample: [conv1, conv2, conv3, conv4, IN_cal, BN1, BN2, BN3, BN4]
             if ids == 1:
-                residual = self.downsample[2](residual)
+                residual = self.downsample[0](x)
             elif ids == 2:
-                residual = self.downsample[3](residual)
+                residual = self.downsample[1](x)
             elif ids == 3:
-                residual = self.downsample[4](residual)
-            elif ids == 4:
+                residual = self.downsample[2](x)
+            else:
+                residual = self.downsample[3](x)
+            residual = self.downsample[4](residual)  # IN_cal
+            if ids == 1:
                 residual = self.downsample[5](residual)
+            elif ids == 2:
+                residual = self.downsample[6](residual)
+            elif ids == 3:
+                residual = self.downsample[7](residual)
+            elif ids == 4:
+                residual = self.downsample[8](residual)
 
         out += residual
         out = self.relu(out)
@@ -272,8 +316,11 @@ class ResNet(nn.Module):
     def __init__(self, last_stride=2, block=Bottleneck, layers=[3, 4, 6, 3]):
         self.inplanes = 64
         super().__init__()
-        self.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3,
-                               bias=False)
+        # Expert-specific stem conv
+        self.conv11 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
+        self.conv12 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
+        self.conv13 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
+        self.conv14 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
         self.in1 = IN_cal(64)
         self.bn11 = nn.BatchNorm2d(64) 
         self.bn12 = nn.BatchNorm2d(64)
@@ -295,14 +342,22 @@ class ResNet(nn.Module):
     def _make_layer(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
+            # downsample layout: [conv1, conv2, conv3, conv4, IN_cal, BN1, BN2, BN3, BN4]
+            # indices 0-3: expert-specific Conv, 4: shared IN_cal, 5-8: expert-specific BN
             downsample = nn.ModuleList([
                 nn.Conv2d(self.inplanes, planes * block.expansion,
-                          kernel_size=1, stride=stride, bias=False),
+                          kernel_size=1, stride=stride, bias=False),  # expert 1
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),  # expert 2
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),  # expert 3
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),  # expert 4
                 IN_cal(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion), 
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion),  # expert 1
+                nn.BatchNorm2d(planes * block.expansion),  # expert 2
+                nn.BatchNorm2d(planes * block.expansion),  # expert 3
+                nn.BatchNorm2d(planes * block.expansion),  # expert 4
             ])
 
         layers = []
@@ -316,13 +371,22 @@ class ResNet(nn.Module):
     def _make_layer_expert(self, block, planes, blocks, stride=1, bn_norm="BN", with_ibn=False, with_se=False):
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
+            # Same 9-element layout as _make_layer:
+            # [conv1, conv2, conv3, conv4, IN_cal, BN1, BN2, BN3, BN4]
             downsample = nn.ModuleList([
                 nn.Conv2d(self.inplanes, planes * block.expansion,
-                          kernel_size=1, stride=stride, bias=False),
+                          kernel_size=1, stride=stride, bias=False),  # expert 1
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),  # expert 2
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),  # expert 3
+                nn.Conv2d(self.inplanes, planes * block.expansion,
+                          kernel_size=1, stride=stride, bias=False),  # expert 4
                 IN_cal(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
-                nn.BatchNorm2d(planes * block.expansion),
+                nn.BatchNorm2d(planes * block.expansion),  # expert 1
+                nn.BatchNorm2d(planes * block.expansion),  # expert 2
+                nn.BatchNorm2d(planes * block.expansion),  # expert 3
+                nn.BatchNorm2d(planes * block.expansion),  # expert 4
             ])
 
         layers = []
@@ -334,7 +398,14 @@ class ResNet(nn.Module):
         return nn.ModuleList(layers)
 
     def forward(self, x, ids=1):
-        x = self.conv1(x)
+        if ids == 1:
+            x = self.conv11(x)
+        elif ids == 2:
+            x = self.conv12(x)
+        elif ids == 3:
+            x = self.conv13(x)
+        else:
+            x = self.conv14(x)
         x = self.in1(x)
         if ids == 1:
             x = self.bn11(x)
@@ -369,162 +440,159 @@ class ResNet(nn.Module):
         return x
     
     def load_param(self, model_path):
-        """Load pretrained parameters from ImageNet model
-        
-        ⭐⭐⭐ 关键修复：与META原始代码copyWeight函数完全一致 ⭐⭐⭐
-        
-        META原始代码的BN命名规则：
-        - 模型结构：bn{position}{expert_id}，例如 bn11, bn12, bn13, bn14
-        - ImageNet预训练：bn{position}，例如 bn1, bn2, bn3
-        
-        映射规则：
-        1. 顶层 bn1.weight -> bn11/bn12/bn13/bn14.weight
-        2. Bottleneck内 layer1.0.bn1.weight -> layer10.bn11/bn12/bn13/bn14.weight
-        3. downsample layer1.0.downsample.1.weight -> layer10.downsample.2/3/4/5.weight
-        """
-    def load_param(self, model_path):
-        """Load pretrained parameters for ResNet_agg (layer3 & layer4 only)
-        
-        Handles IBN-Net structure:
-        - layer3.*.bn1.BN.weight -> layer3.*.bn1.weight (use BN part, ignore IN)
-        - layer4.*.bn*.weight -> layer4.*.bn*.weight (direct match)
+        """Load pretrained ImageNet parameters into expert-specific conv/bn.
+
+        Key mapping (new per-expert → pretrained shared):
+          Top-level:
+            conv1{e}.weight      → conv1.weight
+            bn1{e}.xxx           → bn1.xxx
+          In layers:
+            layer*.*.conv{p}{e}.xxx          → layer*.*.conv{p}.xxx
+            layer*.*.bn{p}{e}.xxx            → layer*.*.bn{p}.xxx
+            layer*.*.downsample.[0-3].xxx    → layer*.*.downsample.0.xxx  (expert convs)
+            layer*.*.downsample.4.*          → skip  (IN_cal)
+            layer*.*.downsample.[5-8].xxx    → layer*.*.downsample.1.xxx  (expert BNs)
         """
         model = self
         model_dict = self.state_dict()
         modelW = torch.load(model_path)
-        curName = []
-        for i in modelW.keys():
-            curName.append(i)
         tarNames = set()
-
         for name in modelW.keys():
-            # print(name)
             if name.startswith("module"):
                 tarNames.add(".".join(name.split(".")[1:]))
             else:
                 tarNames.add(name)
-        
+
         for name_t, param_t in model_dict.items():
-            
-            name_t_oral = name_t  # conv1.weight; bn1_1.weight; layer1_0.conv1.weight; layer1_0.bn1_1.weight; layer1_0.bn1_1.running_mean; layer1_0.downsample.2.weight; layer1_0.downsample.2.running_var
+            name_t_oral = name_t
+            parts = name_t.split('.')
+            pretrain_key = None
 
-    # conv1.weight; bn11.weight; layer10.conv1.weight; layer10.bn11.weight; layer10.bn11.running_mean; layer10.downsample.2.weight; layer10.downsample.2.running_var
+            if name_t.startswith('layer'):
+                layer_name = parts[0]
+                block_num  = parts[1]
+                if len(parts) < 3:
+                    continue
+                sub = parts[2]
 
-            if 'layer' in name_t:
-                if 'bn' in name_t:
-                    name_t = name_t.split('.')[0] + '.' + name_t.split('.')[1][-1] + '.' + name_t.split('.')[-2][:-1] + '.' + name_t.split('.')[-1]
-                elif 'downsample' in name_t:
-                    name_t = name_t.split('.')[0] + '.' + name_t.split('.')[1][-1] + '.' + name_t.split('.')[2]  + '.' + name_t.split('.')[3]  + '.' + name_t.split('.')[4]
-                    if '2.weight' in name_t or '3.weight' in name_t or '4.weight' in name_t or '5.weight' in name_t or '2.bias' in name_t or '3.bias' in name_t or '4.bias' in name_t  or '5.bias' in name_t or '2.running' in name_t or '3.running' in name_t or '4.running' in name_t or '5.running' in name_t:
-                        name_t = name_t.split('downsample')[0] + 'downsample.1.' + name_t.split('.')[-1]
+                if (sub.startswith('conv') and len(sub) == 6
+                        and sub[4].isdigit() and sub[5].isdigit()):
+                    # conv{pos}{expert}.xxx → conv{pos}.xxx
+                    conv_pos = sub[4]
+                    param_name = '.'.join(parts[3:])
+                    pretrain_key = f"{layer_name}.{block_num}.conv{conv_pos}.{param_name}"
 
-            elif 'bn11' in name_t or 'bn12' in name_t or 'bn13' in name_t or 'bn14' in name_t:
-                name_t = name_t.split('.')[0][:-1] + '.' + name_t.split('.')[-1]
+                elif (sub.startswith('bn') and len(sub) == 4
+                      and sub[2].isdigit() and sub[3].isdigit()):
+                    # bn{pos}{expert}.xxx → bn{pos}.xxx
+                    bn_pos = sub[2]
+                    param_name = '.'.join(parts[3:])
+                    pretrain_key = f"{layer_name}.{block_num}.bn{bn_pos}.{param_name}"
 
-            module_name_t = 'module.' + name_t
+                elif sub == 'downsample' and len(parts) >= 5:
+                    ds_idx = int(parts[3])
+                    param_name = '.'.join(parts[4:])
+                    if ds_idx <= 3:
+                        # expert convs 0-3 → pretrained downsample.0
+                        pretrain_key = f"{layer_name}.{block_num}.downsample.0.{param_name}"
+                    elif ds_idx == 4:
+                        pretrain_key = None  # IN_cal, skip
+                    else:
+                        # expert BNs 5-8 → pretrained downsample.1
+                        pretrain_key = f"{layer_name}.{block_num}.downsample.1.{param_name}"
+                else:
+                    pretrain_key = None  # in*, se, relu, etc.
 
-            if name_t in modelW:
-                param = modelW[name_t]
-                set_param(model, name_t_oral, param)
-            elif module_name_t in modelW:
-                param = modelW['module.' + name_t]
-                set_param(model, name_t_oral, param)
+            elif (parts[0].startswith('conv1') and len(parts[0]) == 6
+                  and parts[0][5].isdigit()):
+                # conv1{e}.xxx → conv1.xxx
+                param_name = '.'.join(parts[1:])
+                pretrain_key = f"conv1.{param_name}"
+
+            elif (parts[0].startswith('bn1') and len(parts[0]) == 4
+                  and parts[0][3].isdigit()):
+                # bn1{e}.xxx → bn1.xxx
+                param_name = '.'.join(parts[1:])
+                pretrain_key = f"bn1.{param_name}"
+
             else:
-                if 'num_batches_tracked' not in name_t_oral and 'mean_in' not in name_t_oral and 'var_in' not in name_t_oral:
-                    print(name_t_oral, name_t)
+                pretrain_key = None  # in1, maxpool, etc.
+
+            if pretrain_key is None:
+                continue
+
+            module_pretrain_key = 'module.' + pretrain_key
+            if pretrain_key in modelW:
+                set_param(model, name_t_oral, modelW[pretrain_key])
+            elif module_pretrain_key in modelW:
+                set_param(model, name_t_oral, modelW[module_pretrain_key])
+            else:
+                if ('num_batches_tracked' not in name_t_oral
+                        and 'mean_in' not in name_t_oral
+                        and 'var_in' not in name_t_oral):
+                    print(name_t_oral, '->', pretrain_key, '(not found in pretrained)')
                 continue
 
 
     def _model_key_to_pretrain_key(self, model_key):
         """将模型的key映射到ImageNet预训练模型的key
-        
-        ⭐⭐⭐ 关键修复：正确处理ModuleList的命名格式 ⭐⭐⭐
-        
-        模型key格式 (使用nn.ModuleList)：
-        - conv1.weight
-        - bn11.weight / bn12.weight / bn13.weight / bn14.weight
-        - layer1.0.conv1.weight
-        - layer1.0.bn11.weight / layer1.0.bn12.weight / ...
-        - layer1.0.downsample.0.weight (Conv)
-        - layer1.0.downsample.1.mean_in (IN_cal - skip)
-        - layer1.0.downsample.2.weight (BN for Expert1)
-        - layer1.0.downsample.3.weight (BN for Expert2)
-        - ...
-        
-        预训练key格式（标准ResNet）：
-        - conv1.weight
-        - bn1.weight
-        - layer1.0.conv1.weight
-        - layer1.0.bn1.weight
-        - layer1.0.downsample.0.weight (Conv)
-        - layer1.0.downsample.1.weight (BN)
+
+        新版 per-expert conv/bn 命名规则：
+          conv1{e}.weight              → conv1.weight
+          bn1{e}.xxx                   → bn1.xxx
+          layer*.*.conv{p}{e}.xxx      → layer*.*.conv{p}.xxx
+          layer*.*.bn{p}{e}.xxx        → layer*.*.bn{p}.xxx
+          layer*.*.downsample.[0-3].x  → layer*.*.downsample.0.x  (expert convs)
+          layer*.*.downsample.4.*      → None  (IN_cal)
+          layer*.*.downsample.[5-8].x  → layer*.*.downsample.1.x  (expert BNs)
         """
-        # 1. 顶层conv1 - 直接匹配
-        if model_key.startswith('conv1.'):
-            return model_key
-        
-        # 2. 顶层bn11/bn12/bn13/bn14 -> bn1
-        if model_key.startswith('bn1') and len(model_key) > 3 and model_key[3].isdigit():
-            # bn11.weight -> bn1.weight, bn14.running_mean -> bn1.running_mean
-            suffix = model_key[4:]  # .weight, .bias, .running_mean, etc.
-            return 'bn1' + suffix
-        
-        # 3. Layer内的参数 (格式: layer1.0.xxx)
+        parts = model_key.split('.')
+
+        # 1. 顶层 conv1{e} → conv1
+        if (parts[0].startswith('conv1') and len(parts[0]) == 6 and parts[0][5].isdigit()):
+            return 'conv1.' + '.'.join(parts[1:])
+
+        # 2. 顶层 bn1{e} → bn1
+        if (parts[0].startswith('bn1') and len(parts[0]) == 4 and parts[0][3].isdigit()):
+            return 'bn1.' + '.'.join(parts[1:])
+
+        # 3. Layer 内参数
         if model_key.startswith('layer'):
-            parts = model_key.split('.')
             if len(parts) < 3:
                 return None
-            
-            # layer1.0.conv1.weight -> ['layer1', '0', 'conv1', 'weight']
-            layer_name = parts[0]  # 'layer1', 'layer2', etc.
-            block_num = parts[1]   # '0', '1', '2', ...
-            remaining_parts = parts[2:]  # ['conv1', 'weight'] 或 ['bn11', 'weight'] 等
-            
-            if len(remaining_parts) == 0:
+            layer_name = parts[0]
+            block_num  = parts[1]
+            sub        = parts[2]
+
+            # conv{p}{e}  (length 6, digits at [4] and [5])
+            if (sub.startswith('conv') and len(sub) == 6
+                    and sub[4].isdigit() and sub[5].isdigit()):
+                conv_pos = sub[4]
+                return f"{layer_name}.{block_num}.conv{conv_pos}.{'.'.join(parts[3:])}"
+
+            # bn{p}{e}  (length 4, digits at [2] and [3])
+            if (sub.startswith('bn') and len(sub) == 4
+                    and sub[2].isdigit() and sub[3].isdigit()):
+                bn_pos = sub[2]
+                return f"{layer_name}.{block_num}.bn{bn_pos}.{'.'.join(parts[3:])}"
+
+            # in* → skip
+            if sub.startswith('in'):
                 return None
-            
-            first_part = remaining_parts[0]
-            
-            # 3a. Conv层 - 直接映射
-            if first_part.startswith('conv'):
-                # layer1.0.conv1.weight -> layer1.0.conv1.weight (直接匹配)
-                return model_key
-            
-            # 3b. BN层 (bn11, bn12, bn13, bn14, bn21, bn22, ... 等)
-            if first_part.startswith('bn') and len(first_part) == 4 and first_part[2].isdigit() and first_part[3].isdigit():
-                # bn11.weight -> bn1.weight, bn23.running_mean -> bn2.running_mean
-                # layer1.0.bn11.weight -> layer1.0.bn1.weight
-                bn_position = first_part[2]  # '1', '2', '3'
-                bn_suffix = '.'.join(remaining_parts[1:])  # 'weight', 'running_mean', etc.
-                return f"{layer_name}.{block_num}.bn{bn_position}.{bn_suffix}"
-            
-            # 3c. IN层 - 跳过
-            if first_part.startswith('in'):
-                return None
-            
-            # 3d. Downsample层
-            if first_part == 'downsample':
-                if len(remaining_parts) < 2:
-                    return None
-                ds_idx = remaining_parts[1]  # '0', '1', '2', '3', '4', '5'
-                ds_suffix = '.'.join(remaining_parts[2:])  # 'weight', 'running_mean', etc.
-                
-                # downsample.0 = Conv - 直接映射
-                if ds_idx == '0':
+
+            # downsample
+            if sub == 'downsample' and len(parts) >= 5:
+                ds_idx = int(parts[3])
+                ds_suffix = '.'.join(parts[4:])
+                if ds_idx <= 3:
                     return f"{layer_name}.{block_num}.downsample.0.{ds_suffix}"
-                
-                # downsample.1 = IN_cal - 跳过
-                if ds_idx == '1':
-                    return None
-                
-                # downsample.2,3,4,5 = Expert1,2,3,4的BN -> 预训练的downsample.1
-                if ds_idx in ['2', '3', '4', '5']:
+                elif ds_idx == 4:
+                    return None  # IN_cal
+                else:
                     return f"{layer_name}.{block_num}.downsample.1.{ds_suffix}"
-            
-            # 3e. SE层或其他 - 跳过
-            return None
-        
-        # 其他情况 - 跳过
+
+            return None  # se, relu, etc.
+
         return None
     
     def random_init(self):
