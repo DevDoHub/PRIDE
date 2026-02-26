@@ -707,10 +707,27 @@ class Baseline(nn.Module):
         sim_13 = cos_sim(vec1, vec3)
         sim_23 = cos_sim(vec2, vec3)
 
-        # Hinge 对抗损失：只惩罚 sim > 0（专家过于相似）的情况
-        # 当 sim <= 0（已正交或反向）时梯度为 0，停止推离
-        # 避免目标退化为"专家参数方向相反"
-        loss_cos_adv = (F.relu(sim_12) + F.relu(sim_13) + F.relu(sim_23)) / 3.0
+        # 均匀分布损失：将三对余弦相似度都拉向 -1/(N-1) = -0.5
+        # 数学依据：3个单位向量在高维空间最均匀分布时，两两cos = -1/2（120°夹角）
+        # 用 MSE 而非 relu：
+        #   - sim 太高（太相似）→ 推开
+        #   - sim 太低（跑太远）→ 拉回来
+        #   - sim = -0.5 → 平衡点，梯度为零
+        target = -0.5
+        err_12 = (sim_12 - target).pow(2)
+        err_13 = (sim_13 - target).pow(2)
+        err_23 = (sim_23 - target).pow(2)
+
+        # 自适应加权：sim越高的pair，权重越大 → 优先拉开最相似的pair
+        # 例如 sim_12=0.6, sim_13=-0.3, sim_23=-0.3 时：
+        #   softmax([0.6, -0.3, -0.3] / 0.3) ≈ [0.92, 0.04, 0.04]
+        #   几乎全部梯度集中在 sim_12
+        # 当三者都接近 -0.5 时，权重自动趋于均匀
+        with torch.no_grad():
+            tau = 0.3  # 温度：越小越集中于最大sim，越大越均匀
+            weights = F.softmax(torch.stack([sim_12, sim_13, sim_23]).squeeze() / tau, dim=0)
+
+        loss_cos_adv = weights[0] * err_12 + weights[1] * err_13 + weights[2] * err_23
         return loss_cos_adv.squeeze()
 
     def init_in_lists(self):

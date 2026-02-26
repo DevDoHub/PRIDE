@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-CKPT_PATH = '/root/reid-strong-baseline/logs/meta_multi_expert-20260223-0046/resnet50_model_80.pth'
+CKPT_PATH = '/root/reid-strong-baseline/logs/meta_multi_expert-20260224-1207/resnet50_model_10.pth'
 
 # ── 加载 checkpoint ──────────────────────────────────────────────────────────
 ckpt = torch.load(CKPT_PATH, map_location='cpu')
