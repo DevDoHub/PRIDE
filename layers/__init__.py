@@ -5,6 +5,7 @@
 """
 
 import logging
+import math
 import torch.nn.functional as F
 
 from .triplet_loss import TripletLoss, CrossEntropyLabelSmooth
@@ -229,7 +230,8 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                   target, target_agg, domain_label=None,
                   feat_expert_before_bn=None, feat_final_before_bn=None,
                   feat_agg_before_bn=None,
-                  loss_conv_cos_adv=None, loss_bn_cos_adv=None):
+                  loss_conv_cos_adv=None, loss_bn_cos_adv=None,
+                  current_epoch=None):
         """META-style loss function - 完整实现
         
         ⭐⭐⭐ 关键修复：与META原始代码一致，triplet loss使用BN前的特征！⭐⭐⭐
@@ -329,6 +331,19 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 conv_cos_adv_weight = cfg.SOLVER.get('CONV_COS_ADV_WEIGHT', cos_adv_weight)
                 bn_cos_adv_weight   = cfg.SOLVER.get('BN_COS_ADV_WEIGHT',   cos_adv_weight)
 
+                # ⭐ ADV Loss Epoch-based Annealing ⭐
+                # ADV_ANNEAL_EPOCH > 0: 在该epoch前使用cosine衰减，之后完全关闭
+                # ADV_ANNEAL_EPOCH = 0: 不做衰减（默认行为）
+                adv_anneal_epoch = cfg.SOLVER.get('ADV_ANNEAL_EPOCH', 0)
+                if adv_anneal_epoch > 0 and current_epoch is not None:
+                    if current_epoch > adv_anneal_epoch:
+                        adv_schedule_factor = 0.0
+                    else:
+                        # Cosine annealing: 从1.0平滑衰减到0.0
+                        adv_schedule_factor = 0.5 * (1.0 + math.cos(math.pi * current_epoch / adv_anneal_epoch))
+                    conv_cos_adv_weight = conv_cos_adv_weight * adv_schedule_factor
+                    bn_cos_adv_weight   = bn_cos_adv_weight   * adv_schedule_factor
+
                 loss_conv_cos_adv_weighted = (
                     conv_cos_adv_weight * loss_conv_cos_adv
                     if loss_conv_cos_adv is not None and conv_cos_adv_weight > 0
@@ -355,7 +370,8 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 _loss_debug_counter = getattr(make_loss_with_center, '_counter', 0) + 1
                 make_loss_with_center._counter = _loss_debug_counter
                 if _loss_debug_counter % 100 == 0:
-                    logger.info(f"\n[Loss Debug] iter={_loss_debug_counter}, domain={dominant_domain}:")
+                    adv_sched_str = f", adv_sched={adv_schedule_factor:.3f}" if adv_anneal_epoch > 0 and current_epoch is not None else ""
+                    logger.info(f"\n[Loss Debug] iter={_loss_debug_counter}, domain={dominant_domain}, epoch={current_epoch}{adv_sched_str}:")
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
@@ -401,6 +417,16 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 cos_adv_weight      = cfg.SOLVER.get('COS_ADV_WEIGHT', 0.1)
                 conv_cos_adv_weight = cfg.SOLVER.get('CONV_COS_ADV_WEIGHT', cos_adv_weight)
                 bn_cos_adv_weight   = cfg.SOLVER.get('BN_COS_ADV_WEIGHT',   cos_adv_weight)
+
+                # ⭐ ADV Loss Epoch-based Annealing (与label-smooth分支保持一致)
+                adv_anneal_epoch = cfg.SOLVER.get('ADV_ANNEAL_EPOCH', 0)
+                if adv_anneal_epoch > 0 and current_epoch is not None:
+                    if current_epoch > adv_anneal_epoch:
+                        adv_schedule_factor = 0.0
+                    else:
+                        adv_schedule_factor = 0.5 * (1.0 + math.cos(math.pi * current_epoch / adv_anneal_epoch))
+                    conv_cos_adv_weight = conv_cos_adv_weight * adv_schedule_factor
+                    bn_cos_adv_weight   = bn_cos_adv_weight   * adv_schedule_factor
 
                 loss_conv_cos_adv_weighted = (
                     conv_cos_adv_weight * loss_conv_cos_adv

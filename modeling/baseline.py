@@ -371,7 +371,8 @@ class Baseline(nn.Module):
             # ============ Step 4: Collect BN statistics ============
             self.get_bn_list()
             # 余弦距离对抗损失：conv 和 BN 参数分开计算
-            loss_conv_cos_adv, loss_bn_cos_adv = self.compute_cosine_adv_losses()
+            # loss_conv_cos_adv, loss_bn_cos_adv = self.compute_cosine_adv_losses()
+            loss_bn_cos_adv = self.compute_cosine_adv_losses()
             
             # ============ Step 5: Current Expert features and classification ============
             # ⭐ 关键修复：使用Expert-specific的bottleneck BN ⭐
@@ -475,7 +476,7 @@ class Baseline(nn.Module):
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
                 'dominant_domain': dominant_domain,
-                'loss_conv_cos_adv': loss_conv_cos_adv,  # Conv权重余弦距离对抗损失
+                # 'loss_conv_cos_adv': loss_conv_cos_adv,  # Conv权重余弦距离对抗损失
                 'loss_bn_cos_adv': loss_bn_cos_adv,      # BN γ/β 余弦距离对抗损失
             }
             
@@ -725,9 +726,10 @@ class Baseline(nn.Module):
 
             return (weights[0] * e12 + weights[1] * e13 + weights[2] * e23).squeeze()
 
-        loss_conv = _uniform_cos_loss(conv_params)
+        # loss_conv = _uniform_cos_loss(conv_params)
         loss_bn   = _uniform_cos_loss(bn_params)
-        return loss_conv, loss_bn
+        # return loss_conv, loss_bn
+        return loss_bn
 
     def init_in_lists(self):
         """Initialize Instance Norm statistics lists for each expert"""

@@ -136,6 +136,7 @@ _C.SOLVER.COS_ADV_WEIGHT = 0.5
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone
 # 防止早期训练时backbone被大梯度破坏，让head先学习
 _C.SOLVER.FREEZE_BACKBONE_ITERS = 500  # META default: 500
+_C.SOLVER.ADV_ANNEAL_EPOCH = 40
 
 # Mixed Precision Training (PyTorch native AMP)
 _C.SOLVER.FP16_ENABLED = False

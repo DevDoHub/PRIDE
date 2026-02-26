@@ -214,11 +214,15 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         
         # Calculate loss
         # ⭐ 传入before_bn特征用于triplet loss和metric loss
+        # ⭐ 传入current_epoch用于adv loss衰减调度
+        current_epoch = engine.state.epoch if hasattr(engine.state, 'epoch') else None
         loss = loss_fn(score_expert, score_final, score_agg, 
                       feat_expert, feat_final, feat_agg,
                       target, target_agg, domain_label,
                       feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn,
-                      loss_conv_cos_adv, loss_bn_cos_adv)
+                      loss_conv_cos_adv,
+                      loss_bn_cos_adv,
+                      current_epoch=current_epoch)
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:
