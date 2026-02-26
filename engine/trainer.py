@@ -217,7 +217,8 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
                       feat_expert, feat_final, feat_agg,
                       target, target_agg, domain_label,
                       feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn,
-                      loss_cos_adv)
+                      loss_cos_adv,
+                      current_epoch=engine.state.epoch)
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:

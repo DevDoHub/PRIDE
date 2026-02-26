@@ -131,6 +131,10 @@ _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
 # BN 参数余弦距离对抗损失权重（促进专家多样性）
 _C.SOLVER.COS_ADV_WEIGHT = 0.5
+# ADV_ANNEAL_EPOCH: adv loss在此epoch前用cosine衰减，之后完全关闭
+#   0 = 不做衰减（全程使用固定权重）
+#  35 = 前35轮cosine衰减，之后关闭
+_C.SOLVER.ADV_ANNEAL_EPOCH = 35
 
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone

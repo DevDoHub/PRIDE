@@ -47,6 +47,12 @@ SOLVER:
   # META-specific loss weights
   META_LOSS_WEIGHT: 1.0  # Weight for metric loss in META
   EMD_LOSS_WEIGHT: 0.1   # Weight for EMD-based aggregation
+  # 鼓励不同Expert的参数保持差异性（域专有化）
+  COS_ADV_WEIGHT: 0.5    # adv loss权重 (0=关闭)
+  # ADV_ANNEAL_EPOCH: adv loss在此epoch前用cosine衰减，之后完全关闭
+  #   0 = 不做衰减（全程使用固定权重）
+  #  35 = 前35轮cosine衰减，之后关闭
+  ADV_ANNEAL_EPOCH: 35
 
   # Mixed Precision Training (PyTorch native AMP)
   FP16_ENABLED: True  # Enable PyTorch AMP for memory savings
