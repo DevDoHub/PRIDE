@@ -4,12 +4,15 @@ Combined dataset: MSMT17 + CUHK-SYSU + CUHK03 for training, Market1501 for testi
 Domain labels: 0=MSMT17, 1=CUHK-SYSU, 2=CUHK03
 """
 
+import logging
 import os.path as osp
 from .bases import BaseImageDataset
 from .msmt17 import MSMT17
 from .cuhksysu import CUHKSYSU
 from .cuhk03 import CUHK03
 from .market1501 import Market1501
+
+logger = logging.getLogger("reid_baseline")
 
 
 class MSMT17_CUHKSYSU_CUHK03_Market1501(BaseImageDataset):
@@ -53,21 +56,21 @@ class MSMT17_CUHKSYSU_CUHK03_Market1501(BaseImageDataset):
             train.append((img_path, pid, pid + pid_offset, camid, 0))  # domain=0
         pid_offset += msmt17.num_train_pids
         if verbose:
-            print(f"MSMT17:     {msmt17.num_train_pids} IDs, {msmt17.num_train_imgs} images (PID: 0-{pid_offset-1})")
+            logger.info(f"MSMT17:     {msmt17.num_train_pids} IDs, {msmt17.num_train_imgs} images (PID: 0-{pid_offset-1})")
         
         # CUHK-SYSU: domain=1, PIDs continue from MSMT17
         for img_path, pid, camid in cuhksysu.train:
             train.append((img_path, pid, pid + pid_offset, camid, 1))  # domain=1
         pid_offset += cuhksysu.num_train_pids
         if verbose:
-            print(f"CUHK-SYSU: {cuhksysu.num_train_pids} IDs, {cuhksysu.num_train_imgs} images (PID: {pid_offset-cuhksysu.num_train_pids}-{pid_offset-1})")
+            logger.info(f"CUHK-SYSU: {cuhksysu.num_train_pids} IDs, {cuhksysu.num_train_imgs} images (PID: {pid_offset-cuhksysu.num_train_pids}-{pid_offset-1})")
         
         # CUHK03: domain=2, PIDs continue
         for img_path, pid, camid in cuhk03.train:
             train.append((img_path, pid, pid + pid_offset, camid, 2))  # domain=2
         pid_offset += cuhk03.num_train_pids
         if verbose:
-            print(f"CUHK03:     {cuhk03.num_train_pids} IDs, {cuhk03.num_train_imgs} images (PID: {pid_offset-cuhk03.num_train_pids}-{pid_offset-1})")
+            logger.info(f"CUHK03:     {cuhk03.num_train_pids} IDs, {cuhk03.num_train_imgs} images (PID: {pid_offset-cuhk03.num_train_pids}-{pid_offset-1})")
         
         # Market1501 for testing (domain doesn't matter for test)
         # Use 5-tuple format: (img_path, pid_original, pid_global, camid, domain)
@@ -76,12 +79,12 @@ class MSMT17_CUHKSYSU_CUHK03_Market1501(BaseImageDataset):
         gallery = [(img_path, pid, pid, camid, 3) for img_path, pid, camid in market.gallery]
         
         if verbose:
-            print("=" * 50)
-            print("Combined Dataset Statistics:")
-            print(f"Training:   {pid_offset} IDs, {len(train)} images (3 domains)")
-            print(f"Query:      {market.num_query_pids} IDs, {market.num_query_imgs} images")
-            print(f"Gallery:    {market.num_gallery_pids} IDs, {market.num_gallery_imgs} images")
-            print("=" * 50)
+            logger.info("=" * 50)
+            logger.info("Combined Dataset Statistics:")
+            logger.info(f"Training:   {pid_offset} IDs, {len(train)} images (3 domains)")
+            logger.info(f"Query:      {market.num_query_pids} IDs, {market.num_query_imgs} images")
+            logger.info(f"Gallery:    {market.num_gallery_pids} IDs, {market.num_gallery_imgs} images")
+            logger.info("=" * 50)
 
         self.train = train
         self.query = query

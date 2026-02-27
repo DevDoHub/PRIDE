@@ -5,12 +5,15 @@ Based on: End-to-End Deep Learning for Person Search (CVPR 2017)
 Dataset: http://www.ee.cuhk.edu.hk/~xgwang/PS_Dataset/dataset.html
 """
 
+import logging
 import os
 import os.path as osp
 import scipy.io as sio
 import numpy as np
 from PIL import Image
 from .bases import BaseImageDataset
+
+logger = logging.getLogger("reid_baseline")
 
 
 class CUHKSYSU(BaseImageDataset):
@@ -58,13 +61,13 @@ class CUHKSYSU(BaseImageDataset):
             train = self._process_cropped_dir(self.cropped_dir, relabel=True)
         elif osp.exists(self.train_crop_dir):
             # Fallback to old format (from Train.mat: {pid:05d}_c{cam}_{idx}.jpg)
-            print(f"Warning: Using old processed dir (Train.mat, 5532 persons)")
-            print(f"  For better results, run: python scripts/prepare_cuhksysu_full.py")
+            logger.warning(f"Using old processed dir (Train.mat, 5532 persons)")
+            logger.warning(f"  For better results, run: python scripts/prepare_cuhksysu_full.py")
             train = self._process_dir(self.train_crop_dir, relabel=True)
         else:
-            print(f"Warning: CUHK-SYSU processed directory not found.")
-            print(f"  Expected: '{self.cropped_dir}' or '{self.train_crop_dir}'")
-            print(f"  Please run: python scripts/prepare_cuhksysu_full.py --data_dir {self.dataset_dir}")
+            logger.warning(f"CUHK-SYSU processed directory not found.")
+            logger.warning(f"  Expected: '{self.cropped_dir}' or '{self.train_crop_dir}'")
+            logger.warning(f"  Please run: python scripts/prepare_cuhksysu_full.py --data_dir {self.dataset_dir}")
         
         # CUHK-SYSU doesn't have standard query/gallery for ReID
         # We use empty sets (will only be used for training in multi-domain setup)
@@ -72,7 +75,7 @@ class CUHKSYSU(BaseImageDataset):
         gallery = []
 
         if verbose:
-            print("=> CUHK-SYSU loaded")
+            logger.info("=> CUHK-SYSU loaded")
             self.print_dataset_statistics(train, query, gallery)
 
         self.train = train
@@ -113,14 +116,14 @@ class CUHKSYSU(BaseImageDataset):
                     pid_to_imgs[pid] = []
                 pid_to_imgs[pid].append(img_path)
         
-        print(f"  CUHK-SYSU (full): {len(pid_to_imgs)} persons, {len(img_paths)} images")
+        logger.info(f"  CUHK-SYSU (full): {len(pid_to_imgs)} persons, {len(img_paths)} images")
         
         # Show distribution
         from collections import Counter
         img_counts = [len(v) for v in pid_to_imgs.values()]
         dist = Counter(img_counts)
-        print(f"  Distribution: min={min(img_counts)}, max={max(img_counts)}, avg={np.mean(img_counts):.2f}")
-        print(f"    2-img: {dist.get(2, 0)}, 3-img: {dist.get(3, 0)}, 4-img: {dist.get(4, 0)}, >=5-img: {sum(v for k,v in dist.items() if k >= 5)}")
+        logger.info(f"  Distribution: min={min(img_counts)}, max={max(img_counts)}, avg={np.mean(img_counts):.2f}")
+        logger.info(f"    2-img: {dist.get(2, 0)}, 3-img: {dist.get(3, 0)}, 4-img: {dist.get(4, 0)}, >=5-img: {sum(v for k,v in dist.items() if k >= 5)}")
         
         # Create pid2label mapping
         pid2label = {pid: label for label, pid in enumerate(sorted(pid_to_imgs.keys()))}
@@ -168,7 +171,7 @@ class CUHKSYSU(BaseImageDataset):
                     pid_to_imgs[pid] = []
                 pid_to_imgs[pid].append(img_path)
         
-        print(f"  CUHK-SYSU (old format): {len(pid_to_imgs)} persons, {len(img_paths)} images")
+        logger.info(f"  CUHK-SYSU (old format): {len(pid_to_imgs)} persons, {len(img_paths)} images")
         
         # Create pid2label mapping
         pid2label = {pid: label for label, pid in enumerate(sorted(pid_to_imgs.keys()))}

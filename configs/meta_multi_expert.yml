@@ -22,9 +22,12 @@ INPUT:
   CJ_HUE: 0.0
 
 DATASETS:
-  # Multi-domain training: MSMT17 + CUHK-SYSU + CUHK03, test on Market1501
-  NAMES: ('msmt17_cuhksysu_cuhk03_market1501')
+  # Large-scale pretraining: LUPerson + Part + SDA, test on Market1501
+  NAMES: ('luperson_part_sda')
   NUM_DOMAINS: 3
+  LUPERSON_ROOT: '/hy-tmp/luperson'
+  PART_ROOT: '/hy-tmp/part'
+  SDA_ROOT: '/hy-tmp/sda'
 
 DATALOADER:
   SAMPLER: 'softmax_triplet'

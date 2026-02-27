@@ -12,15 +12,21 @@ from .samplers import RandomIdentitySamplerWithDomain, RandomIdentitySampler_ali
 from .transforms import build_transforms
 
 
-def make_data_loader(cfg):
+def make_data_loader(cfg, num_replicas=1, rank=0, seed=42):
     train_transforms = build_transforms(cfg, is_train=True)
     val_transforms = build_transforms(cfg, is_train=False)
     num_workers = cfg.DATALOADER.NUM_WORKERS
     if len(cfg.DATASETS.NAMES) == 1:
-        dataset = init_dataset(cfg.DATASETS.NAMES, root=cfg.DATASETS.ROOT_DIR)
+        dataset = init_dataset(cfg.DATASETS.NAMES, root=cfg.DATASETS.ROOT_DIR,
+                               luperson_root=cfg.DATASETS.LUPERSON_ROOT,
+                               part_root=cfg.DATASETS.PART_ROOT,
+                               sda_root=cfg.DATASETS.SDA_ROOT)
     else:
         # TODO: add multi dataset to train
-        dataset = init_dataset(cfg.DATASETS.NAMES, root=cfg.DATASETS.ROOT_DIR)
+        dataset = init_dataset(cfg.DATASETS.NAMES, root=cfg.DATASETS.ROOT_DIR,
+                               luperson_root=cfg.DATASETS.LUPERSON_ROOT,
+                               part_root=cfg.DATASETS.PART_ROOT,
+                               sda_root=cfg.DATASETS.SDA_ROOT)
 
     num_classes = dataset.num_train_pids
 
@@ -43,6 +49,7 @@ def make_data_loader(cfg):
         collate = train_collate_fn
 
     if cfg.DATALOADER.SAMPLER == 'softmax':
+        sampler = None
         train_loader = DataLoader(
             train_set, batch_size=cfg.SOLVER.IMS_PER_BATCH, shuffle=True, num_workers=num_workers,
             collate_fn=collate, pin_memory=False, persistent_workers=False if num_workers > 0 else False
@@ -56,13 +63,16 @@ def make_data_loader(cfg):
         
         if num_domains > 1 and len(dataset.train) > 0 and len(dataset.train[0]) >= 5:
             # Use META sampler for multi-domain datasets
-            sampler = MetaDomainSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
+            sampler = MetaDomainSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE,
+                                        num_replicas=num_replicas, rank=rank, seed=seed)
         else:
             # Single domain: use standard sampler
             sampler = RandomIdentitySampler_alignedreid(dataset.train, cfg.DATALOADER.NUM_INSTANCE)
         
+        # DDP 时 DataLoader 的 batch_size 是 per-GPU 的
+        per_gpu_batch = cfg.SOLVER.IMS_PER_BATCH // num_replicas
         train_loader = DataLoader(
-            train_set, batch_size=cfg.SOLVER.IMS_PER_BATCH,
+            train_set, batch_size=per_gpu_batch,
             sampler=sampler,
             num_workers=num_workers, collate_fn=collate,
             pin_memory=False, persistent_workers=False if num_workers > 0 else False
@@ -77,4 +87,4 @@ def make_data_loader(cfg):
     # Get domain-specific class numbers for META experts
     domain_num_classes = getattr(dataset, 'domain_num_classes', None)
     
-    return train_loader, val_loader, len(dataset.query), num_classes, num_domains, domain_num_classes
+    return train_loader, val_loader, len(dataset.query), num_classes, num_domains, domain_num_classes, sampler

@@ -66,9 +66,11 @@ def create_supervised_trainer(model, optimizer, loss_fn,
         Engine: a trainer engine with supervised update function
     """
     if device:
-        if torch.cuda.device_count() > 1:
-            model = nn.DataParallel(model)
-        model.to(device)
+        # DDP 模式下模型已经在正确设备上并被 DDP 包装，跳过 DataParallel
+        if not isinstance(model, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
+            if torch.cuda.device_count() > 1:
+                model = nn.DataParallel(model)
+            model.to(device)
 
     def _update(engine, batch):
         model.train()
@@ -118,11 +120,11 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
     logger = logging.getLogger("reid_baseline.train")
     
     if device:
-        model.to(device)
-    
-    # DataParallel (if multi-GPU)
-    if device and torch.cuda.device_count() > 1:
-        model = nn.DataParallel(model)
+        # DDP 模式下模型已经在正确设备上并被 DDP 包装，跳过 DataParallel
+        if not isinstance(model, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
+            model.to(device)
+            if torch.cuda.device_count() > 1:
+                model = nn.DataParallel(model)
     
     # Create GradScaler for mixed precision training
     scaler = torch.cuda.amp.GradScaler() if use_fp16 else None
@@ -268,9 +270,10 @@ def create_supervised_evaluator(model, metrics,
         Engine: an evaluator engine with supervised inference function
     """
     if device:
-        if torch.cuda.device_count() > 1:
-            model = nn.DataParallel(model)
-        model.to(device)
+        if not isinstance(model, (nn.DataParallel, nn.parallel.DistributedDataParallel)):
+            if torch.cuda.device_count() > 1:
+                model = nn.DataParallel(model)
+            model.to(device)
 
     def _inference(engine, batch):
         model.eval()
@@ -379,7 +382,9 @@ def do_train_with_center(
         scheduler,
         loss_fn,
         num_query,
-        start_epoch
+        start_epoch,
+        rank=0,
+        train_sampler=None
 ):
     log_period = cfg.SOLVER.LOG_PERIOD
     checkpoint_period = cfg.SOLVER.CHECKPOINT_PERIOD
@@ -402,10 +407,14 @@ def do_train_with_center(
     checkpointer = ModelCheckpoint(output_dir, cfg.MODEL.NAME, checkpoint_period, n_saved=10, require_empty=False)
     timer = Timer(average=True)
 
-    trainer.add_event_handler(Events.EPOCH_COMPLETED, checkpointer, {'model': model,
-                                                                     'optimizer': optimizer,
-                                                                     'center_param': center_criterion,
-                                                                     'optimizer_center': optimizer_center})
+    # DDP: 只在 rank 0 做 checkpoint
+    if rank == 0:
+        # DDP 时保存的是 model.module（去掉 DDP 包装）
+        save_model = model.module if isinstance(model, nn.parallel.DistributedDataParallel) else model
+        trainer.add_event_handler(Events.EPOCH_COMPLETED, checkpointer, {'model': save_model,
+                                                                         'optimizer': optimizer,
+                                                                         'center_param': center_criterion,
+                                                                         'optimizer_center': optimizer_center})
 
     timer.attach(trainer, start=Events.EPOCH_STARTED, resume=Events.ITERATION_STARTED,
                  pause=Events.ITERATION_COMPLETED, step=Events.ITERATION_COMPLETED)
@@ -418,6 +427,12 @@ def do_train_with_center(
     def start_training(engine):
         engine.state.epoch = start_epoch
 
+    @trainer.on(Events.EPOCH_STARTED)
+    def set_epoch_for_sampler(engine):
+        # DDP: 每个 epoch 更新采样器的随机种子
+        if train_sampler is not None and hasattr(train_sampler, 'set_epoch'):
+            train_sampler.set_epoch(engine.state.epoch)
+
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_training_loss(engine):
         global ITER
@@ -427,7 +442,7 @@ def do_train_with_center(
         # 与META原始代码一致：在每个iteration之后调用scheduler.step()
         scheduler.step()
 
-        if ITER % log_period == 0:
+        if rank == 0 and ITER % log_period == 0:
             logger.info("Epoch[{}] Iteration[{}/{}] Loss: {:.3f}, Acc: {:.3f}, Base Lr: {:.2e}"
                         .format(engine.state.epoch, ITER, len(train_loader),
                                 engine.state.metrics['avg_loss'], engine.state.metrics['avg_acc'],
@@ -438,15 +453,16 @@ def do_train_with_center(
     # adding handlers using `trainer.on` decorator API
     @trainer.on(Events.EPOCH_COMPLETED)
     def print_times(engine):
-        logger.info('Epoch {} done. Time per batch: {:.3f}[s] Speed: {:.1f}[samples/s]'
-                    .format(engine.state.epoch, timer.value() * timer.step_count,
-                            train_loader.batch_size / timer.value()))
-        logger.info('-' * 10)
+        if rank == 0:
+            logger.info('Epoch {} done. Time per batch: {:.3f}[s] Speed: {:.1f}[samples/s]'
+                        .format(engine.state.epoch, timer.value() * timer.step_count,
+                                train_loader.batch_size / timer.value()))
+            logger.info('-' * 10)
         timer.reset()
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def log_validation_results(engine):
-        if engine.state.epoch % eval_period == 0:
+        if rank == 0 and engine.state.epoch % eval_period == 0:
             evaluator.run(val_loader)
             cmc, mAP = evaluator.state.metrics['r1_mAP']
             logger.info("Validation Results - Epoch: {}".format(engine.state.epoch))

@@ -85,6 +85,10 @@ _C.DATASETS.NAMES = ('market1501')
 _C.DATASETS.ROOT_DIR = ('./data')
 # Number of domains in the dataset (for multi-domain training)
 _C.DATASETS.NUM_DOMAINS = 2
+# Large-scale pretraining dataset paths
+_C.DATASETS.LUPERSON_ROOT = '/hy-tmp/luperson'
+_C.DATASETS.PART_ROOT = '/hy-tmp/part'
+_C.DATASETS.SDA_ROOT = '/hy-tmp/sda'
 
 # -----------------------------------------------------------------------------
 # DataLoader

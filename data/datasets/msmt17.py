@@ -1,9 +1,12 @@
 import glob
 import re
 
+import logging
 import os.path as osp
 
 from .bases import BaseImageDataset
+
+logger = logging.getLogger("reid_baseline")
 
 
 class MSMT17(BaseImageDataset):
@@ -40,7 +43,7 @@ class MSMT17(BaseImageDataset):
         query = self._process_dir(self.test_dir, self.list_query_path)
         gallery = self._process_dir(self.test_dir, self.list_gallery_path)
         if verbose:
-            print("=> MSMT17 loaded")
+            logger.info("=> MSMT17 loaded")
             self.print_dataset_statistics(train, query, gallery)
 
         self.train = train
@@ -73,7 +76,6 @@ class MSMT17(BaseImageDataset):
             dataset.append((img_path,  self.pid_begin +pid, camid-1))
             pid_container.add(pid)
             cam_container.add(camid)
-        print(cam_container, 'cam_container')
         # check if pid starts from 0 and increments with 1
         for idx, pid in enumerate(pid_container):
             assert idx == pid, "See code comment for explanation"

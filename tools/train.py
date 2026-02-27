@@ -8,6 +8,9 @@ import argparse
 import os
 import sys
 import torch
+import torch.distributed as dist
+import torch.nn as nn
+from torch.nn.parallel import DistributedDataParallel as DDP
 
 from torch.backends import cudnn
 
@@ -66,13 +69,30 @@ def make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch=0):
     return scheduler
 
 
-def train(cfg):
-    # prepare dataset
-    train_loader, val_loader, num_query, num_classes, num_domains, domain_num_classes = make_data_loader(cfg)
+def train(cfg, use_ddp=False, rank=0, local_rank=0, world_size=1, seed=42):
+    # prepare dataset (DDP 时传入 world_size/rank 给采样器)
+    train_loader, val_loader, num_query, num_classes, num_domains, domain_num_classes, train_sampler = \
+        make_data_loader(cfg, num_replicas=world_size, rank=rank, seed=seed)
     num_iters_per_epoch = len(train_loader)
+
+    # Log dataset statistics (确保写入日志文件)
+    import logging
+    _logger = logging.getLogger("reid_baseline")
+    _logger.info(f"Dataset: {num_classes} classes, {num_domains} domains")
+    _logger.info(f"Train loader: {len(train_loader.dataset)} samples, {num_iters_per_epoch} iters/epoch")
+    _logger.info(f"Val loader: {len(val_loader.dataset)} samples (query: {num_query})")
+    if domain_num_classes:
+        _logger.info(f"Domain class counts: {domain_num_classes}")
 
     # prepare model
     model = build_model(cfg, num_classes, num_domains=num_domains, domain_num_classes=domain_num_classes)
+    
+    # DDP: 将模型移到对应 GPU 并用 DDP 包装
+    if use_ddp:
+        device = torch.device('cuda', local_rank)
+        model.to(device)
+        model = DDP(model, device_ids=[local_rank], output_device=local_rank,
+                    find_unused_parameters=True)  # META 训练中非当前 Expert 的分类器不参与前向
 
     if cfg.MODEL.IF_WITH_CENTER == 'no':
         print('Train without center loss, the loss type is', cfg.MODEL.METRIC_LOSS_TYPE)
@@ -146,7 +166,9 @@ def train(cfg):
             scheduler,
             loss_func,
             num_query,
-            start_epoch
+            start_epoch,
+            rank=rank,
+            train_sampler=train_sampler
         )
     else:
         print("Unsupported value for cfg.MODEL.IF_WITH_CENTER {}, only support yes or no!\n".format(cfg.MODEL.IF_WITH_CENTER))
@@ -162,7 +184,15 @@ def main():
 
     args = parser.parse_args()
 
-    num_gpus = int(os.environ["WORLD_SIZE"]) if "WORLD_SIZE" in os.environ else 1
+    # ---- DDP 检测 ----
+    world_size = int(os.environ.get("WORLD_SIZE", 1))
+    rank = int(os.environ.get("RANK", 0))
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    use_ddp = world_size > 1
+
+    if use_ddp:
+        dist.init_process_group(backend='nccl')
+        torch.cuda.set_device(local_rank)
 
     if args.config_file != "":
         cfg.merge_from_file(args.config_file)
@@ -170,43 +200,42 @@ def main():
     cfg.freeze()
 
     output_dir = cfg.OUTPUT_DIR
-    if output_dir and not os.path.exists(output_dir):
+    if rank == 0 and output_dir and not os.path.exists(output_dir):
         os.makedirs(output_dir)
 
-    logger = setup_logger("reid_baseline", output_dir, 0)
-    logger.info("Using {} GPUS".format(num_gpus))
-    logger.info(args)
+    logger = setup_logger("reid_baseline", output_dir if rank == 0 else None, 0)
+    if rank == 0:
+        logger.info("Using {} GPUS (DDP={})".format(world_size, use_ddp))
+        logger.info(args)
 
-    if args.config_file != "":
-        logger.info("Loaded configuration file {}".format(args.config_file))
-        with open(args.config_file, 'r') as cf:
-            config_str = "\n" + cf.read()
-            logger.info(config_str)
-    logger.info("Running with config:\n{}".format(cfg))
+        if args.config_file != "":
+            logger.info("Loaded configuration file {}".format(args.config_file))
+            with open(args.config_file, 'r') as cf:
+                config_str = "\n" + cf.read()
+                logger.info(config_str)
+        logger.info("Running with config:\n{}".format(cfg))
 
-    if cfg.MODEL.DEVICE == "cuda":
-        os.environ['CUDA_VISIBLE_DEVICES'] = cfg.MODEL.DEVICE_ID    # new add by gu
+    # DDP 模式下不需要手动设 CUDA_VISIBLE_DEVICES (torchrun 会处理)
+    if not use_ddp and cfg.MODEL.DEVICE == "cuda":
+        os.environ['CUDA_VISIBLE_DEVICES'] = cfg.MODEL.DEVICE_ID
     
     # Set random seed (like META)
-    # cfg.SEED=None: generate random seed (fast, non-reproducible) 
-    # cfg.SEED=1234: fixed seed (slightly slower, fully reproducible)
     actual_seed = seed_all_rng(cfg.SEED)
-    if cfg.SEED is None:
-        logger.info(f"🎲 Using generated random seed {actual_seed} (non-reproducible)")
-    else:
-        logger.info(f"🔒 Using fixed seed {actual_seed} for full reproducibility")
+    if rank == 0:
+        if cfg.SEED is None:
+            logger.info(f"🎲 Using generated random seed {actual_seed} (non-reproducible)")
+        else:
+            logger.info(f"🔒 Using fixed seed {actual_seed} for full reproducibility")
     
-    # Configure cudnn benchmark (like META)
-    # True: faster but non-deterministic
-    # False: slower but deterministic (for full reproducibility, set both SEED and CUDNN_BENCHMARK=False)
     cudnn.benchmark = cfg.CUDNN_BENCHMARK
-    if cfg.CUDNN_BENCHMARK:
-        logger.info("⚡ cudnn.benchmark=True (faster training, non-deterministic)")
-    else:
-        logger.info("🐢 cudnn.benchmark=False (deterministic, slower training)")
+    if not cfg.CUDNN_BENCHMARK:
         cudnn.deterministic = True
     
-    train(cfg)
+    train(cfg, use_ddp=use_ddp, rank=rank, local_rank=local_rank,
+          world_size=world_size, seed=actual_seed)
+    
+    if use_ddp:
+        dist.destroy_process_group()
 
 
 if __name__ == '__main__':

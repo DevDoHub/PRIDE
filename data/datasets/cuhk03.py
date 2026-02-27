@@ -6,9 +6,12 @@
 import glob
 import re
 
+import logging
 import os.path as osp
 
 from .bases import BaseImageDataset
+
+logger = logging.getLogger("reid_baseline")
 
 class CUHK03(BaseImageDataset):
     """
@@ -42,7 +45,7 @@ class CUHK03(BaseImageDataset):
         gallery = self._process_dir(self.gallery_dir, relabel=False)
 
         if verbose:
-            print("=> cuhk03 loaded")
+            logger.info("=> cuhk03 loaded")
             self.print_dataset_statistics(train, query, gallery)
 
         self.train = train
