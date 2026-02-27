@@ -228,37 +228,20 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                   feat_expert, feat_final, feat_agg,
                   target, target_agg, domain_label=None,
                   feat_expert_before_bn=None, feat_final_before_bn=None,
-                  feat_agg_before_bn=None, loss_cos_adv=None):
+                  feat_agg_before_bn=None, loss_cos_adv=None, current_epoch=0):
         """META-style loss function - 完整实现
         
-        ⭐⭐⭐ 关键修复：与META原始代码一致，triplet loss使用BN前的特征！⭐⭐⭐
+        Args:
+            current_epoch: 当前训练轮数 (用于动态调整cos_adv_loss权重)
         
-        META原始配置 (Base-bagtricks.yml):
-            NECK_FEAT: before  # triplet loss使用BN前的特征
+        META原始配置 NECK_FEAT: before, triplet loss使用BN前的特征
         
         与META原始代码一致的损失函数组成：
         1. loss_cls_expert: Expert分类损失 (域内ID) - 使用BN后特征
-        2. loss_triplet_expert: Expert triplet损失 (域内ID) - ⭐使用BN前特征！
-        3. loss_metric_F_final: F_final与Expert的距离保持损失 - ⭐使用BN前的特征！
+        2. loss_triplet_expert: Expert triplet损失 (域内ID) - 使用BN前特征
+        3. loss_metric_F_final: F_final与Expert的距离保持损失 - 使用BN前的特征
         4. loss_cls_agg: Aggregation分类损失 (全局ID) - 使用BN后特征
-        5. loss_triplet_agg: Aggregation triplet损失 (全局ID) - ⭐使用BN前特征！
-        
-        Args:
-            score_expert: classification score from current expert
-            score_final: classification score from F_final (mimic features)
-            score_agg: classification score from aggregation network
-            feat_expert: features from current expert (BN后, 用于分类loss)
-            feat_final: features from F_final (BN后, 用于分类)
-            feat_agg: features from aggregation network (BN后, 用于分类)
-            target: domain-specific person IDs (用于Expert)
-            target_agg: global person IDs (用于Aggregation和CenterLoss)
-            domain_label: domain labels
-            feat_expert_before_bn: Expert特征(BN前) - ⭐用于triplet loss和metric loss
-            feat_final_before_bn: F_final特征(BN前) - ⭐用于metric loss
-            feat_agg_before_bn: Aggregation特征(BN前) - ⭐用于triplet loss
-        
-        Returns:
-            total_loss: weighted sum of all losses
+        5. loss_triplet_agg: Aggregation triplet损失 (全局ID) - 使用BN前特征
         """
         if cfg.MODEL.METRIC_LOSS_TYPE == 'center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
@@ -325,6 +308,21 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 
                 # ============ 余弦距离对抗损失 ============
                 cos_adv_weight = cfg.SOLVER.get('COS_ADV_WEIGHT', 0.1)
+                
+                # 动态衰减策略：Epoch 80开始线性衰减，Epoch 100归零
+                # 根据实验结果：cos_adv在前期(10-80)有益，后期(90+)有害干扰精细调优
+                if cos_adv_weight > 0:
+                    if current_epoch < 80:
+                        # Epoch 0-80: 保持全重
+                        pass
+                    elif current_epoch < 100:
+                        # Epoch 80-100: 线性衰减到0
+                        decay_factor = (100 - current_epoch) / 20.0
+                        cos_adv_weight *= decay_factor
+                    else:
+                        # Epoch 100+: 关闭
+                        cos_adv_weight = 0.0
+
                 if loss_cos_adv is not None and cos_adv_weight > 0:
                     loss_cos_adv_weighted = cos_adv_weight * loss_cos_adv
                 else:
@@ -348,7 +346,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
-                    logger.info(f"  loss_cos_adv={loss_cos_adv_weighted.item():.4f}")
+                    logger.info(f"  loss_cos_adv={loss_cos_adv_weighted.item():.4f} (weight={cos_adv_weight:.4f})")
                     logger.info(f"  total_loss={total_loss.item():.4f}\n")
                 
                 return total_loss
@@ -386,8 +384,17 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     # 使用BN后的特征做triplet loss
                     loss_triplet_agg = triplet(feat_agg, target_agg)[0]
                 
-                # 余弦距离对抗损失
+                # 余弦距离对抗损失 (与labelsmooth=on分支使用相同的衰减策略)
                 cos_adv_weight = cfg.SOLVER.get('COS_ADV_WEIGHT', 0.1)
+                if cos_adv_weight > 0:
+                    if current_epoch < 80:
+                        pass
+                    elif current_epoch < 100:
+                        decay_factor = (100 - current_epoch) / 20.0
+                        cos_adv_weight *= decay_factor
+                    else:
+                        cos_adv_weight = 0.0
+
                 if loss_cos_adv is not None and cos_adv_weight > 0:
                     loss_cos_adv_weighted = cos_adv_weight * loss_cos_adv
                 else:
