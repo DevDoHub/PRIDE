@@ -230,7 +230,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                   target, target_agg, domain_label=None,
                   feat_expert_before_bn=None, feat_final_before_bn=None,
                   feat_agg_before_bn=None, loss_cos_adv=None,
-                  current_epoch=0):
+                  current_epoch=0, loss_domain_align=None):
         """META-style loss function - 完整实现
         
         ⭐⭐⭐ 关键修复：与META原始代码一致，triplet loss使用BN前的特征！⭐⭐⭐
@@ -339,6 +339,13 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 else:
                     loss_cos_adv_weighted = torch.tensor(0.0, device=score_expert.device)
 
+                # ============ 域对齐损失 ============
+                domain_align_weight = cfg.SOLVER.get('DOMAIN_ALIGN_WEIGHT', 0.1)
+                if loss_domain_align is not None and domain_align_weight > 0:
+                    loss_domain_align_weighted = domain_align_weight * loss_domain_align
+                else:
+                    loss_domain_align_weighted = torch.tensor(0.0, device=score_expert.device)
+
                 # ============ Total Loss ============
                 total_loss = (loss_cls_expert + 
                              loss_triplet_expert + 
@@ -346,8 +353,9 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                              loss_metric_F_final +
                              loss_cls_agg +
                              loss_triplet_agg +
-                             loss_cos_adv_weighted)
-                
+                             loss_cos_adv_weighted +
+                             loss_domain_align_weighted)
+                # print(f"  loss_domain_align_weighted={loss_domain_align_weighted.item():.4f} (w={domain_align_weight:.4f})")
                 # 调试：定期打印各个loss的数值（每100个batch打印一次）
                 global _loss_debug_counter
                 _loss_debug_counter = getattr(make_loss_with_center, '_counter', 0) + 1
@@ -358,6 +366,7 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
                     logger.info(f"  loss_cos_adv={loss_cos_adv_weighted.item():.4f} (w={cos_adv_weight:.4f})")
+                    logger.info(f"  loss_domain_align={loss_domain_align_weighted.item():.6f} (w={domain_align_weight:.4f})")
                     logger.info(f"  total_loss={total_loss.item():.4f}\n")
                 
                 return total_loss
@@ -408,9 +417,16 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 else:
                     loss_cos_adv_weighted = torch.tensor(0.0, device=score_expert.device)
 
+                # 域对齐损失
+                domain_align_weight = cfg.SOLVER.get('DOMAIN_ALIGN_WEIGHT', 0.1)
+                if loss_domain_align is not None and domain_align_weight > 0:
+                    loss_domain_align_weighted = domain_align_weight * loss_domain_align
+                else:
+                    loss_domain_align_weighted = torch.tensor(0.0, device=score_expert.device)
+
                 total_loss = (loss_cls_expert + loss_triplet_expert + loss_center +
                              loss_metric_F_final + loss_cls_agg + loss_triplet_agg +
-                             loss_cos_adv_weighted)
+                             loss_cos_adv_weighted + loss_domain_align_weighted)
                 
                 return total_loss
 

@@ -125,7 +125,7 @@ _C.SOLVER.CLUSTER_MARGIN = 0.3
 _C.SOLVER.CENTER_LR = 0.5
 # Balanced weight of center loss
 _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
-
+_C.SOLVER.DOMAIN_ALIGN_WEIGHT = 0.1  # META-specific: 权衡域对齐损失的权重
 # META-specific loss weights
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1

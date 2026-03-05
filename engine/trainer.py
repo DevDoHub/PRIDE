@@ -210,6 +210,7 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         feat_final_before_bn = output_dict.get('feat_final_before_bn', feat_final)
         feat_agg_before_bn = output_dict.get('feat_agg_before_bn', feat_agg)
         loss_cos_adv = output_dict.get('loss_cos_adv', None)
+        loss_domain_align = output_dict.get('loss_domain_align', None)
         
         # Calculate loss
         # ⭐ 传入before_bn特征用于triplet loss和metric loss
@@ -218,7 +219,8 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
                       target, target_agg, domain_label,
                       feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn,
                       loss_cos_adv,
-                      current_epoch=engine.state.epoch)
+                      current_epoch=engine.state.epoch,
+                      loss_domain_align=loss_domain_align)
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:

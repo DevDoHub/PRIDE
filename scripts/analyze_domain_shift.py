@@ -8,11 +8,11 @@ Domain feature distribution analysis for ReID.
 
 Usage:
 python ./scripts/analyze_domain_shift.py \
-  --feat0 /root/reid-strong-baseline/logs/market1501_feats_163/qf.txt \
-  --feat1 /root/reid-strong-baseline/logs/msmt_feats_163/qf.txt \
-  --name0 market --name1 msmt17 \
+  --feat0 /root/reid-strong-baseline/val_feat_first5000_cuhk03.txt \
+  --feat1 /root/reid-strong-baseline/val_feat_first5000_msmt17.txt \
+  --name0 cuhk03 --name1 msmt17 \
   --num-samples 2000 \
-  --outdir logs/domain_analysis_163
+  --outdir logs/domain_analysis_3-5-拉近均值方差
 """
 
 import os

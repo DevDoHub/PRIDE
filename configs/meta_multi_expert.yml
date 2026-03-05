@@ -1,6 +1,6 @@
 MODEL:
-  PRETRAIN_CHOICE: 'imagenet'
-  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'
+  PRETRAIN_CHOICE: 'imagenet'  # 'imagenet' or 'self'
+  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'  # 预训练模型路径 (40轮训练后的模型)
   METRIC_LOSS_TYPE: 'triplet_center'
   IF_LABELSMOOTH: 'on'
   IF_WITH_CENTER: 'yes'
@@ -40,7 +40,7 @@ SOLVER:
   NESTEROV: True
 
   CLUSTER_MARGIN: 0.3
-
+  DOMAIN_ALIGN_WEIGHT: 100.0
   CENTER_LR: 0.5
   CENTER_LOSS_WEIGHT: 0.0005
 

@@ -141,13 +141,13 @@ class Baseline(nn.Module):
         elif model_name == 'resnet50_ibn_a':
             self.base = resnet50_ibn_a(last_stride)
 
-        if pretrain_choice == 'imagenet' and model_path:
-            self.base.load_param(model_path)
-            print('Loading pretrained ImageNet model for base......')
-            # 为 base_agg 也加载预训练参数
-            if hasattr(self, 'base_agg'):
-                self.base_agg.load_param(model_path)
-                print('Loading pretrained ImageNet model for base_agg......')
+        # if pretrain_choice == 'imagenet' and model_path:
+        self.base.load_param('/root/.torch/models/resnet50-19c8e357.pth')
+        print('Loading pretrained ImageNet model for base......')
+        # 为 base_agg 也加载预训练参数
+        if hasattr(self, 'base_agg'):
+            self.base_agg.load_param('/root/.torch/models/resnet50-19c8e357.pth')
+            print('Loading pretrained ImageNet model for base_agg......')
 
         self.gap = nn.AdaptiveAvgPool2d(1)
         # self.gap = nn.AdaptiveMaxPool2d(1)
@@ -279,6 +279,16 @@ class Baseline(nn.Module):
         self.register_buffer('pixel_mean', pixel_mean)
         self.register_buffer('pixel_std', pixel_std)
         
+        # ============ Domain Alignment: EMA running statistics ============
+        # 每个 domain 维护独立的运行均值和方差（feat_before_bn 空间）
+        # 用于跨 batch 的跨域对齐 loss：当前 batch 的统计量对齐其他 domain 的历史统计量
+        self.align_momentum = 0.1   # EMA 动量
+        self.align_lambda = 0.01    # 方差对齐的权重（相对于均值对齐）
+        for d in range(3):
+            self.register_buffer(f'running_mean_domain{d}', torch.zeros(self.in_planes))
+            self.register_buffer(f'running_var_domain{d}',  torch.ones(self.in_planes))
+            self.register_buffer(f'running_count_domain{d}', torch.zeros(1))
+        
         # Initialize BN statistics lists
         self.init_bn_lists()
         self.init_in_lists()
@@ -371,7 +381,7 @@ class Baseline(nn.Module):
             # ============ Step 4: Collect BN statistics ============
             self.get_bn_list()
             # 余弦距离对抗损失（促进专家 BN 参数正交）
-            loss_cos_adv = self.compute_bn_cosine_adv_loss()
+            # loss_cos_adv = self.compute_bn_cosine_adv_loss()
             
             # ============ Step 5: Current Expert features and classification ============
             # ⭐ 关键修复：使用Expert-specific的bottleneck BN ⭐
@@ -395,6 +405,44 @@ class Baseline(nn.Module):
             else:
                 score_expert = self.classifier_expert3(feat_expert_cls)
             
+            # ============ Step 5.5: Domain Alignment Loss ============
+            # 目标：让 feat_before_bn 在各域均值/方差对齐 → PCA 无法分开各域
+            # 策略：维护各域 EMA 统计量，当前 batch 对齐其他域的历史统计量
+            # 梯度只流向当前 batch 特征，其他域统计量 detach
+            d = dominant_domain
+            batch_mean = feat_expert_before_bn.mean(dim=0)          # (D,)
+            batch_var  = feat_expert_before_bn.var(dim=0, unbiased=False)  # (D,)
+
+            # 更新当前 domain 的 EMA 统计量（no_grad，不影响梯度图）
+            with torch.no_grad():
+                count = getattr(self, f'running_count_domain{d}')
+                r_mean = getattr(self, f'running_mean_domain{d}')
+                r_var  = getattr(self, f'running_var_domain{d}')
+                if count.item() == 0:
+                    r_mean.copy_(batch_mean.detach())
+                    r_var.copy_(batch_var.detach())
+                else:
+                    r_mean.copy_((1 - self.align_momentum) * r_mean +
+                                  self.align_momentum * batch_mean.detach())
+                    r_var.copy_((1 - self.align_momentum) * r_var +
+                                 self.align_momentum * batch_var.detach())
+                count.add_(1)
+
+            # 对齐：当前 batch 统计量 → 其他域的历史统计量
+            loss_domain_align = torch.zeros(1, device=feat_expert_before_bn.device).squeeze()
+            for other_d in range(3):
+                if other_d == d:
+                    continue
+                other_count = getattr(self, f'running_count_domain{other_d}')
+                if other_count.item() == 0:   # 该域尚无历史统计量，跳过
+                    continue
+                other_mean = getattr(self, f'running_mean_domain{other_d}').detach()
+                other_var  = getattr(self, f'running_var_domain{other_d}').detach()
+                # 均值对齐（一阶）
+                loss_domain_align = loss_domain_align + (batch_mean - other_mean).pow(2).mean()
+                # 方差对齐（二阶，CORAL-like）
+                loss_domain_align = loss_domain_align + self.align_lambda * (batch_var - other_var).pow(2).mean()
+
             # ============ Step 6: Calculate F_final (知识蒸馏特征) ============
             # F_final是其他2个Experts的加权聚合
             # 权重基于EMD距离通过affine网络预测
@@ -475,7 +523,8 @@ class Baseline(nn.Module):
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
                 'dominant_domain': dominant_domain,
-                'loss_cos_adv': loss_cos_adv,            # BN参数余弦距离对抗损失
+                'loss_domain_align': loss_domain_align,  # 跨域对齐loss（均值+方差）
+                # 'loss_cos_adv': loss_cos_adv,            # BN参数余弦距离对抗损失
             }
             
         else:
@@ -610,11 +659,12 @@ class Baseline(nn.Module):
         else:
             param_dict = checkpoint.state_dict()
 
-        # normalize keys (remove 'module.' if present) and filter out classifier
+        # normalize keys (remove 'module.' if present) and filter out classifier and bn layers
         new_param = {}
         for k, v in param_dict.items():
             kk = k[7:] if k.startswith('module.') else k
-            if 'classifier' in kk:
+            # if 'classifier' in kk or 'bn' in kk:
+            if 'classifier' in kk :
                 continue
             new_param[kk] = v
 

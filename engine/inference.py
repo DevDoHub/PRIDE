@@ -70,6 +70,29 @@ def inference(
     else:
         print("Unsupported re_ranking config. Only support for no or yes, but got {}.".format(cfg.TEST.RE_RANKING))
 
+    # 保存 val_loader 前 5000 个样本的特征向量到 txt 文件
+    save_path = 'val_feat_first5000_msmt17.txt'
+    saved_count = 0
+    all_feats = []
+    _model = model.module if isinstance(model, nn.DataParallel) else model
+    _model.eval()
+    with torch.no_grad():
+        for batch in val_loader:
+            data, pids, camids = batch
+            data = data.to(device) if torch.cuda.device_count() >= 1 else data
+            B = data.size(0)
+            need = min(B, 5000 - saved_count)
+            domain = torch.zeros(need, dtype=torch.long, device=data.device)
+            feat = _model(data[:need], domain, is_train=False)
+            all_feats.append(feat.cpu())
+            saved_count += need
+            if saved_count >= 5000:
+                break
+    import numpy as np
+    all_feats = torch.cat(all_feats, dim=0).numpy()  # (N, D)
+    np.savetxt(save_path, all_feats, fmt='%.6f')
+    logger.info(f"已将前 {saved_count} 个样本的特征向量 (shape={all_feats.shape}) 保存至 {save_path}")
+
     evaluator.run(val_loader)
     cmc, mAP = evaluator.state.metrics['r1_mAP']
     logger.info('Validation Results')
