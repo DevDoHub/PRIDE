@@ -269,6 +269,17 @@ class Baseline(nn.Module):
         nn.init.kaiming_normal_(self.affine2_expert3.weight, mode='fan_out')
         nn.init.constant_(self.affine2_expert3.bias, 0)
         
+        # === ISC (Instance Style Calibration) ===
+        # 只使用 var_style (mu == GAP output，冗余)
+        # Sigmoid 输出 → 逐通道缩放 feat_agg
+        self.style_calibration = nn.Sequential(
+            nn.Linear(self.in_planes, 512),
+            nn.ReLU(inplace=True),
+            nn.Linear(512, self.in_planes),
+            nn.Sigmoid()
+        )
+        self.style_calibration.apply(weights_init_kaiming)
+        
         # Loss functions for META
         self.mse_loss = nn.MSELoss(reduce=True, size_average=True)
         self.ranking_loss = nn.MarginRankingLoss(margin=0.0)
@@ -457,21 +468,32 @@ class Baseline(nn.Module):
                 feat_agg = feat_agg_before_bn
             score_agg = self.classifier(feat_agg)
             
+            # ============ Step 7.5: ISC (Instance Style Calibration) ============
+            # var_style 捕获 spatial variance → 逐通道门控 feat_agg
+            # detach 防止 backbone 为迎合 ISC MLP 而扭曲空间分布 (阻断寄生梯度路径 B)
+            # 梯度路径 A (loss → feat_agg → BN → backbone) 保持不变
+            var_style = x_agg.var(dim=[2, 3])                    # (B, 2048)
+            calib = self.style_calibration(var_style.detach())    # (B, 2048), range [0, 1]
+            feat_agg_calibrated = feat_agg * calib                # post-BN × calib
+            
             # ============ Step 8: Return ============
-            # ⭐⭐⭐ 关键修复：返回BN前的特征用于triplet loss ⭐⭐⭐
-            # META原始配置: NECK_FEAT: before
-            # 意味着triplet loss应该使用BN前的特征
             return {
                 'score_expert': score_expert,
                 'score_final': score_final,
                 'score_agg': score_agg,
                 'feat_expert': feat_expert,              # BN后，用于分类loss
                 'feat_final': feat_final,                # BN后，用于分类
-                'feat_agg': feat_agg,                    # BN后，用于分类loss
+                'feat_agg': feat_agg,                    # BN后，用于分类loss (原始)
+                'feat_agg_calibrated': feat_agg_calibrated,  # ISC: BN后×calib，用于EAD蒸馏
                 'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
-                'dominant_domain': dominant_domain
+                'dominant_domain': dominant_domain,
+                # ISC diagnostic stats
+                'isc_calib_mean': calib.mean().item(),
+                'isc_calib_std': calib.std().item(),
+                'isc_calib_min': calib.min().item(),
+                'isc_calib_max': calib.max().item(),
             }
             
         else:
@@ -529,22 +551,17 @@ class Baseline(nn.Module):
             feat_agg = self.gap(x_agg).view(batch_size, -1)
             
             if self.neck == 'bnneck':
-                # ⭐⭐⭐ 关键修复：推理时使用专用的 bottleneck_f_final_test ⭐⭐⭐
-                # META原始代码在推理时用的是 heads_F_finals（复数s），
-                # 而不是训练时用的 heads_F_final
-                # 这样可以避免训练时多域轮流训练对BN统计量的"污染"
                 feat_final = self.bottleneck_f_final_test(feat_final)
-                # ⭐ 使用Aggregation独立的bottleneck BN ⭐
                 feat_agg = self.bottleneck_agg(feat_agg)
             
-            # Concatenate final and agg features (与META一致)
-            # ⭐⭐⭐ 关键修复：推理时总是返回BN后的特征 ⭐⭐⭐
-            # META原始代码: embedding_head.py Line 81-83
-            #   if targets==None:  # 推理时
-            #       return {"features": bn_feat}  # 总是返回BN后！
-            # 
-            # neck_feat 配置只影响训练时的 loss 计算，不影响推理时的特征
-            features = torch.cat((feat_final, feat_agg), dim=-1)
+            # ============ ISC: 推理时同样应用 style calibration ============
+            # 与训练一致：post-BN × calib
+            var_style = x_agg.var(dim=[2, 3])                    # (B, 2048)
+            calib = self.style_calibration(var_style)             # 推理时不需要 detach
+            feat_agg_calibrated = feat_agg * calib
+            
+            # 推理返回: concat(feat_final, feat_agg_calibrated)
+            features = torch.cat((feat_final, feat_agg_calibrated), dim=-1)
             return features
     
     def _calculate_emd_distance_training(self, expert_id):

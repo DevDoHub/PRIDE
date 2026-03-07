@@ -47,6 +47,7 @@ SOLVER:
   # META-specific loss weights
   META_LOSS_WEIGHT: 1.0  # Weight for metric loss in META
   EMD_LOSS_WEIGHT: 0.1   # Weight for EMD-based aggregation
+  EAD_LOSS_WEIGHT: 0.5   # Weight for EAD distillation loss (F_final → Agg)
 
   # Mixed Precision Training (PyTorch native AMP)
   FP16_ENABLED: True  # Enable PyTorch AMP for memory savings

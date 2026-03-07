@@ -4,6 +4,7 @@
 @contact: sherlockliao01@gmail.com
 """
 
+import math
 import logging
 import torch.nn.functional as F
 
@@ -228,37 +229,32 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                   feat_expert, feat_final, feat_agg,
                   target, target_agg, domain_label=None,
                   feat_expert_before_bn=None, feat_final_before_bn=None,
-                  feat_agg_before_bn=None):
-        """META-style loss function - 完整实现
+                  feat_agg_before_bn=None,
+                  feat_agg_calibrated=None,
+                  current_epoch=0, max_epochs=120):
+        """META-style loss function with EAD + PSD innovations
         
-        ⭐⭐⭐ 关键修复：与META原始代码一致，triplet loss使用BN前的特征！⭐⭐⭐
+        损失函数组成 (6 个基线 + 1 个创新):
+        1. loss_cls_expert: Expert分类损失 (域内ID)
+        2. loss_triplet_expert: Expert triplet损失 (域内ID) - BN前特征
+        3. loss_metric_F_final: F_final与Expert的距离保持损失 - BN前特征
+        4. loss_cls_agg: Aggregation分类损失 (全局ID)
+        5. loss_triplet_agg: Aggregation triplet损失 (全局ID) - BN前特征
+        6. loss_center: Center loss (全局ID)
+        7. loss_ead: EAD蒸馏损失 - feat_agg_calibrated → feat_final.detach()
         
-        META原始配置 (Base-bagtricks.yml):
-            NECK_FEAT: before  # triplet loss使用BN前的特征
-        
-        与META原始代码一致的损失函数组成：
-        1. loss_cls_expert: Expert分类损失 (域内ID) - 使用BN后特征
-        2. loss_triplet_expert: Expert triplet损失 (域内ID) - ⭐使用BN前特征！
-        3. loss_metric_F_final: F_final与Expert的距离保持损失 - ⭐使用BN前的特征！
-        4. loss_cls_agg: Aggregation分类损失 (全局ID) - 使用BN后特征
-        5. loss_triplet_agg: Aggregation triplet损失 (全局ID) - ⭐使用BN前特征！
+        PSD: alpha = cos(0.5 * pi * epoch_ratio), Expert losses *= alpha
         
         Args:
-            score_expert: classification score from current expert
-            score_final: classification score from F_final (mimic features)
-            score_agg: classification score from aggregation network
-            feat_expert: features from current expert (BN后, 用于分类loss)
-            feat_final: features from F_final (BN后, 用于分类)
-            feat_agg: features from aggregation network (BN后, 用于分类)
-            target: domain-specific person IDs (用于Expert)
-            target_agg: global person IDs (用于Aggregation和CenterLoss)
+            score_expert, score_final, score_agg: classification logits
+            feat_expert, feat_final, feat_agg: BN后特征
+            target: domain-specific person IDs
+            target_agg: global person IDs
             domain_label: domain labels
-            feat_expert_before_bn: Expert特征(BN前) - ⭐用于triplet loss和metric loss
-            feat_final_before_bn: F_final特征(BN前) - ⭐用于metric loss
-            feat_agg_before_bn: Aggregation特征(BN前) - ⭐用于triplet loss
-        
-        Returns:
-            total_loss: weighted sum of all losses
+            feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn: BN前特征
+            feat_agg_calibrated: ISC calibrated agg feature (BN后 × calib)
+            current_epoch: 当前 epoch (PSD用)
+            max_epochs: 最大 epoch (PSD用)
         """
         if cfg.MODEL.METRIC_LOSS_TYPE == 'center':
             if cfg.MODEL.IF_LABELSMOOTH == 'on':
@@ -323,13 +319,34 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     feat_for_triplet_agg = feat_agg_before_bn if feat_agg_before_bn is not None else feat_agg
                     loss_triplet_agg = triplet(feat_for_triplet_agg, target_agg)[0]
                 
-                # ============ Total Loss ============
-                total_loss = (loss_cls_expert + 
-                             loss_triplet_expert + 
-                             loss_center +
-                             loss_metric_F_final +
-                             loss_cls_agg +
-                             loss_triplet_agg)
+                # ============ EAD (Expert-to-Aggregator Distillation) ============
+                # 从 F_final → Agg 构建蒸馏路径 (原始代码中不存在此路径)
+                # feat_agg_calibrated = BN后 × ISC calib；feat_final = BN后
+                # 梯度：流向 ISC MLP + Agg bottleneck BN；feat_final.detach() 阻断对 affine 网络的干扰
+                lambda_ead = cfg.SOLVER.get('EAD_LOSS_WEIGHT', 0.5)
+                loss_ead = torch.tensor(0.0, device=score_expert.device)
+                if feat_agg_calibrated is not None and feat_final is not None:
+                    loss_ead = F.mse_loss(feat_agg_calibrated, feat_final.detach())
+                
+                # ============ PSD (Progressive Scaffold Decay) ============
+                # alpha = cos(0.5 * pi * epoch/max_epoch), 从 1 → 0
+                # Expert losses (scaffold) 逐渐衰减, Agg losses 保持恒定
+                epoch_ratio = float(current_epoch) / float(max(max_epochs, 1))
+                alpha_psd = math.cos(0.5 * math.pi * epoch_ratio)
+                
+                # Expert group (所有与 Expert 相关的 loss，包括 center loss)
+                loss_expert_group = (loss_cls_expert + 
+                                    loss_triplet_expert + 
+                                    loss_metric_F_final +
+                                    loss_center)
+                
+                # Agg group (独立于 Expert 的 loss)
+                loss_agg_group = loss_cls_agg + loss_triplet_agg
+                
+                # Total: alpha * Expert + Agg + lambda_ead * EAD
+                total_loss = (alpha_psd * loss_expert_group + 
+                             loss_agg_group + 
+                             lambda_ead * loss_ead)
                 
                 # 调试：定期打印各个loss的数值（每100个batch打印一次）
                 global _loss_debug_counter
@@ -340,7 +357,20 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                     logger.info(f"  loss_cls_expert={loss_cls_expert.item():.4f}, loss_triplet_expert={loss_triplet_expert.item():.4f}")
                     logger.info(f"  loss_center={loss_center.item():.4f}, loss_metric_F_final={loss_metric_F_final.item():.4f}")
                     logger.info(f"  loss_cls_agg={loss_cls_agg.item():.4f}, loss_triplet_agg={loss_triplet_agg.item():.4f}")
+                    logger.info(f"  loss_ead={loss_ead.item():.4f}, alpha_psd={alpha_psd:.4f}")
                     logger.info(f"  total_loss={total_loss.item():.4f}\n")
+                
+                # Store diagnostics for epoch-level summary (accessed via loss_func.last_diagnostics)
+                loss_func.last_diagnostics = {
+                    'loss_ead': loss_ead.item(),
+                    'alpha_psd': alpha_psd,
+                    'loss_expert_group': loss_expert_group.item(),
+                    'loss_agg_group': loss_agg_group.item(),
+                    'loss_cls_expert': loss_cls_expert.item(),
+                    'loss_triplet_expert': loss_triplet_expert.item(),
+                    'loss_cls_agg': loss_cls_agg.item(),
+                    'loss_triplet_agg': loss_triplet_agg.item(),
+                }
                 
                 return total_loss
             
@@ -374,11 +404,37 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
                 
                 if score_agg is not None and feat_agg is not None:
                     loss_cls_agg = F.cross_entropy(score_agg, target_agg)
-                    # 使用BN后的特征做triplet loss
                     loss_triplet_agg = triplet(feat_agg, target_agg)[0]
                 
-                total_loss = (loss_cls_expert + loss_triplet_expert + loss_center +
-                             loss_metric_F_final + loss_cls_agg + loss_triplet_agg)
+                # EAD
+                lambda_ead = cfg.SOLVER.get('EAD_LOSS_WEIGHT', 0.5)
+                loss_ead = torch.tensor(0.0, device=score_expert.device)
+                if feat_agg_calibrated is not None and feat_final is not None:
+                    loss_ead = F.mse_loss(feat_agg_calibrated, feat_final.detach())
+                
+                # PSD
+                epoch_ratio = float(current_epoch) / float(max(max_epochs, 1))
+                alpha_psd = math.cos(0.5 * math.pi * epoch_ratio)
+                
+                loss_expert_group = (loss_cls_expert + loss_triplet_expert + 
+                                    loss_metric_F_final + loss_center)
+                loss_agg_group = loss_cls_agg + loss_triplet_agg
+                
+                total_loss = (alpha_psd * loss_expert_group + 
+                             loss_agg_group + 
+                             lambda_ead * loss_ead)
+                
+                # Store diagnostics for epoch-level summary
+                loss_func.last_diagnostics = {
+                    'loss_ead': loss_ead.item(),
+                    'alpha_psd': alpha_psd,
+                    'loss_expert_group': loss_expert_group.item(),
+                    'loss_agg_group': loss_agg_group.item(),
+                    'loss_cls_expert': loss_cls_expert.item(),
+                    'loss_triplet_expert': loss_triplet_expert.item(),
+                    'loss_cls_agg': loss_cls_agg.item(),
+                    'loss_triplet_agg': loss_triplet_agg.item(),
+                }
                 
                 return total_loss
 

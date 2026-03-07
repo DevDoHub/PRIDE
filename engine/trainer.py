@@ -203,19 +203,32 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         feat_expert = output_dict['feat_expert']
         feat_final = output_dict['feat_final']
         feat_agg = output_dict['feat_agg']
-        # ⭐⭐⭐ 关键修复：提取BN前的特征用于triplet loss和metric loss ⭐⭐⭐
-        # META原始配置: NECK_FEAT: before
-        # triplet loss必须使用BN前的特征，否则会因为特征被归一化而导致loss接近0
         feat_expert_before_bn = output_dict.get('feat_expert_before_bn', feat_expert)
         feat_final_before_bn = output_dict.get('feat_final_before_bn', feat_final)
         feat_agg_before_bn = output_dict.get('feat_agg_before_bn', feat_agg)
+        # ISC calibrated feature for EAD distillation
+        feat_agg_calibrated = output_dict.get('feat_agg_calibrated', None)
         
-        # Calculate loss
-        # ⭐ 传入before_bn特征用于triplet loss和metric loss
+        # PSD: get current epoch from ignite engine state
+        current_epoch = engine.state.epoch if hasattr(engine.state, 'epoch') else 0
+        max_epochs = engine.state.max_epochs if hasattr(engine.state, 'max_epochs') else 120
+        
+        # Calculate loss (with EAD + PSD)
         loss = loss_fn(score_expert, score_final, score_agg, 
                       feat_expert, feat_final, feat_agg,
                       target, target_agg, domain_label,
-                      feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn)
+                      feat_expert_before_bn, feat_final_before_bn, feat_agg_before_bn,
+                      feat_agg_calibrated=feat_agg_calibrated,
+                      current_epoch=current_epoch, max_epochs=max_epochs)
+        
+        # ISC diagnostic logging (与 loss debug 每 100 iter 同步)
+        if current_iter % 100 == 0:
+            isc_mean = output_dict.get('isc_calib_mean', -1)
+            isc_std = output_dict.get('isc_calib_std', -1)
+            isc_min = output_dict.get('isc_calib_min', -1)
+            isc_max = output_dict.get('isc_calib_max', -1)
+            logger.info(f"  [ISC] calib_gate: mean={isc_mean:.4f}, std={isc_std:.4f}, "
+                        f"min={isc_min:.4f}, max={isc_max:.4f}")
         
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:
@@ -391,6 +404,19 @@ def do_train_with_center(
     logger = logging.getLogger("reid_baseline.train")
     logger.info("Start training")
     
+    # ============ Innovation Modules Startup Banner ============
+    logger.info("=" * 65)
+    logger.info("Innovation Modules Active: EAD + PSD + ISC")
+    logger.info("Early diagnostic guide (check within first 2-3 epochs):")
+    logger.info("  [EAD] loss_ead > 0 and trending down  --> distillation working")
+    logger.info("  [ISC] calib_std increasing from ~0    --> channel selection learning")
+    logger.info("  [PSD] alpha ~= 1.0 in early epochs    --> normal (cosine decay)")
+    logger.info("Red flags (stop & investigate if seen):")
+    logger.info("  [EAD] loss_ead = 0 for >200 iters     --> feat_agg_calibrated pipeline broken")
+    logger.info("  [ISC] calib_std stays < 0.01 after ep5 --> ISC MLP not learning")
+    logger.info("  [ISC] calib_min < 0.01 or max > 0.99  --> gate collapsed (dead/saturated)")
+    logger.info("=" * 65)
+    
     # Enable mixed precision training with Apex if specified in config
     use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
     # ⭐ META关键: Backbone Freeze Warmup
@@ -453,5 +479,37 @@ def do_train_with_center(
             logger.info("mAP: {:.1%}".format(mAP))
             for r in [1, 5, 10]:
                 logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
+
+    @trainer.on(Events.EPOCH_COMPLETED)
+    def log_innovation_diagnostics(engine):
+        """Epoch-level innovation diagnostic summary for EAD/PSD/ISC"""
+        import math as _math
+        ep = engine.state.epoch
+        diag = getattr(loss_fn, 'last_diagnostics', {})
+        alpha = diag.get('alpha_psd', -1)
+        ead = diag.get('loss_ead', -1)
+        expert_g = diag.get('loss_expert_group', -1)
+        agg_g = diag.get('loss_agg_group', -1)
+        
+        logger.info(f"[Innovation] Epoch {ep}/{epochs}: "
+                    f"PSD_alpha={alpha:.4f}, EAD_loss={ead:.4f}, "
+                    f"Expert_group={expert_g:.4f}, Agg_group={agg_g:.4f}")
+        
+        # Health checks for early epochs
+        if ep <= 5:
+            if ead <= 0:
+                logger.warning(f"  !! EAD loss=0 at epoch {ep}! "
+                               f"Check if feat_agg_calibrated is being passed correctly.")
+            else:
+                logger.info(f"  OK: EAD loss={ead:.4f} > 0, distillation path active.")
+            if alpha > 0.99:
+                logger.info(f"  OK: PSD alpha={alpha:.4f} ~= 1.0, expected in early epochs. "
+                            f"Decay accelerates mid-training (alpha<0.5 around epoch {epochs//2}).")
+        
+        # Mid-training checkpoint
+        if ep == epochs // 4:
+            expected_alpha = _math.cos(0.5 * _math.pi * 0.25)
+            logger.info(f"  [25% checkpoint] Expected alpha ~= {expected_alpha:.3f}. "
+                        f"EAD should be < initial value. Agg_group should dominate.")
 
     trainer.run(train_loader, max_epochs=epochs)

@@ -130,6 +130,9 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
 
+# EAD (Expert-to-Aggregator Distillation) loss weight
+_C.SOLVER.EAD_LOSS_WEIGHT = 0.5
+
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone
 # 防止早期训练时backbone被大梯度破坏，让head先学习
