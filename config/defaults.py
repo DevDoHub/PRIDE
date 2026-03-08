@@ -48,6 +48,10 @@ _C.MODEL.NUM_EXPERTS = 3
 # Number of domains for multi-domain training
 _C.MODEL.NUM_DOMAINS = 2
 
+# ViT backbone LR factor (backbone_lr = BASE_LR * BACKBONE_LR_FACTOR)
+# For ViT fine-tuning: typically 0.01~0.1 (backbone needs much smaller LR)
+_C.SOLVER.BACKBONE_LR_FACTOR = 1.0
+
 
 # -----------------------------------------------------------------------------
 # INPUT

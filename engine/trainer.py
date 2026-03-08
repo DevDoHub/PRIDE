@@ -139,18 +139,18 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
     backbone_unfrozen = [False]
     
     def _freeze_backbone(actual_model):
-        """冻结backbone (base和base_agg)，并设置BN为eval模式"""
+        """冻结backbone (CNN: base/base_agg, ViT: vit)，并设置为eval模式"""
         for name, module in actual_model.named_children():
-            if 'base' in name:  # base 和 base_agg
-                module.eval()  # BN层设为eval模式（使用running stats）
+            if 'base' in name or name == 'vit':  # CNN backbone or ViT backbone
+                module.eval()
                 for param in module.parameters():
                     param.requires_grad = False
     
     def _unfreeze_backbone(actual_model):
         """解冻backbone"""
         for name, module in actual_model.named_children():
-            if 'base' in name:
-                module.train()  # BN层恢复train模式
+            if 'base' in name or name == 'vit':
+                module.train()
                 for param in module.parameters():
                     param.requires_grad = True
 
@@ -175,10 +175,10 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
                 logger.info(f"🔓 Backbone UNFROZEN at iter {current_iter})")
         
         model.train()
-        # 如果backbone被冻结，需要重新设置其BN为eval模式（因为model.train()会覆盖）
+        # 如果backbone被冻结，需要重新设置其为eval模式（因为model.train()会覆盖）
         if freeze_backbone_iters > 0 and current_iter <= freeze_backbone_iters:
             for name, module in actual_model.named_children():
-                if 'base' in name:
+                if 'base' in name or name == 'vit':
                     module.eval()
         optimizer.zero_grad()
         optimizer_center.zero_grad()

@@ -446,3 +446,52 @@ def make_loss_with_center(cfg, num_classes, domain_num_classes=None):    # modif
     grl_ranking_loss = nn.MarginRankingLoss(margin=0.0)
     
     return loss_func, center_criterion
+
+
+def make_loss_vit(cfg, num_classes):
+    """Loss function for ViT models (Phase 0: no multi-expert).
+    
+    Only uses global IDs (target_agg). No expert/F_final losses.
+    Interface is compatible with the existing trainer (same 12 arguments).
+    """
+    feat_dim = 768  # ViT-B feature dim
+    triplet = TripletLoss(cfg.SOLVER.MARGIN)
+    center_criterion = CenterLoss(num_classes=num_classes, feat_dim=feat_dim, use_gpu=True)
+    
+    if cfg.MODEL.IF_LABELSMOOTH == 'on':
+        xent = CrossEntropyLabelSmooth(num_classes=num_classes)
+    else:
+        xent = None
+    
+    center_weight = cfg.SOLVER.CENTER_LOSS_WEIGHT
+    _vit_counter = [0]
+    
+    def loss_func(score_expert, score_final, score_agg,
+                  feat_expert, feat_final, feat_agg,
+                  target, target_agg, domain_label=None,
+                  feat_expert_before_bn=None, feat_final_before_bn=None,
+                  feat_agg_before_bn=None):
+        # Classification loss (global IDs, all source domains)
+        if xent is not None:
+            loss_cls = xent(score_agg, target_agg)
+        else:
+            loss_cls = F.cross_entropy(score_agg, target_agg)
+        
+        # Triplet loss (BN-before features, global IDs)
+        feat_tri = feat_agg_before_bn if feat_agg_before_bn is not None else feat_agg
+        loss_triplet = triplet(feat_tri, target_agg)[0]
+        
+        # Center loss (BN-after features, global IDs)
+        loss_center = center_weight * center_criterion(feat_agg, target_agg)
+        
+        total = loss_cls + loss_triplet + loss_center
+        
+        _vit_counter[0] += 1
+        if _vit_counter[0] % 100 == 0:
+            logger.info(f"[ViT Loss] iter={_vit_counter[0]}: "
+                       f"cls={loss_cls.item():.4f}, tri={loss_triplet.item():.4f}, "
+                       f"center={loss_center.item():.4f}, total={total.item():.4f}")
+        
+        return total
+    
+    return loss_func, center_criterion

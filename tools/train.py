@@ -16,7 +16,7 @@ from config import cfg
 from data import make_data_loader
 from engine.trainer import do_train, do_train_with_center
 from modeling import build_model
-from layers import make_loss, make_loss_with_center
+from layers import make_loss, make_loss_with_center, make_loss_vit
 from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR, WarmupCosineAnnealingLR
 
 from utils.logger import setup_logger
@@ -107,8 +107,11 @@ def train(cfg):
         )
     elif cfg.MODEL.IF_WITH_CENTER == 'yes':
         print('Train with center loss, the loss type is', cfg.MODEL.METRIC_LOSS_TYPE)
-        # ⭐ 传递domain_num_classes用于创建域特定的CrossEntropyLabelSmooth
-        loss_func, center_criterion = make_loss_with_center(cfg, num_classes, domain_num_classes)
+        # Route to ViT loss or CNN multi-expert loss
+        if cfg.MODEL.NAME.startswith('vit'):
+            loss_func, center_criterion = make_loss_vit(cfg, num_classes)
+        else:
+            loss_func, center_criterion = make_loss_with_center(cfg, num_classes, domain_num_classes)
         optimizer, optimizer_center = make_optimizer_with_center(cfg, model, center_criterion)
 
         # Add for using self trained model

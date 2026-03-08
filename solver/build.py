@@ -46,6 +46,9 @@ def make_optimizer_with_center(cfg, model, center_criterion):
     bias_lr_factor = cfg.SOLVER.BIAS_LR_FACTOR
     # 添加HEADS_LR_FACTOR支持，默认为1.0
     heads_lr_factor = getattr(cfg.SOLVER, 'HEADS_LR_FACTOR', 1.0)
+    # ViT backbone LR factor (backbone gets lower LR for fine-tuning)
+    backbone_lr_factor = getattr(cfg.SOLVER, 'BACKBONE_LR_FACTOR', 1.0)
+    is_vit = cfg.MODEL.NAME.startswith('vit')
     
     # 分组参数
     params = []
@@ -57,14 +60,17 @@ def make_optimizer_with_center(cfg, model, center_criterion):
         lr = base_lr
         wd = weight_decay
         
-        # ⭐ 关键：classifier/head 使用不同学习率
-        # 与META原始代码一致：classifier 可能需要更大/更小的学习率
-        if "classifier" in key or "bottleneck" in key:
+        # ViT backbone: use lower LR for pretrained transformer
+        if is_vit and key.startswith('vit.'):
+            lr = base_lr * backbone_lr_factor
+            # Don't decay LayerNorm params in ViT
+            if '.ln_' in key and 'weight' in key:
+                wd = 0.0
+        # classifier/head: use heads LR factor
+        elif "classifier" in key or "bottleneck" in key:
             lr = base_lr * heads_lr_factor
-        
-        # ⭐ 关键：affine网络（EMD权重预测）使用不同学习率
-        # 这些网络负责动态权重预测，可能需要更稳定的训练
-        if "affine" in key:
+        # affine网络（EMD权重预测）使用不同学习率
+        elif "affine" in key:
             lr = base_lr * heads_lr_factor
         
         # bias 使用不同的 weight decay

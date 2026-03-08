@@ -1,0 +1,77 @@
+# ViT-B/16 DG ReID Baseline (Phase 0)
+# CLIP pretrained, fine-tune on MS+CS+C3, test on Market1501
+
+MODEL:
+  PRETRAIN_CHOICE: 'clip'
+  PRETRAIN_PATH: '/home/cat/.cache/clip/ViT-B-16.pt'
+  METRIC_LOSS_TYPE: 'triplet_center'
+  IF_LABELSMOOTH: 'on'
+  IF_WITH_CENTER: 'yes'
+  NAME: 'vit_base_clip'
+  LAST_STRIDE: 1
+  NECK: 'bnneck'
+
+INPUT:
+  SIZE_TRAIN: [256, 128]
+  SIZE_TEST: [256, 128]
+  RE_PROB: 0.5
+  PROB: 0.5
+  PADDING: 10
+  CJ_ENABLED: True
+  CJ_PROB: 0.5
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+
+DATASETS:
+  NAMES: ('msmt17_cuhksysu_cuhk03_market1501')
+  ROOT_DIR: ('./data')
+  NUM_DOMAINS: 3
+
+DATALOADER:
+  SAMPLER: 'softmax_triplet'
+  NUM_INSTANCE: 4
+  NUM_WORKERS: 8
+
+SOLVER:
+  OPTIMIZER_NAME: 'AdamW'
+  MAX_EPOCHS: 60
+  BASE_LR: 3.5e-4
+  BACKBONE_LR_FACTOR: 0.1
+  BIAS_LR_FACTOR: 1.0
+  HEADS_LR_FACTOR: 1.0
+  MOMENTUM: 0.9
+  NESTEROV: False
+
+  METRIC_LOSS_TYPE: 'triplet'
+  MARGIN: 0.3
+  CENTER_LOSS_WEIGHT: 0.0005
+  CENTER_LR: 0.5
+  META_LOSS_WEIGHT: 0.5
+
+  LR_SCHEDULER: 'CosineAnnealingLR'
+  ETA_MIN_LR: 1e-6
+
+  WARMUP_FACTOR: 0.01
+  WARMUP_ITERS: 500
+  WARMUP_METHOD: 'linear'
+
+  WEIGHT_DECAY: 0.05
+  WEIGHT_DECAY_BIAS: 0.0
+
+  IMS_PER_BATCH: 64
+
+  FP16_ENABLED: True
+  FREEZE_BACKBONE_ITERS: 0
+
+  CHECKPOINT_PERIOD: 10
+  LOG_PERIOD: 20
+  EVAL_PERIOD: 10
+
+TEST:
+  IMS_PER_BATCH: 256
+  RE_RANKING: 'no'
+  NECK_FEAT: 'before'
+  FEAT_NORM: 'yes'
+
+SEED: 42
+CUDNN_BENCHMARK: True
