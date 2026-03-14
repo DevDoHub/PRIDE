@@ -3,7 +3,7 @@
 @author:  liaoxingyu
 @contact: sherlockliao01@gmail.com
 """
-
+import os
 import numpy as np
 import torch
 from ignite.metrics import Metric
@@ -43,6 +43,19 @@ class R1_mAP(Metric):
         gf = feats[self.num_query:]
         g_pids = np.asarray(self.pids[self.num_query:])
         g_camids = np.asarray(self.camids[self.num_query:])
+        # save features and metadata for later analysis
+        out_dir = os.path.join("logs", "msmt17_feats_16-0119")
+        # out_dir = os.path.join("logs", "market_feats_16-0119")
+        # out_dir = os.path.join("logs", "cuhk03_feats_397-0130——")
+        os.makedirs(out_dir, exist_ok=True)
+        # qf_np = qf.cpu().numpy()
+        gf_np = gf.cpu().numpy()
+        # np.savetxt(os.path.join(out_dir, "qf.txt"), qf_np, fmt="%.6f")
+        np.savetxt(os.path.join(out_dir, "gf.txt"), gf_np, fmt="%.6f")
+        # np.savetxt(os.path.join(out_dir, "q_pids.txt"), q_pids, fmt="%d")
+        # np.savetxt(os.path.join(out_dir, "g_pids.txt"), g_pids, fmt="%d")
+        # np.savetxt(os.path.join(out_dir, "q_camids.txt"), q_camids, fmt="%d")
+        # np.savetxt(os.path.join(out_dir, "g_camids.txt"), g_camids, fmt="%d")
         m, n = qf.shape[0], gf.shape[0]
         distmat = torch.pow(qf, 2).sum(dim=1, keepdim=True).expand(m, n) + \
                   torch.pow(gf, 2).sum(dim=1, keepdim=True).expand(n, m).t()

@@ -173,6 +173,19 @@ class Baseline(nn.Module):
 
     def load_param(self, trained_path):
         param_dict = torch.load(trained_path)
+
+        # 如果加载的是整个模型
+        if not isinstance(param_dict, dict):
+            param_dict = param_dict.state_dict()
+
+        # 如果checkpoint里有model字段
+        if 'model' in param_dict:
+            param_dict = param_dict['model']
+
+        # 如果checkpoint里有state_dict字段
+        if 'state_dict' in param_dict:
+            param_dict = param_dict['state_dict']
+
         for i in param_dict:
             if 'classifier' in i:
                 continue
