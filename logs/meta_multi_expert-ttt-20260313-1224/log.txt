@@ -1,0 +1,202 @@
+2026-03-13 04:24:28,247 reid_baseline INFO: Using 1 GPUS
+2026-03-13 04:24:28,247 reid_baseline INFO: Namespace(config_file='configs/meta_multi_expert.yml', opts=['MODEL.DEVICE_ID', "('0')", 'DATASETS.NAMES', "('msmt17_cuhksysu_cuhk03_market1501')", 'TEST.WEIGHT', "('/root/reid-strong-baseline/meta_multi_expert-20260307-1642/resnet50_model_110.pth')", 'TEST.TT_AFC_ENABLED', 'True', 'TEST.TT_AFC_BN_CALIBRATION', 'True', 'TEST.TT_AFC_NEIGHBOR_REFINE', 'True', 'OUTPUT_DIR', './logs/meta_multi_expert-ttt-20260313-1224/', 'TEST.TT_AFC_QE_ALPHA', '0.3 ', 'TEST.TT_AFC_BETA', '1.0', 'TEST.TT_AFC_TOP_K', '10', 'TEST.RE_RANKING', 'no'])
+2026-03-13 04:24:28,247 reid_baseline INFO: Loaded configuration file configs/meta_multi_expert.yml
+2026-03-13 04:24:28,247 reid_baseline INFO: 
+MODEL:
+  PRETRAIN_CHOICE: 'imagenet'
+  PRETRAIN_PATH: '/root/.torch/models/resnet50-19c8e357.pth'
+  METRIC_LOSS_TYPE: 'triplet_center'
+  IF_LABELSMOOTH: 'on'
+  IF_WITH_CENTER: 'yes'
+  NAME: 'resnet50'  # META 原始代码用的是普通 ResNet50 (WITH_IBN: False)
+  NUM_EXPERTS: 3  # Number of expert networks
+
+INPUT:
+  SIZE_TRAIN: [256, 128]  # META original resolution
+  SIZE_TEST: [256, 128]
+  PROB: 0.5 # random horizontal flip
+  RE_PROB: 0.0 # ⭐ META论文: REA ENABLED: False ⭐
+  PADDING: 10
+  # ⭐ META原始: Color Jitter 开启 ⭐
+  CJ_ENABLED: True
+  CJ_PROB: 0.5
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_SATURATION: 0.0
+  CJ_HUE: 0.0
+
+DATASETS:
+  # Multi-domain training: MSMT17 + CUHK-SYSU + CUHK03, test on Market1501
+  NAMES: ('msmt17_cuhksysu_cuhk03_market1501')
+  NUM_DOMAINS: 3
+
+DATALOADER:
+  SAMPLER: 'softmax_triplet'
+  NUM_INSTANCE: 4  # Each person has 4 instances
+  NUM_WORKERS: 8
+
+SOLVER:
+  # ============ META原始优化器配置 (SGD + CosineAnnealingLR) ============
+  OPTIMIZER_NAME: 'SGD'
+  MAX_EPOCHS: 120  # ⭐ META原始120 epochs
+  BASE_LR: 0.08  # ⭐ META原始0.04(batch64)，线性缩放到batch128 → 0.08
+  MOMENTUM: 0.9
+  NESTEROV: True
+
+  CLUSTER_MARGIN: 0.3
+
+  CENTER_LR: 0.5
+  CENTER_LOSS_WEIGHT: 0.0005
+
+  # META-specific loss weights
+  META_LOSS_WEIGHT: 1.0  # Weight for metric loss in META
+  EMD_LOSS_WEIGHT: 0.1   # Weight for EMD-based aggregation
+
+  # Mixed Precision Training (PyTorch native AMP)
+  FP16_ENABLED: True  # Enable PyTorch AMP for memory savings
+
+  RANGE_K: 2
+  RANGE_MARGIN: 0.3
+  RANGE_ALPHA: 0
+  RANGE_BETA: 1
+  RANGE_LOSS_WEIGHT: 1
+
+  BIAS_LR_FACTOR: 1
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0  # META原始对bias不加weight decay
+  IMS_PER_BATCH: 128  # batch_size=128，LR已线性缩放到0.08
+
+  # ============ META原始 LR 调度 (CosineAnnealingLR) ============
+  LR_SCHEDULER: 'CosineAnnealingLR'  # ⭐ META原始用Cosine
+  STEPS: [40, 70]  # 用于WarmupMultiStepLR fallback
+  GAMMA: 0.1
+  ETA_MIN_LR: 0.00004  # Cosine最低学习率
+
+  WARMUP_FACTOR: 0.1  # META原始warmup factor
+  WARMUP_ITERS: 500  # ⭐ META原始500 iters warmup (per-iteration调用)
+  WARMUP_METHOD: 'linear'
+  
+  # ⭐ META关键: Backbone Freeze Warmup ⭐
+  # 在前500个iteration冻结backbone，防止早期训练时backbone被大梯度破坏
+  FREEZE_BACKBONE_ITERS: 500  # 保持 backbone freeze
+
+  CHECKPOINT_PERIOD: 10
+  LOG_PERIOD: 20
+  EVAL_PERIOD: 10
+
+TEST:
+  IMS_PER_BATCH: 128
+  RE_RANKING: 'yes'
+  WEIGHT: "path"
+  NECK_FEAT: 'before'  # ⭐ META原始配置：使用BN前特征进行测试
+  FEAT_NORM: 'yes'
+  # TT-AFC: Test-Time Adaptive Feature Calibration (创新点3)
+  TT_AFC_ENABLED: False        # 总开关 (设为True启用TT-AFC推理)
+  TT_AFC_BETA: 1.0             # BN校准灵敏度: alpha_c = exp(-beta * |d_c|)
+  TT_AFC_TOP_K: 10             # Query Expansion / BN Calibration 的近邻数
+  TT_AFC_QE_ALPHA: 0.7         # Query Expansion强度: q'=(1-α)*q + α*neighbors
+  TT_AFC_BN_CALIBRATION: True  # Step1: Gallery BN Calibration (消融开关)
+  TT_AFC_NEIGHBOR_REFINE: True # Step2: Adaptive Query Expansion (消融开关)
+
+OUTPUT_DIR: "/root/reid-strong-baseline/logs/meta_multi_expert"
+
+2026-03-13 04:24:28,247 reid_baseline INFO: Running with config:
+DATALOADER:
+  NUM_INSTANCE: 4
+  NUM_WORKERS: 8
+  SAMPLER: softmax_triplet
+DATASETS:
+  NAMES: msmt17_cuhksysu_cuhk03_market1501
+  NUM_DOMAINS: 3
+  ROOT_DIR: ./data
+INPUT:
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_ENABLED: True
+  CJ_HUE: 0.0
+  CJ_PROB: 0.5
+  CJ_SATURATION: 0.0
+  PADDING: 10
+  PIXEL_MEAN: [0.485, 0.456, 0.406]
+  PIXEL_STD: [0.229, 0.224, 0.225]
+  PROB: 0.5
+  RE_PROB: 0.0
+  SIZE_TEST: [256, 128]
+  SIZE_TRAIN: [256, 128]
+MODEL:
+  DEVICE: cuda
+  DEVICE_ID: 0
+  IF_LABELSMOOTH: on
+  IF_WITH_CENTER: yes
+  LAST_STRIDE: 1
+  METRIC_LOSS_TYPE: triplet_center
+  NAME: resnet50
+  NECK: bnneck
+  NUM_DOMAINS: 2
+  NUM_EXPERTS: 3
+  PRETRAIN_CHOICE: imagenet
+  PRETRAIN_PATH: /root/.torch/models/resnet50-19c8e357.pth
+OUTPUT_DIR: ./logs/meta_multi_expert-ttt-20260313-1224/
+SOLVER:
+  BASE_LR: 0.08
+  BIAS_LR_FACTOR: 1
+  CENTER_LOSS_WEIGHT: 0.0005
+  CENTER_LR: 0.5
+  CHECKPOINT_PERIOD: 10
+  CLUSTER_MARGIN: 0.3
+  EMD_LOSS_WEIGHT: 0.1
+  ETA_MIN_LR: 4e-05
+  EVAL_PERIOD: 10
+  FP16_ENABLED: True
+  FREEZE_BACKBONE_ITERS: 500
+  GAMMA: 0.1
+  HEADS_LR_FACTOR: 1.0
+  IMS_PER_BATCH: 128
+  LOG_PERIOD: 20
+  LR_SCHEDULER: CosineAnnealingLR
+  MARGIN: 0.3
+  MAX_EPOCHS: 120
+  META_LOSS_WEIGHT: 1.0
+  MOMENTUM: 0.9
+  NESTEROV: True
+  OPTIMIZER_NAME: SGD
+  RANGE_ALPHA: 0
+  RANGE_BETA: 1
+  RANGE_K: 2
+  RANGE_LOSS_WEIGHT: 1
+  RANGE_MARGIN: 0.3
+  STEPS: (40, 70)
+  WARMUP_FACTOR: 0.1
+  WARMUP_ITERS: 500
+  WARMUP_METHOD: linear
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0
+TEST:
+  FEAT_NORM: yes
+  IMS_PER_BATCH: 128
+  NECK_FEAT: before
+  RE_RANKING: no
+  TT_AFC_BETA: 1.0
+  TT_AFC_BN_CALIBRATION: True
+  TT_AFC_ENABLED: True
+  TT_AFC_NEIGHBOR_REFINE: True
+  TT_AFC_QE_ALPHA: 0.3
+  TT_AFC_TOP_K: 10
+  WEIGHT: /root/reid-strong-baseline/meta_multi_expert-20260307-1642/resnet50_model_110.pth
+2026-03-13 04:24:32,639 reid_baseline INFO: TT-AFC inference enabled
+2026-03-13 04:24:32,640 reid_baseline.inference_ttafc INFO: Enter TT-AFC inferencing
+2026-03-13 04:24:32,640 reid_baseline.inference_ttafc INFO: TT-AFC config: beta=1.0, top_k=10, qe_alpha=0.3, bn_calib=True, query_expansion=True
+2026-03-13 04:24:34,004 reid_baseline.inference_ttafc INFO: Phase 1: Collecting gallery IN statistics for BN calibration...
+2026-03-13 04:25:08,575 reid_baseline.inference_ttafc INFO: BN calibration stats: 159 layers, avg_alpha=0.9591, min=0.7259, max=0.9999
+2026-03-13 04:25:08,575 reid_baseline.inference_ttafc INFO: Phase 1 done: BN calibrated using 15913 gallery samples, 53 BN layers, beta=1.0
+2026-03-13 04:25:08,575 reid_baseline.inference_ttafc INFO: Phase 2: Running full inference...
+2026-03-13 04:26:01,339 reid_baseline.inference_ttafc INFO: Phase 2 done: collected features for 19281 samples (query=3368, gallery=15913)
+2026-03-13 04:26:01,339 reid_baseline.inference_ttafc INFO: Phase 3: Adaptive Query Expansion (top_k=10, alpha=0.3)...
+2026-03-13 04:26:04,351 reid_baseline.inference_ttafc INFO: Phase 3 done: expanded 3368 query features using top-10 distance-weighted neighbors (alpha=0.3)
+2026-03-13 04:26:04,352 reid_baseline.inference_ttafc INFO: The test feature is normalized
+2026-03-13 04:29:04,221 reid_baseline.inference_ttafc INFO: Validation Results (TT-AFC)
+2026-03-13 04:29:04,222 reid_baseline.inference_ttafc INFO: mAP: 70.0%
+2026-03-13 04:29:04,222 reid_baseline.inference_ttafc INFO: CMC curve, Rank-1  :83.8%
+2026-03-13 04:29:04,222 reid_baseline.inference_ttafc INFO: CMC curve, Rank-5  :91.7%
+2026-03-13 04:29:04,222 reid_baseline.inference_ttafc INFO: CMC curve, Rank-10 :94.9%
+2026-03-13 04:29:04,246 reid_baseline.inference_ttafc INFO: BN stats restored to original (pre-calibration) values

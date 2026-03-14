@@ -8,9 +8,9 @@ Domain feature distribution analysis for ReID.
 
 Usage:
 python ./scripts/analyze_domain_shift.py \
-  --feat0 /root/reid-strong-baseline/logs/market1501_feats_163/qf.txt \
-  --feat1 /root/reid-strong-baseline/logs/msmt_feats_163/qf.txt \
-  --name0 market --name1 msmt17 \
+  --feat0 /root/reid-strong-baseline/logs/cuhk03_feats_397-0130——/cuhk03_qf.txt \
+  --feat1 /root/reid-strong-baseline/logs/msmt17_feats_16-0119/msmt17_gf.txt \
+  --name0 cuhk03 --name1 msmt17 \
   --num-samples 2000 \
   --outdir logs/domain_analysis_163
 """

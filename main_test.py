@@ -9,12 +9,12 @@ cmd = [
     "python3", "tools/test.py",
     "--config_file", "configs/softmax_triplet_with_center_MMC.yml",
     "MODEL.DEVICE_ID", "('0')",
-    # "DATASETS.NAMES", "('msmt17')",
-    "DATASETS.NAMES", "('cuhk03')",
+    "DATASETS.NAMES", "('msmt17')",
+    # "DATASETS.NAMES", "('cuhk03')",
     # "DATASETS.NAMES", "('market1501')",
     "DATASETS.ROOT_DIR", "('/root/reid-strong-baseline/data')",
     "MODEL.PRETRAIN_CHOICE", "('self')",
-    "TEST.WEIGHT", "('/root/reid-strong-baseline/logs/meta_multi_expert-20260129-1557/resnet50_model_90.pth')",
+    "TEST.WEIGHT", "('/root/reid-strong-baseline/meta_multi_expert-20260307-1642/resnet50_model_110.pth')",
 ]
 subprocess.run(cmd)
 
