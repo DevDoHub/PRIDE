@@ -244,30 +244,33 @@ class Baseline(nn.Module):
         self.classifier_expert2.apply(weights_init_classifier)
         self.classifier_expert3.apply(weights_init_classifier)
         
-        # Adaptive aggregation networks (EMD-based weight prediction)
-        # 53 = number of BN layers in ResNet50
-        self.affine1_expert1 = nn.Linear(53, 512)
-        self.affine2_expert1 = nn.Linear(512, 1)
-        self.affine1_expert2 = nn.Linear(53, 512)
-        self.affine2_expert2 = nn.Linear(512, 1)
-        self.affine1_expert3 = nn.Linear(53, 512)
-        self.affine2_expert3 = nn.Linear(512, 1)
-        
-        # Initialize aggregation networks
-        nn.init.kaiming_normal_(self.affine1_expert1.weight, mode='fan_out')
-        nn.init.constant_(self.affine1_expert1.bias, 0)
-        nn.init.kaiming_normal_(self.affine2_expert1.weight, mode='fan_out')
-        nn.init.constant_(self.affine2_expert1.bias, 0)
-        
-        nn.init.kaiming_normal_(self.affine1_expert2.weight, mode='fan_out')
-        nn.init.constant_(self.affine1_expert2.bias, 0)
-        nn.init.kaiming_normal_(self.affine2_expert2.weight, mode='fan_out')
-        nn.init.constant_(self.affine2_expert2.bias, 0)
-        
-        nn.init.kaiming_normal_(self.affine1_expert3.weight, mode='fan_out')
-        nn.init.constant_(self.affine1_expert3.bias, 0)
-        nn.init.kaiming_normal_(self.affine2_expert3.weight, mode='fan_out')
-        nn.init.constant_(self.affine2_expert3.bias, 0)
+        # ===== Dual-signal aggregation gate networks =====
+        # 输入: cat(f_anchor, f_other, emd_other)
+        #   - f_anchor + f_other: 2*D 维，衡量表征空间对齐度（语义相似性）
+        #   - emd_other:   53 维，每BN层一个Wasserstein距离，衡量分布空间对齐度（风格相似性）
+        # 两路信号互补，gate网络自适应学习如何融合
+        gate_hidden = 256
+        gate_in = self.in_planes * 2 + 53  # 2*2048 + 53 = 4149
+        self.gate_expert1 = nn.Sequential(
+            nn.Linear(gate_in, gate_hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(gate_hidden, 1),
+        )
+        self.gate_expert2 = nn.Sequential(
+            nn.Linear(gate_in, gate_hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(gate_hidden, 1),
+        )
+        self.gate_expert3 = nn.Sequential(
+            nn.Linear(gate_in, gate_hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(gate_hidden, 1),
+        )
+        for gate in [self.gate_expert1, self.gate_expert2, self.gate_expert3]:
+            nn.init.kaiming_normal_(gate[0].weight, mode='fan_out')
+            nn.init.constant_(gate[0].bias, 0)
+            nn.init.kaiming_normal_(gate[2].weight, mode='fan_out')
+            nn.init.constant_(gate[2].bias, 0)
         
         # Loss functions for META
         self.mse_loss = nn.MSELoss(reduce=True, size_average=True)
@@ -322,15 +325,12 @@ class Baseline(nn.Module):
             self._set_expert_bn_mode(dominant_domain)
             
             # ============ Step 3: Forward ALL experts (收集IN统计量) ============
-            # META原始代码forward所有3个experts来收集IN统计量
-            # 为了节省内存，对其他experts使用torch.no_grad
+            # 对非当前Expert使用torch.no_grad节省内存
             
             if dominant_domain == 0:
-                # Expert1是当前训练的expert，需要梯度
                 x_expert1 = self.base(x, ids=1)
                 self.get_in_expert_list(1)
                 
-                # Expert2和Expert3用于计算F_final，不需要梯度
                 with torch.no_grad():
                     x_expert2 = self.base(x, ids=2)
                     self.get_in_expert_list(2)
@@ -341,7 +341,6 @@ class Baseline(nn.Module):
                 expert_id = 1
                 
             elif dominant_domain == 1:
-                # Expert2是当前训练的expert
                 x_expert2 = self.base(x, ids=2)
                 self.get_in_expert_list(2)
                 
@@ -355,7 +354,6 @@ class Baseline(nn.Module):
                 expert_id = 2
                 
             else:  # dominant_domain == 2
-                # Expert3是当前训练的expert
                 x_expert3 = self.base(x, ids=3)
                 self.get_in_expert_list(3)
                 
@@ -395,46 +393,57 @@ class Baseline(nn.Module):
             
             # ============ Step 6: Calculate F_final (知识蒸馏特征) ============
             # F_final是其他2个Experts的加权聚合
-            # 权重基于EMD距离通过affine网络预测
+            # 权重由特征空间门控网络决定：gate(cat(f_anchor, f_other))
+            # f_anchor = 当前Expert的GAP特征；f_other = 候选Expert的GAP特征
+            # GAP特征不经过BN（保留原始分布信息），且对候选Expert用detach
+            
+            # gate 输入: cat(f_anchor, f_other, emd_other)
+            # emd_other: (N, 53)，当前样本在该Expert分布空间下的每层Wasserstein距离
+            f_anchor = self.gap(x_current_expert).view(batch_size, -1).detach()
             
             if dominant_domain == 0:
                 # 聚合Expert2和Expert3
-                EMD_expert2 = self._calculate_emd_distance_training(2)
-                EMD_expert3 = self._calculate_emd_distance_training(3)
+                f2 = self.gap(x_expert2).view(batch_size, -1).detach()
+                f3 = self.gap(x_expert3).view(batch_size, -1).detach()
+                emd2 = self._calculate_emd_distance_training(2)  # (N, 53)
+                emd3 = self._calculate_emd_distance_training(3)
                 
-                # 通过affine网络预测权重
-                n1 = self.affine2_expert2(self.affine1_expert2(EMD_expert2))  # (N, 1)
-                n2 = self.affine2_expert3(self.affine1_expert3(EMD_expert3))  # (N, 1)
-                aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)  # (N, 2)
+                logit2 = self.gate_expert2(torch.cat([f_anchor, f2, emd2], dim=-1))  # (N, 1)
+                logit3 = self.gate_expert3(torch.cat([f_anchor, f3, emd3], dim=-1))  # (N, 1)
+                aff = F.softmax(torch.cat([logit2, logit3], dim=-1), dim=-1)          # (N, 2)
                 
-                # 聚合 (用detach切断到experts的梯度，但保留对affine网络的梯度)
                 x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2.detach() + \
                           aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3.detach()
                 
             elif dominant_domain == 1:
                 # 聚合Expert1和Expert3
-                EMD_expert1 = self._calculate_emd_distance_training(1)
-                EMD_expert3 = self._calculate_emd_distance_training(3)
+                f1 = self.gap(x_expert1).view(batch_size, -1).detach()
+                f3 = self.gap(x_expert3).view(batch_size, -1).detach()
+                emd1 = self._calculate_emd_distance_training(1)
+                emd3 = self._calculate_emd_distance_training(3)
                 
-                n1 = self.affine2_expert1(self.affine1_expert1(EMD_expert1))
-                n2 = self.affine2_expert3(self.affine1_expert3(EMD_expert3))
-                aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)
+                logit1 = self.gate_expert1(torch.cat([f_anchor, f1, emd1], dim=-1))
+                logit3 = self.gate_expert3(torch.cat([f_anchor, f3, emd3], dim=-1))
+                aff = F.softmax(torch.cat([logit1, logit3], dim=-1), dim=-1)
                 
                 x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1.detach() + \
                           aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3.detach()
                 
             else:  # dominant_domain == 2
                 # 聚合Expert1和Expert2
-                EMD_expert1 = self._calculate_emd_distance_training(1)
-                EMD_expert2 = self._calculate_emd_distance_training(2)
+                f1 = self.gap(x_expert1).view(batch_size, -1).detach()
+                f2 = self.gap(x_expert2).view(batch_size, -1).detach()
+                emd1 = self._calculate_emd_distance_training(1)
+                emd2 = self._calculate_emd_distance_training(2)
                 
-                n1 = self.affine2_expert1(self.affine1_expert1(EMD_expert1))
-                n2 = self.affine2_expert2(self.affine1_expert2(EMD_expert2))
-                aff = F.softmax(torch.cat((n1, n2), dim=-1), dim=-1)
+                logit1 = self.gate_expert1(torch.cat([f_anchor, f1, emd1], dim=-1))
+                logit2 = self.gate_expert2(torch.cat([f_anchor, f2, emd2], dim=-1))
+                aff = F.softmax(torch.cat([logit1, logit2], dim=-1), dim=-1)
                 
                 x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1.detach() + \
                           aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2.detach()
             
+
             # F_final features (用于知识蒸馏loss)
             # ⭐ 重要：feat_final_before_bn用于metric loss (与META原始NECK_FEAT:before一致)
             feat_final_before_bn = self.gap(x_final).view(batch_size, -1)
@@ -471,58 +480,48 @@ class Baseline(nn.Module):
                 'feat_expert_before_bn': feat_expert_before_bn,  # BN前，用于triplet loss和metric loss
                 'feat_final_before_bn': feat_final_before_bn,    # BN前，用于metric loss
                 'feat_agg_before_bn': feat_agg_before_bn,        # BN前，用于triplet loss
-                'dominant_domain': dominant_domain
+                'dominant_domain': dominant_domain,
+                # 'loss_cos_adv': loss_cos_adv,            # BN参数余弦距离对抗损失
             }
             
         else:
             # ============ Inference Mode ============
-            # 与META原始代码保持一致的forward顺序
             x_expert1 = self.base(x, ids=1)
             self.get_in_expert_list(1)
-            
             x_expert2 = self.base(x, ids=2)
             self.get_in_expert_list(2)
-            
             x_expert3 = self.base(x, ids=3)
             self.get_in_expert_list(3)
-            
             x_agg = self.base_agg(self.base(x, ids=4))
             
-            # Collect BN statistics
+            # 收集BN统计量，计算每个Expert的EMD (N, 53)
             self.get_bn_list()
+            emd1 = self._calculate_emd_distance_training(1)
+            emd2 = self._calculate_emd_distance_training(2)
+            emd3 = self._calculate_emd_distance_training(3)
             
-            # Calculate EMD distances for each expert
-            EMD_expert1 = self._calculate_emd_distance_training(1)  # (N, 53)
-            EMD_expert2 = self._calculate_emd_distance_training(2)
-            EMD_expert3 = self._calculate_emd_distance_training(3)
+            # ============ 双信号 gate consensus 聚合 (推理) ============
+            # consensus score(i) = gate_j(fi, fj, emd_j) + gate_k(fi, fk, emd_k)
+            # 特征对衡量表征对齐，EMD衡量分布对齐，gate自适应融合两路信号
+            f1 = self.gap(x_expert1).view(batch_size, -1)
+            f2 = self.gap(x_expert2).view(batch_size, -1)
+            f3 = self.gap(x_expert3).view(batch_size, -1)
             
-            # ⭐⭐⭐ 关键：与META原始代码完全一致的顺序 ⭐⭐⭐
-            # META原始代码:
-            #   n1 = EMD_Expert2.sum(-1).unsqueeze(-1)    
-            #   n2 = EMD_Expert3.sum(-1).unsqueeze(-1)  
-            #   n3 = EMD_Expert1.sum(-1).unsqueeze(-1)
-            #   aff = F.softmax(torch.cat((n1,n2,n3),dim=-1),dim=-1)
-            #   F_final = aff[:,0]*x_Expert2 + aff[:,1]*x_Expert3 + aff[:,2]*x_Expert1
-            #
-            # 这意味着：
-            # - aff[:,0] (来自EMD_Expert2) 控制 x_Expert2 的权重
-            # - aff[:,1] (来自EMD_Expert3) 控制 x_Expert3 的权重
-            # - aff[:,2] (来自EMD_Expert1) 控制 x_Expert1 的权重
-            n1 = EMD_expert2.sum(-1, keepdim=True)  # (N, 1) - 对应 Expert2
-            n2 = EMD_expert3.sum(-1, keepdim=True)  # (N, 1) - 对应 Expert3
-            n3 = EMD_expert1.sum(-1, keepdim=True)  # (N, 1) - 对应 Expert1
+            # Expert1 的 consensus
+            s1 = self.gate_expert2(torch.cat([f1, f2, emd2], dim=-1)) + \
+                 self.gate_expert3(torch.cat([f1, f3, emd3], dim=-1))  # (N, 1)
+            # Expert2 的 consensus
+            s2 = self.gate_expert1(torch.cat([f2, f1, emd1], dim=-1)) + \
+                 self.gate_expert3(torch.cat([f2, f3, emd3], dim=-1))  # (N, 1)
+            # Expert3 的 consensus
+            s3 = self.gate_expert1(torch.cat([f3, f1, emd1], dim=-1)) + \
+                 self.gate_expert2(torch.cat([f3, f2, emd2], dim=-1))  # (N, 1)
             
-            # META原始代码直接用 softmax(EMD)，不取负
-            # 这意味着 EMD 越大的 Expert 权重越高
-            # 这可能是因为 META 的 EMD 定义是"相似度"而不是"距离"
-            # 或者是设计选择：让与当前样本统计量差异更大的 Expert 有更高权重
-            aff = F.softmax(torch.cat((n1, n2, n3), dim=-1), dim=-1)  # (N, 3)
+            aff = F.softmax(torch.cat([s1, s2, s3], dim=-1), dim=-1)  # (N, 3)
             
-            # 与META原始代码一致的聚合顺序：
-            # aff[:,0] -> x_expert2, aff[:,1] -> x_expert3, aff[:,2] -> x_expert1
-            x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2 + \
-                      aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3 + \
-                      aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1
+            x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1 + \
+                      aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2 + \
+                      aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3
             
             # Extract features
             feat_final = self.gap(x_final).view(batch_size, -1)
@@ -844,7 +843,16 @@ class Baseline(nn.Module):
                         is_expert_bn = True
                         break
                 if is_expert_bn:
-                    self._original_bn_stats[name] = {
+                    self._original_bn_stats[f"base::{name}"] = {
+                        'running_mean': module.running_mean.clone(),
+                        'running_var': module.running_var.clone(),
+                    }
+
+        # Also save Global branch BN stats (base_agg layer3 BNs).
+        if hasattr(self, 'base_agg'):
+            for name, module in self.base_agg.named_modules():
+                if isinstance(module, nn.BatchNorm2d):
+                    self._original_bn_stats[f"base_agg::{name}"] = {
                         'running_mean': module.running_mean.clone(),
                         'running_var': module.running_var.clone(),
                     }
@@ -854,9 +862,18 @@ class Baseline(nn.Module):
         if not hasattr(self, '_original_bn_stats') or not self._original_bn_stats:
             return
         for name, module in self.base.named_modules():
-            if name in self._original_bn_stats:
-                module.running_mean.copy_(self._original_bn_stats[name]['running_mean'])
-                module.running_var.copy_(self._original_bn_stats[name]['running_var'])
+            key = f"base::{name}"
+            if key in self._original_bn_stats:
+                module.running_mean.copy_(self._original_bn_stats[key]['running_mean'])
+                module.running_var.copy_(self._original_bn_stats[key]['running_var'])
+
+        if hasattr(self, 'base_agg'):
+            for name, module in self.base_agg.named_modules():
+                key = f"base_agg::{name}"
+                if key in self._original_bn_stats:
+                    module.running_mean.copy_(self._original_bn_stats[key]['running_mean'])
+                    module.running_var.copy_(self._original_bn_stats[key]['running_var'])
+
         self._original_bn_stats = {}
     
     def _get_bn_modules_by_expert(self):
@@ -882,8 +899,21 @@ class Baseline(nn.Module):
                         break
         
         return expert_bns
+
+    def _get_agg_bn_modules(self):
+        """Return ordered list of (name, bn_module) for base_agg BN layers."""
+        agg_bns = []
+        if not hasattr(self, 'base_agg'):
+            return agg_bns
+
+        for name, module in self.base_agg.named_modules():
+            if isinstance(module, nn.BatchNorm2d):
+                agg_bns.append((name, module))
+
+        return agg_bns
     
-    def calibrate_bn_with_gallery(self, gallery_in_means, gallery_in_vars, beta):
+    def calibrate_bn_with_gallery(self, gallery_in_means, gallery_in_vars, beta,
+                                  gallery_agg_means=None, gallery_agg_vars=None):
         """Gallery-Aware BN Calibration (TT-AFC Step 1).
         
         Per-channel adaptive calibration for each Expert k, layer l, channel c:
@@ -898,8 +928,11 @@ class Baseline(nn.Module):
             gallery_in_means: list of L tensors, each (C_l,) — gallery average IN mean per layer
             gallery_in_vars:  list of L tensors, each (C_l,) — gallery average IN var per layer
             beta: float — calibration sensitivity
+            gallery_agg_means: optional list of M tensors, each (C_m,) for base_agg BN-input means
+            gallery_agg_vars:  optional list of M tensors, each (C_m,) for base_agg BN-input vars
         """
         expert_bns = self._get_bn_modules_by_expert()
+        agg_bns = self._get_agg_bn_modules()
         
         total_calibrated = 0
         alpha_stats = []  # for logging
@@ -925,6 +958,26 @@ class Baseline(nn.Module):
                 
                 alpha_stats.append(alpha_c.mean().item())
                 total_calibrated += 1
+
+        # Calibrate Global branch BNs (base_agg) with gallery BN-input statistics.
+        if gallery_agg_means is not None and gallery_agg_vars is not None:
+            for layer_idx, (bn_name, bn_module) in enumerate(agg_bns):
+                if layer_idx >= len(gallery_agg_means):
+                    break
+
+                mu_bn = bn_module.running_mean
+                var_bn = bn_module.running_var
+                mu_gal = gallery_agg_means[layer_idx].to(mu_bn.device)
+                var_gal = gallery_agg_vars[layer_idx].to(var_bn.device)
+
+                d_c = (mu_bn - mu_gal).abs()
+                alpha_c = torch.exp(-beta * d_c)
+
+                bn_module.running_mean.copy_(alpha_c * mu_bn + (1 - alpha_c) * mu_gal)
+                bn_module.running_var.copy_(alpha_c * var_bn + (1 - alpha_c) * var_gal)
+
+                alpha_stats.append(alpha_c.mean().item())
+                total_calibrated += 1
         
         if alpha_stats:
             import logging
@@ -934,6 +987,40 @@ class Baseline(nn.Module):
             max_alpha = max(alpha_stats)
             logger.info(f"BN calibration stats: {total_calibrated} layers, "
                         f"avg_alpha={avg_alpha:.4f}, min={min_alpha:.4f}, max={max_alpha:.4f}")
+
+    def forward_collect_gallery_agg_bn_stats(self, x):
+        """Collect per-layer BN-input statistics for Global branch (base_agg) on gallery batch.
+
+        Returns:
+            means_list, vars_list
+            Each entry has shape (N, C) for one BN layer in base_agg.
+        """
+        if not hasattr(self, 'base_agg'):
+            return [], []
+
+        x = (x - self.pixel_mean) / self.pixel_std
+        means_list = []
+        vars_list = []
+        hooks = []
+
+        def _make_hook():
+            def _hook(module, inputs, outputs):
+                feat = inputs[0]
+                means_list.append(feat.mean(dim=(2, 3)).detach().clone())
+                vars_list.append(feat.var(dim=(2, 3), unbiased=False).detach().clone())
+            return _hook
+
+        for _, bn_module in self._get_agg_bn_modules():
+            hooks.append(bn_module.register_forward_hook(_make_hook()))
+
+        with torch.no_grad():
+            x_base = self.base(x, ids=4)
+            _ = self.base_agg(x_base)
+
+        for h in hooks:
+            h.remove()
+
+        return means_list, vars_list
     
     def forward_collect_gallery_in_stats(self, x):
         """Run all 3 experts to collect IN_cal statistics for a gallery batch.
@@ -984,23 +1071,26 @@ class Baseline(nn.Module):
         EMD_expert2 = self._calculate_emd_distance_training(2)
         EMD_expert3 = self._calculate_emd_distance_training(3)
         
-        # Standard META inference aggregation (for features output)
-        n1 = EMD_expert2.sum(-1, keepdim=True)
-        n2 = EMD_expert3.sum(-1, keepdim=True)
-        n3 = EMD_expert1.sum(-1, keepdim=True)
-        aff = F.softmax(torch.cat((n1, n2, n3), dim=-1), dim=-1)
-        
-        x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2 + \
-                  aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3 + \
-                  aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1
-        
-        feat_final = self.gap(x_final).view(batch_size, -1)
-        feat_agg = self.gap(x_agg).view(batch_size, -1)
-        
         # Per-expert GAP features (before bottleneck BN)
         feat_e1 = self.gap(x_expert1).view(batch_size, -1)
         feat_e2 = self.gap(x_expert2).view(batch_size, -1)
         feat_e3 = self.gap(x_expert3).view(batch_size, -1)
+        
+        # 双信号 gate consensus 聚合（与 forward() 推理模式一致）
+        s1 = self.gate_expert2(torch.cat([feat_e1, feat_e2, EMD_expert2], dim=-1)) + \
+             self.gate_expert3(torch.cat([feat_e1, feat_e3, EMD_expert3], dim=-1))
+        s2 = self.gate_expert1(torch.cat([feat_e2, feat_e1, EMD_expert1], dim=-1)) + \
+             self.gate_expert3(torch.cat([feat_e2, feat_e3, EMD_expert3], dim=-1))
+        s3 = self.gate_expert1(torch.cat([feat_e3, feat_e1, EMD_expert1], dim=-1)) + \
+             self.gate_expert2(torch.cat([feat_e3, feat_e2, EMD_expert2], dim=-1))
+        aff = F.softmax(torch.cat([s1, s2, s3], dim=-1), dim=-1)  # (N, 3)
+        
+        x_final = aff[:, 0].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert1 + \
+                  aff[:, 1].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert2 + \
+                  aff[:, 2].unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) * x_expert3
+        
+        feat_final = self.gap(x_final).view(batch_size, -1)
+        feat_agg = self.gap(x_agg).view(batch_size, -1)
         
         if self.neck == 'bnneck':
             feat_final = self.bottleneck_f_final_test(feat_final)

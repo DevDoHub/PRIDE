@@ -13,7 +13,7 @@ base_cmd = [
     "--config_file", "configs/meta_multi_expert.yml",
     "MODEL.DEVICE_ID", "('0')",
     "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
-    "TEST.WEIGHT", "('resnet50_model_110.pth')",
+    "TEST.WEIGHT", "('/root/reid-strong-baseline/meta_multi_expert-20260307-1642/resnet50_model_110.pth')",
 ]
 
 
@@ -24,10 +24,11 @@ print("="*60)
 subprocess.run(base_cmd + [
     "TEST.TT_AFC_ENABLED", "True",
     "TEST.TT_AFC_BN_CALIBRATION", "True",
-    "TEST.TT_AFC_NEIGHBOR_REFINE", "True",
+    "TEST.TT_AFC_NEIGHBOR_REFINE", "False",
     "OUTPUT_DIR", f"./logs/meta_multi_expert-ttt-{current_time}/",
-    "TEST.TT_AFC_QE_ALPHA", "0.3",
-    "TEST.TT_AFC_TOP_K", "10",
+    "TEST.TT_AFC_QE_ALPHA", "0.8",
+    "TEST.TT_AFC_TOP_K", "7",
+    'TEST.TT_AFC_BETA', "45.2",
 ])
 
 # print("\n" + "="*60)

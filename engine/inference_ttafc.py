@@ -67,8 +67,11 @@ def inference_ttafc(cfg, model, val_loader, num_query):
         # Running accumulators: list of L tensors, each (C_l,) running sum
         gallery_in_mean_sum = None
         gallery_in_var_sum = None
+        gallery_agg_mean_sum = None
+        gallery_agg_var_sum = None
         gallery_count = 0
         num_layers = None
+        num_agg_layers = None
         
         sample_idx = 0
         with torch.no_grad():
@@ -87,11 +90,15 @@ def inference_ttafc(cfg, model, val_loader, num_query):
                     gal_data = data[gal_start_in_batch:gal_end_in_batch]
                     
                     in_stats = raw_model.forward_collect_gallery_in_stats(gal_data)
+                    agg_means, agg_vars = raw_model.forward_collect_gallery_agg_bn_stats(gal_data)
                     
                     first_eid = 1
                     L = len(in_stats[first_eid][0])
                     if num_layers is None:
                         num_layers = L
+
+                    if num_agg_layers is None:
+                        num_agg_layers = len(agg_means)
                     
                     for l in range(L):
                         mean_l = (in_stats[1][0][l] + in_stats[2][0][l] + in_stats[3][0][l]) / 3.0
@@ -110,6 +117,23 @@ def inference_ttafc(cfg, model, val_loader, num_query):
                         else:
                             gallery_in_mean_sum[l] = gallery_in_mean_sum[l] + batch_mean_sum
                             gallery_in_var_sum[l] = gallery_in_var_sum[l] + batch_var_sum
+
+                    # Accumulate base_agg BN-input statistics
+                    L_agg = len(agg_means)
+                    if gallery_agg_mean_sum is None and L_agg > 0:
+                        gallery_agg_mean_sum = [None] * L_agg
+                        gallery_agg_var_sum = [None] * L_agg
+
+                    for l in range(L_agg):
+                        batch_agg_mean_sum = agg_means[l].sum(dim=0)
+                        batch_agg_var_sum = agg_vars[l].sum(dim=0)
+
+                        if gallery_agg_mean_sum[l] is None:
+                            gallery_agg_mean_sum[l] = batch_agg_mean_sum.clone()
+                            gallery_agg_var_sum[l] = batch_agg_var_sum.clone()
+                        else:
+                            gallery_agg_mean_sum[l] = gallery_agg_mean_sum[l] + batch_agg_mean_sum
+                            gallery_agg_var_sum[l] = gallery_agg_var_sum[l] + batch_agg_var_sum
                     
                     gallery_count += (gal_end_in_batch - gal_start_in_batch)
                 
@@ -118,10 +142,22 @@ def inference_ttafc(cfg, model, val_loader, num_query):
         if gallery_count > 0 and gallery_in_mean_sum is not None:
             gallery_in_means = [s / gallery_count for s in gallery_in_mean_sum]
             gallery_in_vars = [s / gallery_count for s in gallery_in_var_sum]
+            gallery_agg_means = None
+            gallery_agg_vars = None
+
+            if gallery_agg_mean_sum is not None:
+                gallery_agg_means = [s / gallery_count for s in gallery_agg_mean_sum]
+                gallery_agg_vars = [s / gallery_count for s in gallery_agg_var_sum]
             
-            raw_model.calibrate_bn_with_gallery(gallery_in_means, gallery_in_vars, beta)
+            raw_model.calibrate_bn_with_gallery(
+                gallery_in_means,
+                gallery_in_vars,
+                beta,
+                gallery_agg_means=gallery_agg_means,
+                gallery_agg_vars=gallery_agg_vars,
+            )
             logger.info(f"Phase 1 done: BN calibrated using {gallery_count} gallery samples, "
-                        f"{num_layers} BN layers, beta={beta}")
+                        f"expert_layers={num_layers}, agg_layers={num_agg_layers}, beta={beta}")
         else:
             logger.warning("Phase 1: No gallery samples found for BN calibration!")
     

@@ -196,6 +196,7 @@ _C.TEST.FEAT_NORM = 'yes'
 # ---------------------------------------------------------------------------- #
 # Master switch for TT-AFC
 _C.TEST.TT_AFC_ENABLED = False
+
 # Beta controls BN calibration sensitivity: alpha_c = exp(-beta * |d_c|)
 # Larger beta → more aggressive calibration toward test domain
 _C.TEST.TT_AFC_BETA = 1.0
