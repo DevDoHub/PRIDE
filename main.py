@@ -48,7 +48,9 @@ command = [
     "python3", "tools/train.py",
     "--config_file", "configs/meta_multi_expert.yml",
     "MODEL.DEVICE_ID", "('0')",
-    "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
+    # "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
+    # "DATASETS.NAMES", "('market1501_cuhksysu_cuhk03_msmt17')",
+    "DATASETS.NAMES", "('msmt17_cuhksysu_market1501_cuhk03')",
     "OUTPUT_DIR", f"./logs/meta_multi_expert-{current_time}/",
     
 ]
