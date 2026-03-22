@@ -27,7 +27,7 @@ def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
             domain_num_classes=domain_num_classes,
             adapter_hidden_dim=adapter_dim,
         )
-    elif architecture == 'v2_dch':
+    elif architecture in ('v2_dch', 'v2_dch_plus'):
         model = BaselineV2_DCH(
             num_classes,
             cfg.MODEL.LAST_STRIDE,

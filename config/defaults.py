@@ -139,6 +139,16 @@ _C.SOLVER.RESIDUAL_REG_WEIGHT = 0.1
 # V2 DRD: Domain expert classification/triplet loss weight
 _C.SOLVER.EXPERT_LOSS_WEIGHT = 1.0
 
+# V2_DCH+ Circle Loss parameters
+_C.SOLVER.CIRCLE_SCALE = 64
+_C.SOLVER.CIRCLE_MARGIN = 0.25
+# V2_DCH+ Circle Loss weight (scale down to match triplet-level gradient magnitude)
+_C.SOLVER.CIRCLE_LOSS_WEIGHT = 0.1
+# V2_DCH+ Metric Dropout rate (applied to features before metric loss only)
+_C.SOLVER.METRIC_DROP_RATE = 0.1
+# V2_DCH+ Cross-domain circle loss weight
+_C.SOLVER.CROSS_DOMAIN_WEIGHT = 0.5
+
 
 
 # ⭐ META Backbone Freeze Warmup ⭐

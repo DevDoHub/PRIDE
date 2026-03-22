@@ -5,6 +5,7 @@
 """
 import torch
 from torch import nn
+import torch.nn.functional as F
 
 
 def normalize(x, axis=-1):
@@ -119,6 +120,92 @@ class TripletLoss(object):
         else:
             loss = self.ranking_loss(dist_an - dist_ap, y)
         return loss, dist_ap, dist_an
+
+class CircleLoss(nn.Module):
+    """Circle Loss (Sun et al., CVPR 2020) — 自适应度量学习，永不坍塌。
+
+    核心：为每对相似度赋予自适应权重，难样本对获得更大梯度，
+    因此即使训练后期所有样本都"满足margin"，仍能获得非零梯度。
+
+    公式 (per anchor i):
+      L_i = softplus( logsumexp_j∈neg(s·αn·(sn-Δn)) + logsumexp_j∈pos(-s·αp·(sp-Δp)) )
+    其中 αp = [Op - sp]+, αn = [sn - On]+
+
+    对比 hard-margin triplet loss:
+      - Triplet: max(0, d_p - d_n + m) → 当全部满足时梯度=0 (坍塌)
+      - Circle:  自适应 α_p, α_n 确保永远有学习信号
+    """
+    def __init__(self, scale=64, margin=0.25, op=0.9, on=0.6):
+        super().__init__()
+        self.scale = scale     # s: logit缩放因子
+        self.margin = margin   # m: 决策边界
+        self.op = op           # O_p: 正样本对的最优余弦
+        self.on = on           # O_n: 负样本对的最优余弦
+
+    def forward(self, feat, labels, normalize_feature=True, neg_mask_override=None):
+        """
+        Args:
+            feat: (N, D) 特征
+            labels: (N,) 标签
+            normalize_feature: 是否L2归一化 (计算余弦相似度)
+            neg_mask_override: (N, N) bool, 若提供则替代默认负样本掩码
+                               用于cross-domain mining等场景
+        Returns:
+            loss: 标量
+        """
+        if normalize_feature:
+            feat = normalize(feat, axis=-1)
+
+        # 余弦相似度矩阵 (N, N)
+        sim_mat = torch.mm(feat, feat.t())
+
+        N = feat.size(0)
+        labels_col = labels.view(N, 1)
+        is_pos = labels_col.eq(labels_col.t())  # (N, N) bool
+        is_neg = ~is_pos
+
+        # 排除自身对角线
+        diag = torch.eye(N, dtype=torch.bool, device=feat.device)
+        is_pos = is_pos & ~diag
+
+        if neg_mask_override is not None:
+            is_neg = neg_mask_override
+
+        # 如果没有正对或负对，返回0
+        if not is_pos.any() or not is_neg.any():
+            return feat.new_zeros(1, requires_grad=True)
+
+        delta_p = 1 - self.margin
+        delta_n = self.margin
+
+        # 自适应权重 (detach — 不参与梯度计算)
+        ap = (self.op - sim_mat.detach()).clamp(min=0)  # (N, N)
+        an = (sim_mat.detach() - self.on).clamp(min=0)  # (N, N)
+
+        # Logits
+        logit_p = -self.scale * ap * (sim_mat - delta_p)  # (N, N)
+        logit_n = self.scale * an * (sim_mat - delta_n)    # (N, N)
+
+        # 用-inf掩码非正/非负位置
+        NEG_INF = float('-inf')
+        logit_p = logit_p.masked_fill(~is_pos, NEG_INF)
+        logit_n = logit_n.masked_fill(~is_neg, NEG_INF)
+
+        # Per-anchor: L_i = softplus(logsumexp_pos_i + logsumexp_neg_i)
+        lse_p = torch.logsumexp(logit_p, dim=1)  # (N,)
+        lse_n = torch.logsumexp(logit_n, dim=1)  # (N,)
+        per_anchor = F.softplus(lse_p + lse_n)    # (N,)
+
+        # 仅平均有效anchor (同时有正对和负对)
+        has_pos = is_pos.any(dim=1)
+        has_neg = is_neg.any(dim=1)
+        valid = has_pos & has_neg
+
+        if valid.sum() == 0:
+            return feat.new_zeros(1, requires_grad=True)
+
+        return per_anchor[valid].mean()
+
 
 class CrossEntropyLabelSmooth(nn.Module):
     """Cross entropy loss with label smoothing regularizer.

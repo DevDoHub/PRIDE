@@ -7,7 +7,7 @@
 import logging
 import torch.nn.functional as F
 
-from .triplet_loss import TripletLoss, CrossEntropyLabelSmooth
+from .triplet_loss import TripletLoss, CrossEntropyLabelSmooth, CircleLoss
 from .center_loss import CenterLoss
 import torch
 import torch.nn as nn
@@ -742,6 +742,141 @@ def make_loss_with_center_v3(cfg, num_classes, domain_num_classes=None):
             logger.info(f"  center={loss_center.item():.4f}")
             logger.info(f"  cls_expert={loss_cls_expert.item():.4f}, trip_expert={loss_triplet_expert.item():.4f}")
             logger.info(f"  total={total_loss.item():.4f} (expert_weight={expert_loss_weight})\n")
+
+        return total_loss
+
+    return loss_func, center_criterion
+
+
+# ============ V2_DCH+: Circle Loss + Metric Dropout + Cross-domain Mining ============
+
+def make_loss_with_center_v2_dch_plus(cfg, num_classes, domain_num_classes=None):
+    """V2_DCH+ Loss: 三重改进解决triplet loss坍塌问题
+
+    改进点:
+    1. Circle Loss 替代 TripletLoss — 自适应权重，永不坍塌
+    2. Metric Dropout — 对度量学习特征施加dropout，打破已满足的配对
+    3. Cross-domain Circle Loss — 仅挖掘跨域负样本对，强制域对齐
+
+    损失组成:
+    - Agg CE + Agg Circle(+dropout) + Center + Expert CE + Expert Circle(+dropout) + Cross-domain Circle
+    """
+    feat_dim = 2048
+
+    # Circle Loss 替代 TripletLoss
+    circle_scale = getattr(cfg.SOLVER, 'CIRCLE_SCALE', 64)
+    circle_margin = getattr(cfg.SOLVER, 'CIRCLE_MARGIN', 0.25)
+    circle = CircleLoss(scale=circle_scale, margin=circle_margin)
+
+    # Circle Loss 权重 (circle loss 量级~6, triplet~0.08, 需要缩放)
+    circle_loss_weight = getattr(cfg.SOLVER, 'CIRCLE_LOSS_WEIGHT', 0.1)
+
+    # Metric Dropout rate
+    metric_drop_rate = getattr(cfg.SOLVER, 'METRIC_DROP_RATE', 0.1)
+
+    # Cross-domain loss weight
+    cross_domain_weight = getattr(cfg.SOLVER, 'CROSS_DOMAIN_WEIGHT', 0.5)
+
+    center_criterion = CenterLoss(num_classes=num_classes, feat_dim=feat_dim, use_gpu=True)
+    xent_agg = CrossEntropyLabelSmooth(num_classes=num_classes)
+
+    if domain_num_classes is not None:
+        xent_experts = [CrossEntropyLabelSmooth(num_classes=nc) for nc in domain_num_classes]
+        print(f"[V2_DCH+] Domain ID spaces: {domain_num_classes}")
+    else:
+        xent_experts = [xent_agg] * 3
+        print(f"[V2_DCH+] Warning: domain_num_classes not provided")
+
+    expert_loss_weight = getattr(cfg.SOLVER, 'EXPERT_LOSS_WEIGHT', 1.0)
+    print(f"[V2_DCH+] circle(s={circle_scale}, m={circle_margin}, w={circle_loss_weight}), "
+          f"metric_drop={metric_drop_rate}, cross_domain_w={cross_domain_weight}")
+
+    def loss_func(output_dict, target_domain, target_agg):
+        score_agg = output_dict['score_agg']
+        feat_agg_bn = output_dict['feat_agg_bn'].float()
+        feat_before_bn = output_dict['feat_before_bn'].float()
+        expert_outputs = output_dict['expert_outputs']
+
+        # ====== Aggregation Losses ======
+        # 1. CE (不变)
+        loss_cls_agg = xent_agg(score_agg, target_agg)
+
+        # 2. Circle Loss + Metric Dropout (替代triplet)
+        feat_metric = F.dropout(feat_before_bn, p=metric_drop_rate, training=True)
+        loss_circle_agg = circle(feat_metric, target_agg, normalize_feature=True)
+
+        # 3. Center loss (不变)
+        loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_agg_bn, target_agg)
+
+        # ====== Expert Losses ======
+        loss_cls_expert = torch.tensor(0.0, device=score_agg.device)
+        loss_circle_expert = torch.tensor(0.0, device=score_agg.device)
+        num_active = 0
+
+        for dout in expert_outputs:
+            d = dout['domain_id']
+            mask = dout['mask']
+            score_d = dout['score']
+            feat_d = dout['feat_before_bn'].float()
+            target_d = target_domain[mask]
+
+            if len(target_d) > 0:
+                loss_cls_expert = loss_cls_expert + xent_experts[d](score_d, target_d)
+                feat_d_metric = F.dropout(feat_d, p=metric_drop_rate, training=True)
+                loss_circle_expert = loss_circle_expert + circle(feat_d_metric, target_d, normalize_feature=True)
+                num_active += 1
+
+        if num_active > 0:
+            loss_cls_expert = loss_cls_expert / num_active
+            loss_circle_expert = loss_circle_expert / num_active
+
+        # ====== Cross-domain Circle Loss (P2) ======
+        # 仅挖掘跨域负样本对: anchor来自域A，negative来自域B
+        # 强制backbone产生域不变特征
+        loss_cross = torch.tensor(0.0, device=score_agg.device)
+        if cross_domain_weight > 0 and len(expert_outputs) >= 2:
+            N = feat_before_bn.size(0)
+            domain_per_sample = torch.full((N,), -1, dtype=torch.long, device=feat_before_bn.device)
+            for dout in expert_outputs:
+                domain_per_sample[dout['mask']] = dout['domain_id']
+
+            valid = domain_per_sample >= 0
+            if valid.sum() > 2:
+                feat_cross = feat_before_bn[valid]
+                labels_cross = target_agg[valid]
+                domain_cross = domain_per_sample[valid]
+
+                Nv = feat_cross.size(0)
+                dom_col = domain_cross.view(Nv, 1)
+                lab_col = labels_cross.view(Nv, 1)
+                is_cross_domain = ~dom_col.eq(dom_col.t())
+                is_diff_id = ~lab_col.eq(lab_col.t())
+                neg_mask_cross = is_cross_domain & is_diff_id
+
+                if neg_mask_cross.any():
+                    feat_cross_drop = F.dropout(feat_cross, p=metric_drop_rate, training=True)
+                    loss_cross = circle(feat_cross_drop, labels_cross,
+                                        normalize_feature=True,
+                                        neg_mask_override=neg_mask_cross)
+
+        # ====== Total ======
+        # circle_loss_weight 缩放所有 circle loss 项，使梯度量级与 CE 匹配
+        total_loss = (loss_cls_agg +
+                      circle_loss_weight * loss_circle_agg +
+                      loss_center +
+                      expert_loss_weight * (loss_cls_expert + circle_loss_weight * loss_circle_expert) +
+                      cross_domain_weight * circle_loss_weight * loss_cross)
+
+        # Debug logging
+        counter = getattr(loss_func, '_counter', 0) + 1
+        loss_func._counter = counter
+        if counter % 100 == 0:
+            logger.info(f"\n[V2_DCH+ Loss] iter={counter}:")
+            logger.info(f"  cls_agg={loss_cls_agg.item():.4f}, circle_agg={loss_circle_agg.item():.4f}")
+            logger.info(f"  center={loss_center.item():.4f}")
+            logger.info(f"  cls_expert={loss_cls_expert.item():.4f}, circle_expert={loss_circle_expert.item():.4f}")
+            logger.info(f"  cross_domain={loss_cross.item():.4f}")
+            logger.info(f"  total={total_loss.item():.4f} (expert_w={expert_loss_weight}, circle_w={circle_loss_weight}, cross_w={cross_domain_weight})\n")
 
         return total_loss
 
