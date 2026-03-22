@@ -16,9 +16,8 @@ from config import cfg
 from data import make_data_loader
 from engine.trainer import do_train, do_train_with_center, do_train_v2
 from modeling import build_model
-from layers import make_loss, make_loss_with_center, make_loss_with_center_v2
+from layers import make_loss, make_loss_with_center, make_loss_with_center_v2, make_loss_with_center_v3
 from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR, WarmupCosineAnnealingLR
-
 from utils.logger import setup_logger
 from utils.env import seed_all_rng
 
@@ -116,6 +115,9 @@ def train(cfg):
             # V2_DCH: Domain-Conditioned Head architecture (simplified, single-forward)
             from layers import make_loss_with_center_v2_dch
             loss_func, center_criterion = make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes)
+        elif architecture == 'v3':
+            from layers import make_loss_with_center_v3
+            loss_func, center_criterion = make_loss_with_center_v3(cfg, num_classes, domain_num_classes)
         else:
             # V1: META multi-expert architecture
             loss_func, center_criterion = make_loss_with_center(cfg, num_classes, domain_num_classes)
@@ -147,7 +149,7 @@ def train(cfg):
         else:
             print('Only support pretrain_choice for imagenet and self, but got {}'.format(cfg.MODEL.PRETRAIN_CHOICE))
 
-        if architecture == 'v2' or architecture == 'v2_dch':
+        if architecture in ('v2', 'v2_dch', 'v3'):
             # Both V2 (DRD) and V2_DCH use the same training loop (single forward pass)
             do_train_v2(
                 cfg, model, center_criterion, train_loader, val_loader,

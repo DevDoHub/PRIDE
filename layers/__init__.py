@@ -671,4 +671,78 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
 
     return loss_func, center_criterion
 
+
+
+def make_loss_with_center_v3(cfg, num_classes, domain_num_classes=None):
+    """V3 Loss: 与V2_DCH相同的损失函数（DSBN变化在模型侧，损失不变）
+    
+    Losses:
+    1. Agg CE (全局ID, label smoothing)
+    2. Agg triplet (BN前特征, L2归一化)
+    3. Center loss (BN后特征)
+    4. Expert CE (域内ID, label smoothing) × K
+    5. Expert triplet (域内BN前特征, L2归一化) × K
+    """
+    feat_dim = 2048
+    triplet = TripletLoss(cfg.SOLVER.MARGIN)
+    center_criterion = CenterLoss(num_classes=num_classes, feat_dim=feat_dim, use_gpu=True)
+    xent_agg = CrossEntropyLabelSmooth(num_classes=num_classes)
+
+    if domain_num_classes is not None:
+        xent_experts = [CrossEntropyLabelSmooth(num_classes=nc) for nc in domain_num_classes]
+        print(f"[V3 Loss] Domain ID spaces: {domain_num_classes}")
+    else:
+        xent_experts = [xent_agg] * 3
+        print(f"[V3 Loss] Warning: domain_num_classes not provided, using global num_classes={num_classes}")
+
+    expert_loss_weight = getattr(cfg.SOLVER, 'EXPERT_LOSS_WEIGHT', 1.0)
+
+    def loss_func(output_dict, target_domain, target_agg):
+        score_agg = output_dict['score_agg']
+        feat_agg_bn = output_dict['feat_agg_bn'].float()
+        feat_before_bn = output_dict['feat_before_bn'].float()
+        expert_outputs = output_dict['expert_outputs']
+
+        # Aggregation losses
+        loss_cls_agg = xent_agg(score_agg, target_agg)
+        loss_triplet_agg = triplet(feat_before_bn, target_agg, normalize_feature=True)[0]
+        loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_agg_bn, target_agg)
+
+        # Expert losses
+        loss_cls_expert = torch.tensor(0.0, device=score_agg.device)
+        loss_triplet_expert = torch.tensor(0.0, device=score_agg.device)
+        num_active = 0
+
+        for dout in expert_outputs:
+            d = dout['domain_id']
+            mask = dout['mask']
+            score_d = dout['score']
+            feat_d = dout['feat_before_bn']
+            target_d = target_domain[mask]
+
+            if len(target_d) > 0:
+                loss_cls_expert = loss_cls_expert + xent_experts[d](score_d, target_d)
+                loss_triplet_expert = loss_triplet_expert + triplet(feat_d.float(), target_d, normalize_feature=True)[0]
+                num_active += 1
+
+        if num_active > 0:
+            loss_cls_expert = loss_cls_expert / num_active
+            loss_triplet_expert = loss_triplet_expert / num_active
+
+        total_loss = (loss_cls_agg +
+                      loss_triplet_agg +
+                      loss_center +
+                      expert_loss_weight * (loss_cls_expert + loss_triplet_expert))
+
+        counter = getattr(loss_func, '_counter', 0) + 1
+        loss_func._counter = counter
+        if counter % 100 == 0:
+            logger.info(f"\n[V3 Loss] iter={counter}:")
+            logger.info(f"  cls_agg={loss_cls_agg.item():.4f}, trip_agg={loss_triplet_agg.item():.4f}")
+            logger.info(f"  center={loss_center.item():.4f}")
+            logger.info(f"  cls_expert={loss_cls_expert.item():.4f}, trip_expert={loss_triplet_expert.item():.4f}")
+            logger.info(f"  total={total_loss.item():.4f} (expert_weight={expert_loss_weight})\n")
+
+        return total_loss
+
     return loss_func, center_criterion

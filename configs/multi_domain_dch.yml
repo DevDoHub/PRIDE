@@ -13,7 +13,7 @@ INPUT:
   SIZE_TRAIN: [256, 128]
   SIZE_TEST: [256, 128]
   PROB: 0.5
-  RE_PROB: 0.5
+  RE_PROB: 0.0
   PADDING: 10
   CJ_ENABLED: True
   CJ_PROB: 0.5
@@ -76,10 +76,10 @@ TEST:
   IMS_PER_BATCH: 128
   RE_RANKING: 'no'
   WEIGHT: "path"
-  NECK_FEAT: 'after'
+  NECK_FEAT: 'before'
   FEAT_NORM: 'yes'
 
 OUTPUT_DIR: "/root/reid-strong-baseline/logs/multi_domain_dch"
 
 SEED: null
-CUDNN_BENCHMARK: False
+CUDNN_BENCHMARK: True

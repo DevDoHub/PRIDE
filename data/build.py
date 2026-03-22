@@ -57,7 +57,7 @@ def make_data_loader(cfg):
         if num_domains > 1 and len(dataset.train) > 0 and len(dataset.train[0]) >= 5:
             # Check if v2 architecture is requested
             architecture = getattr(cfg.MODEL, 'ARCHITECTURE', 'v1')
-            if architecture == 'v2' or architecture == 'v2_dch':
+            if architecture in ('v2', 'v2_dch', 'v3'):
                 # V2/V2_DCH: Mixed-domain PK sampler (all domains in every batch)
                 sampler = MixedDomainPKSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
             else:

@@ -7,6 +7,7 @@
 from .baseline import Baseline
 from .baseline_v2 import BaselineV2
 from .baseline_v2_dch import BaselineV2_DCH
+from .baseline_v3 import BaselineV3
 
 
 def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
@@ -28,6 +29,18 @@ def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
         )
     elif architecture == 'v2_dch':
         model = BaselineV2_DCH(
+            num_classes,
+            cfg.MODEL.LAST_STRIDE,
+            cfg.MODEL.PRETRAIN_PATH,
+            cfg.MODEL.NECK,
+            cfg.TEST.NECK_FEAT,
+            cfg.MODEL.NAME,
+            cfg.MODEL.PRETRAIN_CHOICE,
+            num_domains=num_domains,
+            domain_num_classes=domain_num_classes,
+        )
+    elif architecture == 'v3':
+        model = BaselineV3(
             num_classes,
             cfg.MODEL.LAST_STRIDE,
             cfg.MODEL.PRETRAIN_PATH,
