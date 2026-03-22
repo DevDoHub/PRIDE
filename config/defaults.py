@@ -47,6 +47,10 @@ _C.MODEL.IF_LABELSMOOTH = 'on'
 _C.MODEL.NUM_EXPERTS = 3
 # Number of domains for multi-domain training
 _C.MODEL.NUM_DOMAINS = 2
+# Architecture version: 'v1' (META multi-expert) or 'v2' (DRD)
+_C.MODEL.ARCHITECTURE = 'v1'
+# V2 DRD: hidden dimension of domain adapter MLP
+_C.MODEL.ADAPTER_DIM = 512
 
 
 # -----------------------------------------------------------------------------
@@ -129,6 +133,13 @@ _C.SOLVER.CENTER_LOSS_WEIGHT = 0.0005
 # META-specific loss weights
 _C.SOLVER.META_LOSS_WEIGHT = 0.5
 _C.SOLVER.EMD_LOSS_WEIGHT = 0.1
+
+# V2 DRD: Residual regularization weight (λ * Σ||r_k||²)
+_C.SOLVER.RESIDUAL_REG_WEIGHT = 0.1
+# V2 DRD: Domain expert classification/triplet loss weight
+_C.SOLVER.EXPERT_LOSS_WEIGHT = 1.0
+
+
 
 # ⭐ META Backbone Freeze Warmup ⭐
 # 在前 FREEZE_BACKBONE_ITERS 个iteration冻结backbone

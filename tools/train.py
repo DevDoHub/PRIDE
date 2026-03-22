@@ -14,9 +14,9 @@ from torch.backends import cudnn
 sys.path.append('.')
 from config import cfg
 from data import make_data_loader
-from engine.trainer import do_train, do_train_with_center
+from engine.trainer import do_train, do_train_with_center, do_train_v2
 from modeling import build_model
-from layers import make_loss, make_loss_with_center
+from layers import make_loss, make_loss_with_center, make_loss_with_center_v2
 from solver import make_optimizer, make_optimizer_with_center, WarmupMultiStepLR, WarmupCosineAnnealingLR
 
 from utils.logger import setup_logger
@@ -107,8 +107,20 @@ def train(cfg):
         )
     elif cfg.MODEL.IF_WITH_CENTER == 'yes':
         print('Train with center loss, the loss type is', cfg.MODEL.METRIC_LOSS_TYPE)
+        architecture = getattr(cfg.MODEL, 'ARCHITECTURE', 'v1')
+
+        if architecture == 'v2':
+            # V2: Domain-Specific Heads architecture (DRD)
+            loss_func, center_criterion = make_loss_with_center_v2(cfg, num_classes, domain_num_classes)
+        elif architecture == 'v2_dch':
+            # V2_DCH: Domain-Conditioned Head architecture (simplified, single-forward)
+            from layers import make_loss_with_center_v2_dch
+            loss_func, center_criterion = make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes)
+        else:
+            # V1: META multi-expert architecture
+            loss_func, center_criterion = make_loss_with_center(cfg, num_classes, domain_num_classes)
+
         # ⭐ 传递domain_num_classes用于创建域特定的CrossEntropyLabelSmooth
-        loss_func, center_criterion = make_loss_with_center(cfg, num_classes, domain_num_classes)
         optimizer, optimizer_center = make_optimizer_with_center(cfg, model, center_criterion)
 
         # Add for using self trained model
@@ -135,19 +147,18 @@ def train(cfg):
         else:
             print('Only support pretrain_choice for imagenet and self, but got {}'.format(cfg.MODEL.PRETRAIN_CHOICE))
 
-        do_train_with_center(
-            cfg,
-            model,
-            center_criterion,
-            train_loader,
-            val_loader,
-            optimizer,
-            optimizer_center,
-            scheduler,
-            loss_func,
-            num_query,
-            start_epoch
-        )
+        if architecture == 'v2' or architecture == 'v2_dch':
+            # Both V2 (DRD) and V2_DCH use the same training loop (single forward pass)
+            do_train_v2(
+                cfg, model, center_criterion, train_loader, val_loader,
+                optimizer, optimizer_center, scheduler, loss_func, num_query, start_epoch
+            )
+        else:
+            # V1 META uses different training loop (multiple forward passes)
+            do_train_with_center(
+                cfg, model, center_criterion, train_loader, val_loader,
+                optimizer, optimizer_center, scheduler, loss_func, num_query, start_epoch
+            )
     else:
         print("Unsupported value for cfg.MODEL.IF_WITH_CENTER {}, only support yes or no!\n".format(cfg.MODEL.IF_WITH_CENTER))
 

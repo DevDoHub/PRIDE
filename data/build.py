@@ -8,7 +8,7 @@ from torch.utils.data import DataLoader
 
 from .collate_batch import train_collate_fn, train_collate_fn_with_domain, val_collate_fn
 from .datasets import init_dataset, ImageDataset
-from .samplers import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid, MetaDomainSampler
+from .samplers import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid, MetaDomainSampler, MixedDomainPKSampler
 from .transforms import build_transforms
 
 
@@ -55,8 +55,14 @@ def make_data_loader(cfg):
         # This allows training one expert at a time with domain-specific data
         
         if num_domains > 1 and len(dataset.train) > 0 and len(dataset.train[0]) >= 5:
-            # Use META sampler for multi-domain datasets
-            sampler = MetaDomainSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
+            # Check if v2 architecture is requested
+            architecture = getattr(cfg.MODEL, 'ARCHITECTURE', 'v1')
+            if architecture == 'v2' or architecture == 'v2_dch':
+                # V2/V2_DCH: Mixed-domain PK sampler (all domains in every batch)
+                sampler = MixedDomainPKSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
+            else:
+                # V1: META sampler (single domain per batch, round-robin)
+                sampler = MetaDomainSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
         else:
             # Single domain: use standard sampler
             sampler = RandomIdentitySampler_alignedreid(dataset.train, cfg.DATALOADER.NUM_INSTANCE)

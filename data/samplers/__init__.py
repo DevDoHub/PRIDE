@@ -6,3 +6,4 @@
 
 from .triplet_sampler import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid
 from .meta_sampler import MetaDomainSampler
+from .mixed_domain_sampler import MixedDomainPKSampler

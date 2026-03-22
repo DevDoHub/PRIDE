@@ -455,3 +455,220 @@ def do_train_with_center(
                 logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
 
     trainer.run(train_loader, max_epochs=epochs)
+
+
+# ============================================================================
+# V2: Domain-Specific Heads trainer
+# ============================================================================
+
+def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_center,
+                                  loss_fn, center_loss_weight,
+                                  device=None, use_fp16=False, freeze_backbone_iters=500):
+    """Trainer for BaselineV2 (EGDIL: single forward pass, mixed-domain batches)"""
+    v2_logger = logging.getLogger("reid_baseline.train")
+
+    if device:
+        model.to(device)
+    if device and torch.cuda.device_count() > 1:
+        model = nn.DataParallel(model)
+
+    scaler = torch.cuda.amp.GradScaler() if use_fp16 else None
+    if use_fp16:
+        v2_logger.info("V2: Using PyTorch AMP")
+
+    if freeze_backbone_iters > 0:
+        v2_logger.info(f"V2: Backbone frozen for first {freeze_backbone_iters} iterations")
+    v2_iter_counter = [0]
+    v2_backbone_frozen = [False]
+    v2_backbone_unfrozen = [False]
+
+    def _freeze_backbone_v2(actual_model):
+        for name, module in actual_model.named_children():
+            if name == 'backbone':
+                module.eval()
+                for param in module.parameters():
+                    param.requires_grad = False
+
+    def _unfreeze_backbone_v2(actual_model):
+        for name, module in actual_model.named_children():
+            if name == 'backbone':
+                module.train()
+                for param in module.parameters():
+                    param.requires_grad = True
+
+    def _update_v2(engine, batch):
+        v2_iter_counter[0] += 1
+        current_iter = v2_iter_counter[0]
+        actual_model = model.module if hasattr(model, 'module') else model
+
+        if freeze_backbone_iters > 0:
+            if current_iter <= freeze_backbone_iters:
+                if not v2_backbone_frozen[0]:
+                    _freeze_backbone_v2(actual_model)
+                    v2_backbone_frozen[0] = True
+                    v2_logger.info(f"V2: Backbone FROZEN (iter 1-{freeze_backbone_iters})")
+            elif not v2_backbone_unfrozen[0]:
+                _unfreeze_backbone_v2(actual_model)
+                v2_backbone_unfrozen[0] = True
+                v2_logger.info(f"V2: Backbone UNFROZEN at iter {current_iter}")
+
+        model.train()
+        if freeze_backbone_iters > 0 and current_iter <= freeze_backbone_iters:
+            actual_model.backbone.eval()
+
+        optimizer.zero_grad()
+        optimizer_center.zero_grad()
+
+        img, target, target_agg, domain_label = batch
+        img = img.to(device)
+        target = target.to(device)
+        target_agg = target_agg.to(device)
+        domain_label = domain_label.to(device)
+
+        if use_fp16 and scaler is not None:
+            with torch.cuda.amp.autocast():
+                output_dict = model(img, domain_label)
+                loss = loss_fn(output_dict, target, target_agg)
+
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
+            scaler.step(optimizer)
+            scaler.update()
+
+            scale = scaler.get_scale()
+            for param in center_criterion.parameters():
+                if param.grad is not None:
+                    param.grad.data = param.grad.data / scale * (1. / center_loss_weight)
+                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+            optimizer_center.step()
+        else:
+            output_dict = model(img, domain_label)
+            loss = loss_fn(output_dict, target, target_agg)
+
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
+            optimizer.step()
+
+            for param in center_criterion.parameters():
+                if param.grad is not None:
+                    param.grad.data *= (1. / center_loss_weight)
+                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+            optimizer_center.step()
+
+        acc = (output_dict['score_agg'].max(1)[1] == target_agg).float().mean()
+        return loss.item(), acc.item()
+
+    return Engine(_update_v2)
+
+
+def create_supervised_evaluator_v2(model, metrics, device=None):
+    """Evaluator for BaselineV2"""
+    if device:
+        if torch.cuda.device_count() > 1:
+            model = nn.DataParallel(model)
+        model.to(device)
+
+    def _inference_v2(engine, batch):
+        model.eval()
+        with torch.no_grad():
+            data, pids, camids = batch
+            data = data.to(device)
+            feat = model(data, domain_labels=None)
+            return feat, pids, camids
+
+    engine = Engine(_inference_v2)
+    for name, metric in metrics.items():
+        metric.attach(engine, name)
+    return engine
+
+
+def do_train_v2(cfg, model, center_criterion, train_loader, val_loader,
+                optimizer, optimizer_center, scheduler, loss_fn, num_query, start_epoch):
+    """Training loop for BaselineV2"""
+    v2_log_period = cfg.SOLVER.LOG_PERIOD
+    v2_checkpoint_period = cfg.SOLVER.CHECKPOINT_PERIOD
+    v2_eval_period = cfg.SOLVER.EVAL_PERIOD
+    v2_output_dir = cfg.OUTPUT_DIR
+    v2_device = cfg.MODEL.DEVICE
+    v2_epochs = cfg.SOLVER.MAX_EPOCHS
+
+    v2_logger = logging.getLogger("reid_baseline.train")
+    v2_logger.info("V2: Start training (single-forward, mixed-domain)")
+
+    v2_use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
+    v2_freeze_iters = cfg.SOLVER.FREEZE_BACKBONE_ITERS if hasattr(cfg.SOLVER, 'FREEZE_BACKBONE_ITERS') else 500
+
+    v2_trainer = create_supervised_trainer_v2(
+        model, center_criterion, optimizer, optimizer_center, loss_fn,
+        cfg.SOLVER.CENTER_LOSS_WEIGHT, device=v2_device, use_fp16=v2_use_fp16,
+        freeze_backbone_iters=v2_freeze_iters)
+
+    v2_evaluator = create_supervised_evaluator_v2(
+        model,
+        metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)},
+        device=v2_device)
+
+    try:
+        # newer ignite: no save_interval param
+        v2_checkpointer = ModelCheckpoint(v2_output_dir, cfg.MODEL.NAME,
+                                       n_saved=10, require_empty=False)
+        v2_trainer.add_event_handler(Events.EPOCH_COMPLETED(every=v2_checkpoint_period), v2_checkpointer,
+                                  {'model': model, 'optimizer': optimizer,
+                                   'center_param': center_criterion,
+                                   'optimizer_center': optimizer_center})
+    except (ValueError, TypeError):
+        # older ignite: requires save_interval
+        v2_checkpointer = ModelCheckpoint(v2_output_dir, cfg.MODEL.NAME,
+                                       save_interval=v2_checkpoint_period,
+                                       n_saved=10, require_empty=False)
+        v2_trainer.add_event_handler(Events.EPOCH_COMPLETED, v2_checkpointer,
+                                  {'model': model, 'optimizer': optimizer,
+                                   'center_param': center_criterion,
+                                   'optimizer_center': optimizer_center})
+
+    v2_timer = Timer(average=True)
+    v2_timer.attach(v2_trainer, start=Events.EPOCH_STARTED, resume=Events.ITERATION_STARTED,
+                 pause=Events.ITERATION_COMPLETED, step=Events.ITERATION_COMPLETED)
+
+    RunningAverage(output_transform=lambda x: x[0]).attach(v2_trainer, 'avg_loss')
+    RunningAverage(output_transform=lambda x: x[1]).attach(v2_trainer, 'avg_acc')
+
+    v2_iter_log = [0]
+
+    @v2_trainer.on(Events.STARTED)
+    def v2_start_training(engine):
+        engine.state.epoch = start_epoch
+
+    @v2_trainer.on(Events.ITERATION_COMPLETED)
+    def v2_log_training_loss(engine):
+        v2_iter_log[0] += 1
+        scheduler.step()
+
+        if v2_iter_log[0] % v2_log_period == 0:
+            v2_logger.info("Epoch[{}] Iter[{}/{}] Loss: {:.3f}, Acc: {:.3f}, Lr: {:.2e}"
+                        .format(engine.state.epoch, v2_iter_log[0], len(train_loader),
+                                engine.state.metrics['avg_loss'], engine.state.metrics['avg_acc'],
+                                scheduler.get_lr()[0]))
+        if len(train_loader) == v2_iter_log[0]:
+            v2_iter_log[0] = 0
+
+    @v2_trainer.on(Events.EPOCH_COMPLETED)
+    def v2_print_times(engine):
+        v2_logger.info('Epoch {} done. Time per batch: {:.3f}[s] Speed: {:.1f}[samples/s]'
+                    .format(engine.state.epoch, v2_timer.value() * v2_timer.step_count,
+                            train_loader.batch_size / v2_timer.value()))
+        v2_logger.info('-' * 10)
+        v2_timer.reset()
+
+    @v2_trainer.on(Events.EPOCH_COMPLETED)
+    def v2_log_validation(engine):
+        if engine.state.epoch % v2_eval_period == 0:
+            v2_evaluator.run(val_loader)
+            cmc, mAP = v2_evaluator.state.metrics['r1_mAP']
+            v2_logger.info("Validation Results - Epoch: {}".format(engine.state.epoch))
+            v2_logger.info("mAP: {:.1%}".format(mAP))
+            for r in [1, 5, 10]:
+                v2_logger.info("CMC curve, Rank-{:<3}:{:.1%}".format(r, cmc[r - 1]))
+
+    v2_trainer.run(train_loader, max_epochs=v2_epochs)

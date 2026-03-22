@@ -5,20 +5,49 @@
 """
 
 from .baseline import Baseline
+from .baseline_v2 import BaselineV2
+from .baseline_v2_dch import BaselineV2_DCH
 
 
 def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
-    # if cfg.MODEL.NAME == 'resnet50':
-    #     model = Baseline(num_classes, cfg.MODEL.LAST_STRIDE, cfg.MODEL.PRETRAIN_PATH, cfg.MODEL.NECK, cfg.TEST.NECK_FEAT)
-    model = Baseline(
-        num_classes,
-        cfg.MODEL.LAST_STRIDE,
-        cfg.MODEL.PRETRAIN_PATH,
-        cfg.MODEL.NECK,
-        cfg.TEST.NECK_FEAT,
-        cfg.MODEL.NAME,
-        cfg.MODEL.PRETRAIN_CHOICE,
-        num_domains=num_domains,
-        domain_num_classes=domain_num_classes,
-    )
+    architecture = getattr(cfg.MODEL, 'ARCHITECTURE', 'v1')
+
+    if architecture == 'v2':
+        adapter_dim = getattr(cfg.MODEL, 'ADAPTER_DIM', 512)
+        model = BaselineV2(
+            num_classes,
+            cfg.MODEL.LAST_STRIDE,
+            cfg.MODEL.PRETRAIN_PATH,
+            cfg.MODEL.NECK,
+            cfg.TEST.NECK_FEAT,
+            cfg.MODEL.NAME,
+            cfg.MODEL.PRETRAIN_CHOICE,
+            num_domains=num_domains,
+            domain_num_classes=domain_num_classes,
+            adapter_hidden_dim=adapter_dim,
+        )
+    elif architecture == 'v2_dch':
+        model = BaselineV2_DCH(
+            num_classes,
+            cfg.MODEL.LAST_STRIDE,
+            cfg.MODEL.PRETRAIN_PATH,
+            cfg.MODEL.NECK,
+            cfg.TEST.NECK_FEAT,
+            cfg.MODEL.NAME,
+            cfg.MODEL.PRETRAIN_CHOICE,
+            num_domains=num_domains,
+            domain_num_classes=domain_num_classes,
+        )
+    else:
+        model = Baseline(
+            num_classes,
+            cfg.MODEL.LAST_STRIDE,
+            cfg.MODEL.PRETRAIN_PATH,
+            cfg.MODEL.NECK,
+            cfg.TEST.NECK_FEAT,
+            cfg.MODEL.NAME,
+            cfg.MODEL.PRETRAIN_CHOICE,
+            num_domains=num_domains,
+            domain_num_classes=domain_num_classes,
+        )
     return model
