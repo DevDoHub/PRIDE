@@ -11,14 +11,14 @@ INPUT:
   SIZE_TRAIN: [256, 128]  # META original resolution
   SIZE_TEST: [256, 128]
   PROB: 0.5 # random horizontal flip
-  RE_PROB: 0.0 # ⭐ META论文: REA ENABLED: False ⭐
+  RE_PROB: 0.5 # Random Erasing 开启
   PADDING: 10
   # ⭐ META原始: Color Jitter 开启 ⭐
   CJ_ENABLED: True
   CJ_PROB: 0.5
   CJ_BRIGHTNESS: 0.15
   CJ_CONTRAST: 0.1
-  CJ_SATURATION: 0.0
+  CJ_SATURATION: 0.1  # 跨域颜色泛化
   CJ_HUE: 0.0
 
 DATASETS:
