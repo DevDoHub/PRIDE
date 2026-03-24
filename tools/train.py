@@ -115,6 +115,10 @@ def train(cfg):
             # V2_DCH: Domain-Conditioned Head architecture (simplified, single-forward)
             from layers import make_loss_with_center_v2_dch
             loss_func, center_criterion = make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes)
+        elif architecture == 'v2_didn':
+            # V2_DIDN: DIDN (Domain-Identity Disentangled Normalization) in layer4
+            from layers import make_loss_with_center_v2_dch
+            loss_func, center_criterion = make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes)
         elif architecture == 'v2_dch_plus':
             # V2_DCH+: Circle Loss + Metric Dropout + Cross-domain Mining
             from layers import make_loss_with_center_v2_dch_plus
@@ -153,7 +157,7 @@ def train(cfg):
         else:
             print('Only support pretrain_choice for imagenet and self, but got {}'.format(cfg.MODEL.PRETRAIN_CHOICE))
 
-        if architecture in ('v2', 'v2_dch', 'v2_dch_plus', 'v3'):
+        if architecture in ('v2', 'v2_dch', 'v2_dch_plus', 'v2_didn', 'v3'):
             # Both V2 (DRD) and V2_DCH use the same training loop (single forward pass)
             do_train_v2(
                 cfg, model, center_criterion, train_loader, val_loader,

@@ -49,6 +49,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 import random
 
+from .didn import DIDN, BottleneckDIDN, dann_alpha_schedule
+
 
 def weights_init_kaiming(m):
     classname = m.__class__.__name__
@@ -175,8 +177,10 @@ class ResNet(nn.Module):
       - 'none': 标准BN (DCH baseline)
       - 'post': BN后追加IN (BN+IN串联, 当前DCH+IN)
       - 'replace': 纯IN替换BN (对齐META, 推荐)
+      - 'didn': DIDN替换BN (Domain-Identity Disentangled Normalization)
     """
-    def __init__(self, last_stride=1, layers=(3, 4, 6, 3), use_in_layer4=False, in_layer4_mode='none'):
+    def __init__(self, last_stride=1, layers=(3, 4, 6, 3), use_in_layer4=False, in_layer4_mode='none',
+                 num_domains=3, gate_hidden=128):
         super().__init__()
         self.inplanes = 64
 
@@ -195,6 +199,9 @@ class ResNet(nn.Module):
 
         if in_layer4_mode == 'replace':
             self.layer4 = self._make_layer_in(BottleneckIN, 512, layers[3], stride=last_stride)
+        elif in_layer4_mode == 'didn':
+            self.layer4 = self._make_layer_didn(BottleneckDIDN, 512, layers[3], stride=last_stride,
+                                               num_domains=num_domains, gate_hidden=gate_hidden)
         else:
             self.layer4 = self._make_layer(Bottleneck, 512, layers[3], stride=last_stride,
                                            use_post_in=(in_layer4_mode == 'post'))
@@ -234,6 +241,22 @@ class ResNet(nn.Module):
         self.inplanes = planes * block.expansion
         for _ in range(1, blocks):
             layers.append(block(self.inplanes, planes))
+        return nn.Sequential(*layers)
+
+    def _make_layer_didn(self, block, planes, blocks, stride=1, num_domains=3, gate_hidden=128):
+        """Make layer with DIDN (Domain-Identity Disentangled Normalization)"""
+        downsample = None
+        if stride != 1 or self.inplanes != planes * block.expansion:
+            downsample = nn.Sequential(
+                nn.Conv2d(self.inplanes, planes * block.expansion, kernel_size=1, stride=stride, bias=False),
+                DIDN(planes * block.expansion, num_domains=num_domains, gate_hidden=gate_hidden),
+            )
+        layers = [block(self.inplanes, planes, stride, downsample,
+                        num_domains=num_domains, gate_hidden=gate_hidden)]
+        self.inplanes = planes * block.expansion
+        for _ in range(1, blocks):
+            layers.append(block(self.inplanes, planes,
+                               num_domains=num_domains, gate_hidden=gate_hidden))
         return nn.Sequential(*layers)
 
     def forward(self, x):
@@ -281,7 +304,7 @@ class BaselineV2_DCH(nn.Module):
     def __init__(self, num_classes, last_stride, model_path, neck, neck_feat,
                  model_name, pretrain_choice, num_domains=3,
                  domain_num_classes=None, use_in_layer4=False,
-                 in_layer4_mode='none'):
+                 in_layer4_mode='none', gate_hidden=128):
         super().__init__()
 
         self.num_domains = num_domains
@@ -289,9 +312,10 @@ class BaselineV2_DCH(nn.Module):
         self.neck_feat = neck_feat
         self.domain_num_classes = domain_num_classes or [num_classes] * num_domains
 
-        # 标准ResNet-50 + MixStyle (+ 可选layer4 IN)
+        # 标准ResNet-50 + MixStyle (+ 可选layer4 IN/DIDN)
         self.backbone = ResNet(last_stride=last_stride, use_in_layer4=use_in_layer4,
-                               in_layer4_mode=in_layer4_mode)
+                               in_layer4_mode=in_layer4_mode,
+                               num_domains=num_domains, gate_hidden=gate_hidden)
 
         if pretrain_choice == 'imagenet' and model_path:
             self.backbone.load_param(model_path)
@@ -323,12 +347,25 @@ class BaselineV2_DCH(nn.Module):
         # 兼容旧参数
         if use_in_layer4 and in_layer4_mode == 'none':
             in_layer4_mode = 'post'
-        mode_tag = {'none': '', 'post': '+BN_IN_layer4', 'replace': '+IN_layer4'}[in_layer4_mode]
+        mode_tag = {'none': '', 'post': '+BN_IN_layer4', 'replace': '+IN_layer4', 'didn': '+DIDN_layer4'}[in_layer4_mode]
         print(f'[DCH{mode_tag}] 1 backbone + {num_domains} domain heads, params ~{self._count_params()/1e6:.1f}M')
 
     def _count_params(self):
         """计算总参数数"""
         return sum(p.numel() for p in self.parameters())
+
+    def update_grl_alpha(self, current_iter, total_iters):
+        """DANN-style GRL alpha schedule: 渐进增强对抗强度
+        
+        解决问题: alpha=1.0从头开始 → 域分类器永远学不到有意义的信号
+        方案: alpha从0渐进到1, 让域分类器先学会区分域, 再逐步反转梯度
+        """
+        progress = min(current_iter / max(total_iters, 1), 1.0)
+        alpha = dann_alpha_schedule(progress)
+        for module in self.modules():
+            if isinstance(module, DIDN):
+                module.set_grl_alpha(alpha)
+        return alpha
 
     def forward(self, x, domain_labels=None):
         """
@@ -342,6 +379,14 @@ class BaselineV2_DCH(nn.Module):
         """
         feat_map = self.backbone(x)
         f_inv = self.gap(feat_map).flatten(1)  # (B, 2048)
+
+        # 收集DIDN辅助输出 (仅当使用DIDN模式时)
+        didn_outputs = []
+        if self.training:
+            for module in self.backbone.modules():
+                if isinstance(module, DIDN) and module._aux is not None:
+                    didn_outputs.append(module._aux)
+                    module._aux = None  # 清理引用
 
         if self.training:
             # Aggregation: 全样本 → 全局ID分类
@@ -371,6 +416,8 @@ class BaselineV2_DCH(nn.Module):
                 'feat_agg_bn': f_agg_bn,
                 'feat_before_bn': f_inv,        # BN前特征 (triplet loss)
                 'expert_outputs': expert_outputs,
+                'didn_outputs': didn_outputs,    # DIDN对抗域预测 (空列表当非 DIDN 模式)
+                'domain_labels': domain_labels,  # 透传域标签给损失函数
             }
         else:
             # 推理: 仅使用 agg (完全标准 ResNet-50 + BNNeck)

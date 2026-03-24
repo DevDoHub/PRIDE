@@ -27,9 +27,10 @@ def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
             domain_num_classes=domain_num_classes,
             adapter_hidden_dim=adapter_dim,
         )
-    elif architecture in ('v2_dch', 'v2_dch_plus'):
+    elif architecture in ('v2_dch', 'v2_dch_plus', 'v2_didn'):
         use_in_layer4 = getattr(cfg.MODEL, 'USE_IN_LAYER4', False)
         in_layer4_mode = getattr(cfg.MODEL, 'IN_LAYER4_MODE', 'none')
+        gate_hidden = getattr(cfg.MODEL, 'DIDN_GATE_HIDDEN', 128)
         model = BaselineV2_DCH(
             num_classes,
             cfg.MODEL.LAST_STRIDE,
@@ -42,6 +43,7 @@ def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
             domain_num_classes=domain_num_classes,
             use_in_layer4=use_in_layer4,
             in_layer4_mode=in_layer4_mode,
+            gate_hidden=gate_hidden,
         )
     elif architecture == 'v3':
         model = BaselineV3(

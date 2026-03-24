@@ -55,6 +55,8 @@ _C.MODEL.ADAPTER_DIM = 512
 _C.MODEL.USE_IN_LAYER4 = False
 # V2 DCH: IN mode for layer4 ('none', 'post'=BN+IN, 'replace'=pure IN like META)
 _C.MODEL.IN_LAYER4_MODE = 'none'
+# DIDN: gate network hidden dimension
+_C.MODEL.DIDN_GATE_HIDDEN = 128
 
 
 # -----------------------------------------------------------------------------
@@ -152,6 +154,8 @@ _C.SOLVER.CIRCLE_LOSS_WEIGHT = 0.1
 _C.SOLVER.METRIC_DROP_RATE = 0.1
 # V2_DCH+ Cross-domain circle loss weight
 _C.SOLVER.CROSS_DOMAIN_WEIGHT = 0.5
+# DIDN: adversarial domain loss weight
+_C.SOLVER.DIDN_ADV_WEIGHT = 1.0
 
 
 

@@ -482,12 +482,23 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
     v2_backbone_frozen = [False]
     v2_backbone_unfrozen = [False]
 
+    # DIDN GRL alpha schedule: total iters for DANN warmup
+    v2_total_iters = [0]  # will be set on first epoch
+
     def _freeze_backbone_v2(actual_model):
+        """冻结backbone，但豁免DIDN模块（让domain_cls在freeze期间预训练）"""
+        from modeling.didn import DIDN
         for name, module in actual_model.named_children():
             if name == 'backbone':
                 module.eval()
                 for param in module.parameters():
                     param.requires_grad = False
+                # 豁免DIDN模块：恢复train模式 + requires_grad
+                for m in module.modules():
+                    if isinstance(m, DIDN):
+                        m.train()
+                        for param in m.parameters():
+                            param.requires_grad = True
 
     def _unfreeze_backbone_v2(actual_model):
         for name, module in actual_model.named_children():
@@ -495,6 +506,22 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
                 module.train()
                 for param in module.parameters():
                     param.requires_grad = True
+
+    # 预分离 DIDN 参数和其他参数，用于独立 gradient clipping
+    from modeling.didn import DIDN
+    _actual = model.module if hasattr(model, 'module') else model
+    didn_params = []
+    other_params = []
+    didn_param_ids = set()
+    for m in _actual.modules():
+        if isinstance(m, DIDN):
+            for p in m.parameters():
+                didn_param_ids.add(id(p))
+                didn_params.append(p)
+    for p in _actual.parameters():
+        if id(p) not in didn_param_ids:
+            other_params.append(p)
+    v2_logger.info(f"V2: Gradient clipping groups: {len(didn_params)} DIDN params, {len(other_params)} other params")
 
     def _update_v2(engine, batch):
         v2_iter_counter[0] += 1
@@ -515,6 +542,24 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
         model.train()
         if freeze_backbone_iters > 0 and current_iter <= freeze_backbone_iters:
             actual_model.backbone.eval()
+            # 豁免DIDN模块：保持train模式
+            from modeling.didn import DIDN
+            for m in actual_model.backbone.modules():
+                if isinstance(m, DIDN):
+                    m.train()
+
+        # DIDN: update GRL alpha with DANN schedule
+        if hasattr(actual_model, 'update_grl_alpha'):
+            if v2_total_iters[0] == 0:
+                # Estimate total iters from engine state (epochs × iters_per_epoch)
+                # Fallback: use a large number so alpha ramps slowly
+                try:
+                    n_epochs = engine.state.max_epochs
+                    iters_per_epoch = engine.state.epoch_length
+                    v2_total_iters[0] = n_epochs * iters_per_epoch
+                except:
+                    v2_total_iters[0] = 120 * 1116  # fallback
+            actual_model.update_grl_alpha(current_iter, v2_total_iters[0])
 
         optimizer.zero_grad()
         optimizer_center.zero_grad()
@@ -532,7 +577,10 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
 
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
+            # 分离 grad clip: DIDN 参数独立裁剪，防止被主任务大梯度等比压缩
+            torch.nn.utils.clip_grad_norm_(other_params, max_norm=5.0)
+            if didn_params:
+                torch.nn.utils.clip_grad_norm_(didn_params, max_norm=5.0)
             scaler.step(optimizer)
             scaler.update()
 
@@ -547,7 +595,10 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
             loss = loss_fn(output_dict, target, target_agg)
 
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
+            # 分离 grad clip: DIDN 参数独立裁剪
+            torch.nn.utils.clip_grad_norm_(other_params, max_norm=5.0)
+            if didn_params:
+                torch.nn.utils.clip_grad_norm_(didn_params, max_norm=5.0)
             optimizer.step()
 
             for param in center_criterion.parameters():

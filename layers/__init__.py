@@ -599,6 +599,7 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
 
     # Hyperparameters
     expert_loss_weight = getattr(cfg.SOLVER, 'EXPERT_LOSS_WEIGHT', 1.0)  # balance agg vs expert
+    didn_adv_weight = getattr(cfg.SOLVER, 'DIDN_ADV_WEIGHT', 0.1)  # DIDN adversarial loss weight
 
     def loss_func(output_dict, target_domain, target_agg):
         """
@@ -657,6 +658,32 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
                       loss_center + 
                       expert_loss_weight * (loss_cls_expert + loss_triplet_expert))
 
+        # ====== DIDN Domain Statistics Alignment (DSA) Loss ======
+        # 直接对齐不同域的门控统计量, 无需域分类器/GRL
+        # L_dsa = Σ_{d1<d2} ||mean(s_gated[d1]) - mean(s_gated[d2])||²
+        # Gate 训练目标: ReID主任务(保留身份统计) + DSA(消除域统计差异)
+        didn_outputs = output_dict.get('didn_outputs', [])
+        domain_labels = output_dict.get('domain_labels', None)
+        loss_dsa = torch.tensor(0.0, device=score_agg.device)
+        if didn_outputs and domain_labels is not None:
+            num_domains = int(domain_labels.max().item()) + 1
+            for aux in didn_outputs:
+                # FP16 autocast 下 s_gated 是 half, 域间差异极小会下溢, 必须转 float32
+                s_gated = aux['s_gated'].float()  # (B, 2C) → float32
+                # 计算每个域的门控统计量均值
+                domain_means = []
+                for d in range(num_domains):
+                    mask = (domain_labels == d)
+                    if mask.sum() > 1:
+                        domain_means.append(s_gated[mask].mean(0))
+                # 所有域对之间的 L2 距离
+                if len(domain_means) >= 2:
+                    for i in range(len(domain_means)):
+                        for j in range(i + 1, len(domain_means)):
+                            loss_dsa = loss_dsa + ((domain_means[i] - domain_means[j]) ** 2).mean()
+            loss_dsa = loss_dsa / len(didn_outputs)
+            total_loss = total_loss + didn_adv_weight * loss_dsa
+
         # Debug logging
         counter = getattr(loss_func, '_counter', 0) + 1
         loss_func._counter = counter
@@ -665,6 +692,10 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
             logger.info(f"  cls_agg={loss_cls_agg.item():.4f}, trip_agg={loss_triplet_agg.item():.4f}")
             logger.info(f"  center={loss_center.item():.4f}")
             logger.info(f"  cls_expert={loss_cls_expert.item():.4f}, trip_expert={loss_triplet_expert.item():.4f}")
+            if didn_outputs:
+                gate_mean = sum(a['gate'].mean().item() for a in didn_outputs) / len(didn_outputs)
+                gate_std = sum(a['gate'].std().item() for a in didn_outputs) / len(didn_outputs)
+                logger.info(f"  dsa={loss_dsa.item():.2e} (w={didn_adv_weight}, g_mean={gate_mean:.4f}, g_std={gate_std:.4f})")
             logger.info(f"  total={total_loss.item():.4f} (expert_weight={expert_loss_weight})\n")
 
         return total_loss
