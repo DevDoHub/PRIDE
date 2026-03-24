@@ -104,7 +104,7 @@ class MixStyle(nn.Module):
 
 class Bottleneck(nn.Module):
     expansion = 4
-    def __init__(self, inplanes, planes, stride=1, downsample=None):
+    def __init__(self, inplanes, planes, stride=1, downsample=None, use_post_in=False):
         super().__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.bn1 = nn.BatchNorm2d(planes)
@@ -112,6 +112,48 @@ class Bottleneck(nn.Module):
         self.bn2 = nn.BatchNorm2d(planes)
         self.conv3 = nn.Conv2d(planes, planes * 4, kernel_size=1, bias=False)
         self.bn3 = nn.BatchNorm2d(planes * 4)
+        self.relu = nn.ReLU(inplace=True)
+        self.downsample = downsample
+        self.use_post_in = use_post_in
+        if use_post_in:
+            self.in1 = nn.InstanceNorm2d(planes, affine=True)
+            self.in2 = nn.InstanceNorm2d(planes, affine=True)
+            self.in3 = nn.InstanceNorm2d(planes * 4, affine=True)
+
+    def forward(self, x):
+        residual = x
+        out = self.bn1(self.conv1(x))
+        if self.use_post_in:
+            out = self.in1(out)
+        out = self.relu(out)
+        out = self.bn2(self.conv2(out))
+        if self.use_post_in:
+            out = self.in2(out)
+        out = self.relu(out)
+        out = self.bn3(self.conv3(out))
+        if self.use_post_in:
+            out = self.in3(out)
+        if self.downsample is not None:
+            residual = self.downsample(x)
+        out += residual
+        return self.relu(out)
+
+
+class BottleneckIN(nn.Module):
+    """Bottleneck with pure InstanceNorm (对齐META的Bottleneck_agg_in)
+    
+    META论文: "We replace all the BN layers in res_conv5 with IN layers"
+    完全用IN替代BN，包括downsample路径
+    """
+    expansion = 4
+    def __init__(self, inplanes, planes, stride=1, downsample=None):
+        super().__init__()
+        self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
+        self.bn1 = nn.InstanceNorm2d(planes, affine=True)
+        self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride, padding=1, bias=False)
+        self.bn2 = nn.InstanceNorm2d(planes, affine=True)
+        self.conv3 = nn.Conv2d(planes, planes * 4, kernel_size=1, bias=False)
+        self.bn3 = nn.InstanceNorm2d(planes * 4, affine=True)
         self.relu = nn.ReLU(inplace=True)
         self.downsample = downsample
 
@@ -127,8 +169,14 @@ class Bottleneck(nn.Module):
 
 
 class ResNet(nn.Module):
-    """标准ResNet-50 (torchvision风格)"""
-    def __init__(self, last_stride=1, layers=(3, 4, 6, 3)):
+    """标准ResNet-50 (torchvision风格), 支持layer4 IN模式
+    
+    in_layer4_mode:
+      - 'none': 标准BN (DCH baseline)
+      - 'post': BN后追加IN (BN+IN串联, 当前DCH+IN)
+      - 'replace': 纯IN替换BN (对齐META, 推荐)
+    """
+    def __init__(self, last_stride=1, layers=(3, 4, 6, 3), use_in_layer4=False, in_layer4_mode='none'):
         super().__init__()
         self.inplanes = 64
 
@@ -137,10 +185,19 @@ class ResNet(nn.Module):
         self.relu = nn.ReLU(inplace=True)
         self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
 
+        # 兼容旧参数: use_in_layer4=True 等价于 in_layer4_mode='post'
+        if use_in_layer4 and in_layer4_mode == 'none':
+            in_layer4_mode = 'post'
+
         self.layer1 = self._make_layer(Bottleneck, 64, layers[0], stride=1)
         self.layer2 = self._make_layer(Bottleneck, 128, layers[1], stride=2)
         self.layer3 = self._make_layer(Bottleneck, 256, layers[2], stride=2)
-        self.layer4 = self._make_layer(Bottleneck, 512, layers[3], stride=last_stride)
+
+        if in_layer4_mode == 'replace':
+            self.layer4 = self._make_layer_in(BottleneckIN, 512, layers[3], stride=last_stride)
+        else:
+            self.layer4 = self._make_layer(Bottleneck, 512, layers[3], stride=last_stride,
+                                           use_post_in=(in_layer4_mode == 'post'))
 
         # MixStyle: 在layer1/2后应用
         self.mix_style1 = MixStyle(p=0.5, alpha=0.3)
@@ -152,12 +209,26 @@ class ResNet(nn.Module):
                 nn.init.constant_(m.weight, 1)
                 nn.init.constant_(m.bias, 0)
 
-    def _make_layer(self, block, planes, blocks, stride=1):
+    def _make_layer(self, block, planes, blocks, stride=1, use_post_in=False):
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
             downsample = nn.Sequential(
                 nn.Conv2d(self.inplanes, planes * block.expansion, kernel_size=1, stride=stride, bias=False),
                 nn.BatchNorm2d(planes * block.expansion),
+            )
+        layers = [block(self.inplanes, planes, stride, downsample, use_post_in=use_post_in)]
+        self.inplanes = planes * block.expansion
+        for _ in range(1, blocks):
+            layers.append(block(self.inplanes, planes, use_post_in=use_post_in))
+        return nn.Sequential(*layers)
+
+    def _make_layer_in(self, block, planes, blocks, stride=1):
+        """Make layer with pure InstanceNorm (对齐META的_make_layer_in)"""
+        downsample = None
+        if stride != 1 or self.inplanes != planes * block.expansion:
+            downsample = nn.Sequential(
+                nn.Conv2d(self.inplanes, planes * block.expansion, kernel_size=1, stride=stride, bias=False),
+                nn.InstanceNorm2d(planes * block.expansion, affine=True),
             )
         layers = [block(self.inplanes, planes, stride, downsample)]
         self.inplanes = planes * block.expansion
@@ -209,7 +280,8 @@ class BaselineV2_DCH(nn.Module):
 
     def __init__(self, num_classes, last_stride, model_path, neck, neck_feat,
                  model_name, pretrain_choice, num_domains=3,
-                 domain_num_classes=None):
+                 domain_num_classes=None, use_in_layer4=False,
+                 in_layer4_mode='none'):
         super().__init__()
 
         self.num_domains = num_domains
@@ -217,8 +289,9 @@ class BaselineV2_DCH(nn.Module):
         self.neck_feat = neck_feat
         self.domain_num_classes = domain_num_classes or [num_classes] * num_domains
 
-        # 标准ResNet-50 + MixStyle
-        self.backbone = ResNet(last_stride=last_stride)
+        # 标准ResNet-50 + MixStyle (+ 可选layer4 IN)
+        self.backbone = ResNet(last_stride=last_stride, use_in_layer4=use_in_layer4,
+                               in_layer4_mode=in_layer4_mode)
 
         if pretrain_choice == 'imagenet' and model_path:
             self.backbone.load_param(model_path)
@@ -247,7 +320,11 @@ class BaselineV2_DCH(nn.Module):
             clf.apply(weights_init_classifier)
             self.expert_classifiers.append(clf)
 
-        print(f'[DCH] 1 backbone + {num_domains} domain heads, params ~{self._count_params()/1e6:.1f}M')
+        # 兼容旧参数
+        if use_in_layer4 and in_layer4_mode == 'none':
+            in_layer4_mode = 'post'
+        mode_tag = {'none': '', 'post': '+BN_IN_layer4', 'replace': '+IN_layer4'}[in_layer4_mode]
+        print(f'[DCH{mode_tag}] 1 backbone + {num_domains} domain heads, params ~{self._count_params()/1e6:.1f}M')
 
     def _count_params(self):
         """计算总参数数"""

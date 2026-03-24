@@ -51,6 +51,10 @@ _C.MODEL.NUM_DOMAINS = 2
 _C.MODEL.ARCHITECTURE = 'v1'
 # V2 DRD: hidden dimension of domain adapter MLP
 _C.MODEL.ADAPTER_DIM = 512
+# V2 DCH: add InstanceNorm after BN in layer4 for domain-invariance
+_C.MODEL.USE_IN_LAYER4 = False
+# V2 DCH: IN mode for layer4 ('none', 'post'=BN+IN, 'replace'=pure IN like META)
+_C.MODEL.IN_LAYER4_MODE = 'none'
 
 
 # -----------------------------------------------------------------------------
