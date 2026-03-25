@@ -220,21 +220,23 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
         # Backward pass with PyTorch native AMP
         if use_fp16 and scaler is not None:
             scaler.scale(loss).backward()
+            prev_scale = scaler.get_scale()
             scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
             scaler.step(optimizer)
             scaler.update()
             
-            # For center loss with AMP: manually handle gradient unscaling
-            # The scaler's scale factor is stored in scaler.get_scale()
-            scale = scaler.get_scale()
-            for param in center_criterion.parameters():
-                if param.grad is not None:
-                    # First unscale (divide by scale), then apply center loss weight scaling
-                    param.grad.data = param.grad.data / scale * (1. / cetner_loss_weight)
-                    # Clip center gradients to prevent explosion
-                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
-            optimizer_center.step()
+            # ⭐ 关键修复: 当 scaler 检测到 inf/nan 梯度时，跳过 center optimizer
+            step_skipped = (scaler.get_scale() < prev_scale)
+            if not step_skipped:
+                scale = prev_scale
+                for param in center_criterion.parameters():
+                    if param.grad is not None:
+                        param.grad.data = param.grad.data / scale * (1. / cetner_loss_weight)
+                        torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+                optimizer_center.step()
+            else:
+                optimizer_center.zero_grad()
         else:
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
@@ -575,7 +577,43 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
                 output_dict = model(img, domain_label)
                 loss = loss_fn(output_dict, target, target_agg)
 
+            # NaN 诊断: 检测 forward pass 和 loss 中的 NaN
+            if torch.isnan(loss) or torch.isinf(loss):
+                # 追踪 NaN 来源
+                _diag = []
+                for k, v in output_dict.items():
+                    if isinstance(v, torch.Tensor):
+                        _diag.append(f"{k}: nan={v.isnan().any().item()}, inf={v.isinf().any().item()}, max={v.abs().max().item():.1f}")
+                    elif isinstance(v, list):
+                        for i, item in enumerate(v):
+                            if isinstance(item, dict):
+                                for kk, vv in item.items():
+                                    if isinstance(vv, torch.Tensor) and vv.numel() > 0:
+                                        _diag.append(f"{k}[{i}].{kk}: nan={vv.isnan().any().item()}, inf={vv.isinf().any().item()}, max={vv.abs().max().item():.1f}")
+                v2_logger.warning(f"⚠️ NaN/Inf LOSS at iter {current_iter}, loss={loss.item()}, scale={scaler.get_scale()}")
+                for d in _diag:
+                    v2_logger.warning(f"  {d}")
+                # 检查模型权重
+                _nan_params = []
+                _actual_m = model.module if hasattr(model, 'module') else model
+                for name, p in _actual_m.named_parameters():
+                    if p.isnan().any():
+                        _nan_params.append(name)
+                if _nan_params:
+                    v2_logger.warning(f"  MODEL HAS NaN PARAMS: {_nan_params[:10]}")
+                else:
+                    v2_logger.warning(f"  Model weights: ALL CLEAN (no NaN)")
+                # 检查 center
+                _c_nan = sum(p.isnan().any().item() for p in center_criterion.parameters())
+                v2_logger.warning(f"  Center params NaN: {_c_nan > 0}")
+                # 跳过这个 batch
+                optimizer.zero_grad()
+                optimizer_center.zero_grad()
+                acc = (output_dict['score_agg'].max(1)[1] == target_agg).float().mean()
+                return loss.item(), acc.item()
+
             scaler.scale(loss).backward()
+            prev_scale = scaler.get_scale()
             scaler.unscale_(optimizer)
             # 分离 grad clip: DIDN 参数独立裁剪，防止被主任务大梯度等比压缩
             torch.nn.utils.clip_grad_norm_(other_params, max_norm=5.0)
@@ -584,12 +622,30 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
             scaler.step(optimizer)
             scaler.update()
 
-            scale = scaler.get_scale()
-            for param in center_criterion.parameters():
-                if param.grad is not None:
-                    param.grad.data = param.grad.data / scale * (1. / center_loss_weight)
-                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
-            optimizer_center.step()
+            # 当 scaler 检测到 inf/nan 梯度时，跳过 center optimizer 并记录
+            step_skipped = (scaler.get_scale() < prev_scale)
+            if not step_skipped:
+                scale = prev_scale  # scale didn't change, use the original
+                for param in center_criterion.parameters():
+                    if param.grad is not None:
+                        param.grad.data = param.grad.data / scale * (1. / center_loss_weight)
+                        torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+                optimizer_center.step()
+            else:
+                optimizer_center.zero_grad()
+                v2_logger.warning(f"⚠️ Scaler detected inf grads at iter {current_iter}, "
+                                  f"scale: {prev_scale} → {scaler.get_scale()}, skipping both optimizers")
+
+            # Post-step NaN check: 检测 optimizer step 是否写入了 NaN
+            _actual_m = model.module if hasattr(model, 'module') else model
+            _has_nan_weight = False
+            for name, p in _actual_m.named_parameters():
+                if p.isnan().any():
+                    v2_logger.error(f"💀 NaN in MODEL WEIGHT after step at iter {current_iter}: {name}")
+                    _has_nan_weight = True
+                    break
+            if _has_nan_weight:
+                v2_logger.error(f"  step_skipped={step_skipped}, scale={scaler.get_scale()}")
         else:
             output_dict = model(img, domain_label)
             loss = loss_fn(output_dict, target, target_agg)
@@ -649,6 +705,11 @@ def do_train_v2(cfg, model, center_criterion, train_loader, val_loader,
 
     v2_use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
     v2_freeze_iters = cfg.SOLVER.FREEZE_BACKBONE_ITERS if hasattr(cfg.SOLVER, 'FREEZE_BACKBONE_ITERS') else 500
+
+    # Resume时跳过backbone freeze (仅冷启动需要)
+    if start_epoch > 0:
+        v2_logger.info(f"V2: Resuming from epoch {start_epoch}, skipping backbone freeze")
+        v2_freeze_iters = 0
 
     v2_trainer = create_supervised_trainer_v2(
         model, center_criterion, optimizer, optimizer_center, loss_fn,

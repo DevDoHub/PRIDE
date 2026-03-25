@@ -120,6 +120,10 @@ class DIDN(nn.Module):
     def forward(self, x):
         B, C, H, W = x.shape
 
+        # 强制 FP32 计算: 统计量/门控/scale/shift 在 FP16 下容易溢出
+        input_dtype = x.dtype
+        x = x.float()
+
         # 逐实例统计量
         mu = x.mean(dim=[2, 3])                            # (B, C)
         var = x.var(dim=[2, 3], unbiased=False)             # (B, C)
@@ -136,7 +140,16 @@ class DIDN(nn.Module):
         # 选择性恢复: x_out = IN(x) * (gamma + g_sigma * sigma) + (beta + g_mu * mu)
         scale = self.weight.view(1, C, 1, 1) + g_sigma.view(B, C, 1, 1) * sigma.view(B, C, 1, 1)
         shift = self.bias.view(1, C, 1, 1) + g_mu.view(B, C, 1, 1) * mu.view(B, C, 1, 1)
+
+        # 限幅: 防止 scale/shift 增长到极端值导致下游 FP16 conv 溢出
+        # 标准 BN 的 gamma 通常在 [0.5, 2.0], scale=211 是病态的
+        scale = scale.clamp(-50, 50)
+        shift = shift.clamp(-50, 50)
+
         x_out = x_normed * scale + shift
+
+        # 恢复原始精度
+        x_out = x_out.to(input_dtype)
 
         # 训练时: 门控统计量 → GRL → 域分类
         if self.training:

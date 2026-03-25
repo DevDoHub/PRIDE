@@ -143,10 +143,36 @@ def train(cfg):
             print('Path to the checkpoint of center_param:', path_to_center_param)
             path_to_optimizer_center = cfg.MODEL.PRETRAIN_PATH.replace('model', 'optimizer_center')
             print('Path to the checkpoint of optimizer_center:', path_to_optimizer_center)
-            model.load_state_dict(torch.load(cfg.MODEL.PRETRAIN_PATH))
-            optimizer.load_state_dict(torch.load(path_to_optimizer))
-            center_criterion.load_state_dict(torch.load(path_to_center_param))
-            optimizer_center.load_state_dict(torch.load(path_to_optimizer_center))
+            # ModelCheckpoint saves full objects (not state_dicts), handle both cases
+            ckpt_model = torch.load(cfg.MODEL.PRETRAIN_PATH)
+            if hasattr(ckpt_model, 'state_dict'):
+                model.load_state_dict(ckpt_model.state_dict())
+            else:
+                model.load_state_dict(ckpt_model)
+            ckpt_opt = torch.load(path_to_optimizer)
+            if hasattr(ckpt_opt, 'state_dict'):
+                optimizer.load_state_dict(ckpt_opt.state_dict())
+            else:
+                optimizer.load_state_dict(ckpt_opt)
+            ckpt_center = torch.load(path_to_center_param)
+            if hasattr(ckpt_center, 'state_dict'):
+                center_criterion.load_state_dict(ckpt_center.state_dict())
+            else:
+                center_criterion.load_state_dict(ckpt_center)
+            ckpt_opt_center = torch.load(path_to_optimizer_center)
+            if hasattr(ckpt_opt_center, 'state_dict'):
+                optimizer_center.load_state_dict(ckpt_opt_center.state_dict())
+            else:
+                optimizer_center.load_state_dict(ckpt_opt_center)
+
+            # Move optimizer states to the target device (momentum buffers loaded on CPU)
+            device = torch.device(cfg.MODEL.DEVICE)
+            for opt in [optimizer, optimizer_center]:
+                for state in opt.state.values():
+                    for k, v in state.items():
+                        if isinstance(v, torch.Tensor):
+                            state[k] = v.to(device)
+
             scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch)
         elif cfg.MODEL.PRETRAIN_CHOICE == 'imagenet':
             start_epoch = 0
