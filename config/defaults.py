@@ -156,6 +156,8 @@ _C.SOLVER.METRIC_DROP_RATE = 0.1
 _C.SOLVER.CROSS_DOMAIN_WEIGHT = 0.5
 # DIDN: adversarial domain loss weight
 _C.SOLVER.DIDN_ADV_WEIGHT = 1.0
+# DIDN: gate_net/domain_clf learning rate multiplier (relative to BASE_LR)
+_C.SOLVER.DIDN_LR_FACTOR = 10.0
 
 
 

@@ -70,13 +70,13 @@ class DIDN(nn.Module):
     
     替代BN/IN,用于ResNet的Bottleneck中。
     
-    核心: 输入依赖的门控 + Domain Statistics Alignment (DSA)
+    核心: 输入依赖的门控 + GRL对抗域分类
     - 门控从ReID任务学习保留身份有用的统计量
-    - DSA直接对齐不同域的门控统计量,确保域不变性
-    - 无需域分类器/GRL,避开DANN训练不稳定问题
+    - GRL+CE域分类器推动gate消除域信息 (替代失效的DSA)
     
     Args:
         num_features: 通道数C
+        num_domains: 域数量
         gate_hidden: 门控网络的隐藏层维度
         eps: 数值稳定性
     """
@@ -94,20 +94,28 @@ class DIDN(nn.Module):
             nn.Sigmoid()
         )
 
+        # 域分类器: s_gated → GRL → domain_logits
+        # GRL反转梯度 → gate学到让s_gated不含域信息
+        self.grl = GradientReversal(alpha=1.0)
+        self.domain_clf = nn.Sequential(
+            nn.Linear(stat_dim, gate_hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(gate_hidden, num_domains),
+        )
+
         # 可学习affine (命名为weight/bias以兼容ImageNet预训练BN权重加载)
         self.weight = nn.Parameter(torch.ones(num_features))
         self.bias = nn.Parameter(torch.zeros(num_features))
 
-        # 初始化gate输出偏向0 (偏向IN端, sigmoid(-2)≈0.12)
-        # 让模型从"强域不变"出发, 逐步学习恢复身份相关统计量
-        nn.init.constant_(self.gate_net[2].bias, -2.0)
+        # 初始化gate: sigmoid(-0.5)≈0.38, 偏向IN但保留足够梯度
+        nn.init.constant_(self.gate_net[2].bias, -0.5)
 
         # 训练时的辅助输出存储
         self._aux = None
 
     def set_grl_alpha(self, alpha):
-        """保留接口兼容性 (DSA模式不使用GRL)"""
-        pass
+        """设置GRL的梯度反转强度"""
+        self.grl.alpha = alpha
 
     def forward(self, x):
         B, C, H, W = x.shape
@@ -130,11 +138,13 @@ class DIDN(nn.Module):
         shift = self.bias.view(1, C, 1, 1) + g_mu.view(B, C, 1, 1) * mu.view(B, C, 1, 1)
         x_out = x_normed * scale + shift
 
-        # 训练时输出门控统计量 (供DSA loss使用)
+        # 训练时: 门控统计量 → GRL → 域分类
         if self.training:
             s_gated = s * g                                 # (B, 2C) 门控后的统计量
+            domain_logits = self.domain_clf(self.grl(s_gated))  # (B, num_domains)
             self._aux = {
-                's_gated': s_gated,                         # DSA: 域间对齐目标
+                's_gated': s_gated,
+                'domain_logits': domain_logits,              # GRL+CE 域分类
                 'gate': g.detach(),                         # 日志用
             }
         else:

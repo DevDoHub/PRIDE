@@ -46,9 +46,12 @@ def make_optimizer_with_center(cfg, model, center_criterion):
     bias_lr_factor = cfg.SOLVER.BIAS_LR_FACTOR
     # 添加HEADS_LR_FACTOR支持，默认为1.0
     heads_lr_factor = getattr(cfg.SOLVER, 'HEADS_LR_FACTOR', 1.0)
+    # DIDN gate_net + domain_clf 独立学习率倍率
+    didn_lr_factor = getattr(cfg.SOLVER, 'DIDN_LR_FACTOR', 10.0)
     
     # 分组参数
     params = []
+    didn_param_count = 0
     
     for key, value in model.named_parameters():
         if not value.requires_grad:
@@ -67,6 +70,12 @@ def make_optimizer_with_center(cfg, model, center_criterion):
         if "affine" in key:
             lr = base_lr * heads_lr_factor
         
+        # ⭐ DIDN gate_net/domain_clf: 独立学习率 (默认10x)
+        # 这些小网络处于BN替换位置，主任务梯度弱，需要更大lr
+        if "gate_net" in key or "domain_clf" in key:
+            lr = base_lr * didn_lr_factor
+            didn_param_count += 1
+        
         # bias 使用不同的 weight decay
         if "bias" in key:
             lr = lr * bias_lr_factor
@@ -78,6 +87,9 @@ def make_optimizer_with_center(cfg, model, center_criterion):
             "lr": lr, 
             "weight_decay": wd
         }]
+    
+    if didn_param_count > 0:
+        print(f"✅ DIDN params with {didn_lr_factor}x lr: {didn_param_count} param groups")
     
     # 创建优化器
     if cfg.SOLVER.OPTIMIZER_NAME == 'SGD':
