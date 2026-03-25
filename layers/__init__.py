@@ -659,23 +659,24 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
                       expert_loss_weight * (loss_cls_expert + loss_triplet_expert))
 
         # ====== DIDN Domain Statistics Alignment (DSA) Loss ======
-        # 直接对齐不同域的门控统计量, 无需域分类器/GRL
-        # L_dsa = Σ_{d1<d2} ||mean(s_gated[d1]) - mean(s_gated[d2])||²
-        # Gate 训练目标: ReID主任务(保留身份统计) + DSA(消除域统计差异)
+        # 对齐不同域的门控统计量, 推动 gate 消除域信息
+        # 先 L2 归一化 s_gated 到单位球, 再算域间余弦距离, 避免 FP16 下溢
+        # L_dsa = Σ_{d1<d2} ||mean(norm(s_gated[d1])) - mean(norm(s_gated[d2]))||²
         didn_outputs = output_dict.get('didn_outputs', [])
         domain_labels = output_dict.get('domain_labels', None)
         loss_dsa = torch.tensor(0.0, device=score_agg.device)
         if didn_outputs and domain_labels is not None:
             num_domains = int(domain_labels.max().item()) + 1
             for aux in didn_outputs:
-                # FP16 autocast 下 s_gated 是 half, 域间差异极小会下溢, 必须转 float32
                 s_gated = aux['s_gated'].float()  # (B, 2C) → float32
-                # 计算每个域的门控统计量均值
+                # L2 归一化到单位球, 让域间差异在可比较的尺度上
+                s_normed = F.normalize(s_gated, p=2, dim=1)  # (B, 2C)
+                # 计算每个域的归一化统计量均值
                 domain_means = []
                 for d in range(num_domains):
                     mask = (domain_labels == d)
                     if mask.sum() > 1:
-                        domain_means.append(s_gated[mask].mean(0))
+                        domain_means.append(s_normed[mask].mean(0))
                 # 所有域对之间的 L2 距离
                 if len(domain_means) >= 2:
                     for i in range(len(domain_means)):

@@ -98,8 +98,9 @@ class DIDN(nn.Module):
         self.weight = nn.Parameter(torch.ones(num_features))
         self.bias = nn.Parameter(torch.zeros(num_features))
 
-        # 初始化gate输出~0.5 (适度恢复)
-        nn.init.constant_(self.gate_net[2].bias, 0.0)
+        # 初始化gate输出偏向0 (偏向IN端, sigmoid(-2)≈0.12)
+        # 让模型从"强域不变"出发, 逐步学习恢复身份相关统计量
+        nn.init.constant_(self.gate_net[2].bias, -2.0)
 
         # 训练时的辅助输出存储
         self._aux = None
