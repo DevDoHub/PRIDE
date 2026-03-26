@@ -16,9 +16,12 @@ DIDN通过输入依赖的门控选择性地恢复身份相关统计量,并用对
   g → 1: 退化为恒等+affine (无归一化效果)
 
 对抗训练:
-  s_y = [mu, sigma] * g                       # 身份统计量
-  domain_pred = domain_cls(GRL(s_y))           # GRL反转梯度
-  L_adv = CE(domain_pred, domain_label)        # 推动s_y不含域信息
+  x_pooled = GAP(x_out)                        # 输出特征全局池化
+  domain_pred = domain_cls(GRL(x_pooled))      # GRL反转梯度
+  L_adv = CE(domain_pred, domain_label)        # 推动x_out不含域信息
+
+门控自由学习恢复身份相关统计量, 对抗损失直接作用在输出特征上,
+推动整个DIDN+backbone产生域无关的表征。
 
 与现有工作的关系:
   - IN: 无条件剥离所有统计量 (g=0)
@@ -26,7 +29,7 @@ DIDN通过输入依赖的门控选择性地恢复身份相关统计量,并用对
   - IBN-Net: 硬切半通道 (前半IN/后半BN),无学习
   - MixStyle: 随机混合统计量 (数据增强),仅训练时
   - SNR (CVPR'20): 提取风格→编码→还原,但不区分域风格和身份风格
-  - DIDN: 学习输入依赖的门控 + 对抗驱动 → 选择性保留身份统计量
+  - DIDN: 学习输入依赖的门控 + 对抗输出特征 → 选择性保留身份统计量, 去除域特征
 """
 
 import math
@@ -70,9 +73,9 @@ class DIDN(nn.Module):
     
     替代BN/IN,用于ResNet的Bottleneck中。
     
-    核心: 输入依赖的门控 + GRL对抗域分类
-    - 门控从ReID任务学习保留身份有用的统计量
-    - GRL+CE域分类器推动gate消除域信息 (替代失效的DSA)
+    核心: 输入依赖的门控 + GRL对抗输出特征
+    - 门控自由地学习恢复身份有用的统计量(mu/sigma)
+    - GRL+CE域分类器作用在x_out上, 推动输出特征去域化
     
     Args:
         num_features: 通道数C
@@ -94,11 +97,11 @@ class DIDN(nn.Module):
             nn.Sigmoid()
         )
 
-        # 域分类器: s_gated → GRL → domain_logits
-        # GRL反转梯度 → gate学到让s_gated不含域信息
+        # 域分类器: x_out → GAP → GRL → domain_logits
+        # GRL反转梯度 → 推动输出特征不含域信息, 门控自由学习恢复身份统计量
         self.grl = GradientReversal(alpha=1.0)
         self.domain_clf = nn.Sequential(
-            nn.Linear(stat_dim, gate_hidden),
+            nn.Linear(num_features, gate_hidden),
             nn.ReLU(inplace=True),
             nn.Linear(gate_hidden, num_domains),
         )
@@ -130,7 +133,7 @@ class DIDN(nn.Module):
         sigma = (var + self.eps).sqrt()                     # (B, C)
 
         # IN标准化
-        x_normed = (x - mu.view(B, C, 1, 1)) / sigma.view(B, C, 1, 1)
+        x_normed = (x - mu.view(B, C, 1, 1)) / sigma.view(B, C, 1, 1)#In
 
         # 输入依赖的门控
         s = torch.cat([mu, sigma], dim=1)                   # (B, 2C)
@@ -146,22 +149,21 @@ class DIDN(nn.Module):
         scale = scale.clamp(-50, 50)
         shift = shift.clamp(-50, 50)
 
-        x_out = x_normed * scale + shift
+        x_out = x_normed * scale + shift  # 恢复统计量了 但是统计量是经过学习的
 
-        # 恢复原始精度
-        x_out = x_out.to(input_dtype)
-
-        # 训练时: 门控统计量 → GRL → 域分类
+        # 训练时: 对输出特征做对抗域分类 (在FP32下计算, 避免FP16溢出)
         if self.training:
-            s_gated = s * g                                 # (B, 2C) 门控后的统计量
-            domain_logits = self.domain_clf(self.grl(s_gated))  # (B, num_domains)
+            x_pooled = x_out.mean(dim=[2, 3])               # (B, C) 全局平均池化
+            domain_logits = self.domain_clf(self.grl(x_pooled))  # (B, num_domains)
             self._aux = {
-                's_gated': s_gated,
                 'domain_logits': domain_logits,              # GRL+CE 域分类
                 'gate': g.detach(),                         # 日志用
             }
         else:
             self._aux = None
+
+        # 恢复原始精度
+        x_out = x_out.to(input_dtype)
 
         return x_out
 

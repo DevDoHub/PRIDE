@@ -659,7 +659,7 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
                       expert_loss_weight * (loss_cls_expert + loss_triplet_expert))
 
         # ====== DIDN Adversarial Domain Classification Loss (GRL+CE) ======
-        # 每个DIDN模块内置域分类器, 通过GRL反转梯度 → gate学到消除域信息
+        # 每个DIDN模块对输出特征x_out做GAP → GRL → 域分类, 推动输出去域化
         # L_adv = Σ_layers CE(domain_logits, domain_labels) / num_layers
         didn_outputs = output_dict.get('didn_outputs', [])
         domain_labels = output_dict.get('domain_labels', None)
