@@ -16,9 +16,12 @@ DIDN通过输入依赖的门控选择性地恢复身份相关统计量,并用对
   g → 1: 退化为恒等+affine (无归一化效果)
 
 对抗训练:
-  s_y = [mu, sigma] * g                       # 身份统计量
-  domain_pred = domain_cls(GRL(s_y))           # GRL反转梯度
-  L_adv = CE(domain_pred, domain_label)        # 推动s_y不含域信息
+  x_pooled = GAP(x_out)                        # 输出特征全局池化
+  domain_pred = domain_cls(GRL(x_pooled))      # GRL反转梯度
+  L_adv = CE(domain_pred, domain_label)        # 推动x_out不含域信息
+
+门控自由学习恢复身份相关统计量, 对抗损失直接作用在输出特征上,
+推动整个DIDN+backbone产生域无关的表征。
 
 与现有工作的关系:
   - IN: 无条件剥离所有统计量 (g=0)
@@ -26,7 +29,7 @@ DIDN通过输入依赖的门控选择性地恢复身份相关统计量,并用对
   - IBN-Net: 硬切半通道 (前半IN/后半BN),无学习
   - MixStyle: 随机混合统计量 (数据增强),仅训练时
   - SNR (CVPR'20): 提取风格→编码→还原,但不区分域风格和身份风格
-  - DIDN: 学习输入依赖的门控 + 对抗驱动 → 选择性保留身份统计量
+  - DIDN: 学习输入依赖的门控 + 对抗输出特征 → 选择性保留身份统计量, 去除域特征
 """
 
 import math
@@ -70,13 +73,13 @@ class DIDN(nn.Module):
     
     替代BN/IN,用于ResNet的Bottleneck中。
     
-    核心: 输入依赖的门控 + Domain Statistics Alignment (DSA)
-    - 门控从ReID任务学习保留身份有用的统计量
-    - DSA直接对齐不同域的门控统计量,确保域不变性
-    - 无需域分类器/GRL,避开DANN训练不稳定问题
+    核心: 输入依赖的门控 + GRL对抗输出特征
+    - 门控自由地学习恢复身份有用的统计量(mu/sigma)
+    - GRL+CE域分类器作用在x_out上, 推动输出特征去域化
     
     Args:
         num_features: 通道数C
+        num_domains: 域数量
         gate_hidden: 门控网络的隐藏层维度
         eps: 数值稳定性
     """
@@ -94,22 +97,36 @@ class DIDN(nn.Module):
             nn.Sigmoid()
         )
 
+        # 域分类器: x_out → GAP(mean+var) → GRL → domain_logits
+        # GRL反转梯度 → 推动输出特征不含域信息, 门控自由学习恢复身份统计量
+        # 使用均值+方差拼接作为输入, 提供更丰富的域判别信息
+        self.grl = GradientReversal(alpha=1.0)
+        self.domain_clf = nn.Sequential(
+            nn.Linear(2 * num_features, gate_hidden),  # 输入: mean(C) + var(C) = 2C
+            nn.ReLU(inplace=True),
+            nn.Linear(gate_hidden, num_domains),
+        )
+
         # 可学习affine (命名为weight/bias以兼容ImageNet预训练BN权重加载)
         self.weight = nn.Parameter(torch.ones(num_features))
         self.bias = nn.Parameter(torch.zeros(num_features))
 
-        # 初始化gate输出~0.5 (适度恢复)
-        nn.init.constant_(self.gate_net[2].bias, 0.0)
+        # 初始化gate: sigmoid(-0.5)≈0.38, 偏向IN但保留足够梯度
+        nn.init.constant_(self.gate_net[2].bias, -0.5)
 
         # 训练时的辅助输出存储
         self._aux = None
 
     def set_grl_alpha(self, alpha):
-        """保留接口兼容性 (DSA模式不使用GRL)"""
-        pass
+        """设置GRL的梯度反转强度"""
+        self.grl.alpha = alpha
 
     def forward(self, x):
         B, C, H, W = x.shape
+
+        # 强制 FP32 计算: 统计量/门控/scale/shift 在 FP16 下容易溢出
+        input_dtype = x.dtype
+        x = x.float()
 
         # 逐实例统计量
         mu = x.mean(dim=[2, 3])                            # (B, C)
@@ -117,7 +134,7 @@ class DIDN(nn.Module):
         sigma = (var + self.eps).sqrt()                     # (B, C)
 
         # IN标准化
-        x_normed = (x - mu.view(B, C, 1, 1)) / sigma.view(B, C, 1, 1)
+        x_normed = (x - mu.view(B, C, 1, 1)) / sigma.view(B, C, 1, 1)#In
 
         # 输入依赖的门控
         s = torch.cat([mu, sigma], dim=1)                   # (B, 2C)
@@ -127,17 +144,30 @@ class DIDN(nn.Module):
         # 选择性恢复: x_out = IN(x) * (gamma + g_sigma * sigma) + (beta + g_mu * mu)
         scale = self.weight.view(1, C, 1, 1) + g_sigma.view(B, C, 1, 1) * sigma.view(B, C, 1, 1)
         shift = self.bias.view(1, C, 1, 1) + g_mu.view(B, C, 1, 1) * mu.view(B, C, 1, 1)
-        x_out = x_normed * scale + shift
 
-        # 训练时输出门控统计量 (供DSA loss使用)
+        # 限幅: 防止 scale/shift 增长到极端值导致下游 FP16 conv 溢出
+        # 标准 BN 的 gamma 通常在 [0.5, 2.0], scale=211 是病态的
+        scale = scale.clamp(-50, 50)
+        shift = shift.clamp(-50, 50)
+
+        x_out = x_normed * scale + shift  # 恢复统计量了 但是统计量是经过学习的
+
+        # 训练时: 对输出特征做对抗域分类 (在FP32下计算, 避免FP16溢出)
         if self.training:
-            s_gated = s * g                                 # (B, 2C) 门控后的统计量
+            # 使用均值+方差拼接, 提供更丰富的统计信息给域分类器
+            x_mean = x_out.mean(dim=[2, 3])                 # (B, C)
+            x_var = x_out.var(dim=[2, 3])                   # (B, C)
+            x_pooled = torch.cat([x_mean, x_var], dim=1)    # (B, 2C)
+            domain_logits = self.domain_clf(self.grl(x_pooled))  # (B, num_domains)
             self._aux = {
-                's_gated': s_gated,                         # DSA: 域间对齐目标
+                'domain_logits': domain_logits,              # GRL+CE 域分类
                 'gate': g.detach(),                         # 日志用
             }
         else:
             self._aux = None
+
+        # 恢复原始精度
+        x_out = x_out.to(input_dtype)
 
         return x_out
 

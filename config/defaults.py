@@ -156,6 +156,9 @@ _C.SOLVER.METRIC_DROP_RATE = 0.1
 _C.SOLVER.CROSS_DOMAIN_WEIGHT = 0.5
 # DIDN: adversarial domain loss weight
 _C.SOLVER.DIDN_ADV_WEIGHT = 1.0
+# JS consistency loss weight (color-normalize augmentation)
+# 0.0 = disabled; recommended range 0.1~0.5
+_C.SOLVER.JS_LOSS_WEIGHT = 0.5
 
 
 

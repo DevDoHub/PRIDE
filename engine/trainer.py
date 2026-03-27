@@ -8,11 +8,122 @@ import logging
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+import torchvision.transforms.functional as TF
 from ignite.engine import Engine, Events
 from ignite.handlers import ModelCheckpoint, Timer
 from ignite.metrics import RunningAverage
 
 from utils.reid_metric import R1_mAP
+
+
+def strong_style_batch(imgs, prob=0.5,
+                       pixel_mean=(0.485, 0.456, 0.406),
+                       pixel_std=(0.229, 0.224, 0.225),
+                       brightness=(0.5, 2.0),
+                       contrast=(0.5, 2.0),
+                       saturation=(0.5, 2.0),
+                       hue=(-0.1, 0.1),
+                       erasing_prob=None,
+                       erasing_sl=0.02,
+                       erasing_sh=0.4,
+                       erasing_r1=0.3):
+    """强增强视图：ColorJitter + RandomErasing（对齐 transforms_s 思路）。
+
+    输入是已经 Normalize 过的 tensor，因此先反归一化到 [0,1] 做颜色扰动，
+    再归一化回模型输入空间，最后执行随机擦除。
+    """
+    B, C, H, W = imgs.shape
+    if B == 0:
+        return imgs
+
+    if erasing_prob is None:
+        erasing_prob = prob
+
+    mean = imgs.new_tensor(pixel_mean).view(1, C, 1, 1)
+    std = imgs.new_tensor(pixel_std).view(1, C, 1, 1)
+
+    # 反归一化到图像空间做 ColorJitter
+    imgs_aug = (imgs * std + mean).clamp(0.0, 1.0)
+
+    for i in range(B):
+        if torch.rand(1, device=imgs.device).item() >= prob:
+            continue
+
+        x = imgs_aug[i]
+        b = torch.empty(1, device=imgs.device).uniform_(brightness[0], brightness[1]).item()
+        c = torch.empty(1, device=imgs.device).uniform_(contrast[0], contrast[1]).item()
+        x = TF.adjust_brightness(x, b)
+        x = TF.adjust_contrast(x, c)
+
+        if C == 3:
+            s = torch.empty(1, device=imgs.device).uniform_(saturation[0], saturation[1]).item()
+            h = torch.empty(1, device=imgs.device).uniform_(hue[0], hue[1]).item()
+            x = TF.adjust_saturation(x, s)
+            x = TF.adjust_hue(x, h)
+
+        imgs_aug[i] = x.clamp(0.0, 1.0)
+
+    # 回到 normalized 空间
+    imgs_aug = (imgs_aug - mean) / std
+
+    # RandomErasing（在 normalized 空间执行）
+    erase_fill = imgs.new_tensor(pixel_mean).view(C, 1, 1)
+    for i in range(B):
+        if torch.rand(1, device=imgs.device).item() >= erasing_prob:
+            continue
+
+        area = H * W
+        for _ in range(100):
+            target_area = torch.empty(1, device=imgs.device).uniform_(erasing_sl, erasing_sh).item() * area
+            aspect_ratio = torch.empty(1, device=imgs.device).uniform_(erasing_r1, 1.0 / erasing_r1).item()
+
+            h_erase = int(round((target_area * aspect_ratio) ** 0.5))
+            w_erase = int(round((target_area / aspect_ratio) ** 0.5))
+
+            if h_erase < H and w_erase < W:
+                x1 = torch.randint(0, H - h_erase + 1, (1,), device=imgs.device).item()
+                y1 = torch.randint(0, W - w_erase + 1, (1,), device=imgs.device).item()
+                imgs_aug[i, :, x1:x1 + h_erase, y1:y1 + w_erase] = erase_fill
+                break
+
+    return imgs_aug
+
+
+def color_normalize_batch(imgs):
+    """颜色统一化增强（旧版，备用）：将每张图的通道统计量归一化到 batch 均值/方差
+
+    所有图都往同一个 batch 统计量靠拢，效果偏单调但更稳定。
+    若 strong_style_batch 效果不稳定，可换回此函数。
+
+    Args:
+        imgs: (B, C, H, W) float tensor
+    Returns:
+        imgs_norm: (B, C, H, W)
+    """
+    batch_mean = imgs.mean(dim=[0, 2, 3], keepdim=True)
+    batch_std  = imgs.std(dim=[0, 2, 3], keepdim=True).clamp(min=1e-5)
+    img_mean   = imgs.mean(dim=[2, 3], keepdim=True)
+    img_std    = imgs.std(dim=[2, 3], keepdim=True).clamp(min=1e-5)
+    return (imgs - img_mean) / img_std * batch_std + batch_mean
+
+
+def js_consistency_loss(logits_orig, logits_aug):
+    """Jensen-Shannon 一致性损失（两路版本，数据增强→同一图像color统一化版本）
+    
+    p_orig = softmax(logits_orig),  p_aug = softmax(logits_aug)
+    M = (p_orig + p_aug) / 2
+    L_con = 0.5 * (KL[p_orig||M] + KL[p_aug||M])
+    
+    上界 = log(2) ≈ 0.693，训练稳定
+    """
+    p_orig = F.softmax(logits_orig, dim=1)
+    p_aug  = F.softmax(logits_aug,  dim=1)
+    M = (p_orig + p_aug) / 2.0 + 1e-8
+
+    kl_orig = (p_orig * (torch.log(p_orig + 1e-8) - torch.log(M))).sum(dim=1).mean()
+    kl_aug  = (p_aug  * (torch.log(p_aug  + 1e-8) - torch.log(M))).sum(dim=1).mean()
+    return 0.5 * (kl_orig + kl_aug)
 
 global ITER
 ITER = 0
@@ -222,19 +333,21 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
+            prev_scale = scaler.get_scale()
             scaler.step(optimizer)
             scaler.update()
-            
-            # For center loss with AMP: manually handle gradient unscaling
-            # The scaler's scale factor is stored in scaler.get_scale()
-            scale = scaler.get_scale()
-            for param in center_criterion.parameters():
-                if param.grad is not None:
-                    # First unscale (divide by scale), then apply center loss weight scaling
-                    param.grad.data = param.grad.data / scale * (1. / cetner_loss_weight)
-                    # Clip center gradients to prevent explosion
-                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
-            optimizer_center.step()
+
+            # Center optimizer 不受 GradScaler 保护:
+            # 当 scaler 检测到 inf 并跳过 optimizer.step() 时 (scale 下降),
+            # 必须同步跳过 center 更新, 否则 NaN 梯度写入 center embeddings → 永久崩溃
+            if scaler.get_scale() < prev_scale:
+                optimizer_center.zero_grad()
+            else:
+                for param in center_criterion.parameters():
+                    if param.grad is not None:
+                        param.grad.data = param.grad.data / prev_scale * (1. / cetner_loss_weight)
+                        torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+                optimizer_center.step()
         else:
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
@@ -463,7 +576,11 @@ def do_train_with_center(
 
 def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_center,
                                   loss_fn, center_loss_weight,
-                                  device=None, use_fp16=False, freeze_backbone_iters=500):
+                                  device=None, use_fp16=False, freeze_backbone_iters=500,
+                                  js_loss_weight=0.0,
+                                  strong_aug_prob=0.5,
+                                  pixel_mean=(0.485, 0.456, 0.406),
+                                  pixel_std=(0.229, 0.224, 0.225)):
     """Trainer for BaselineV2 (EGDIL: single forward pass, mixed-domain batches)"""
     v2_logger = logging.getLogger("reid_baseline.train")
 
@@ -570,32 +687,86 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
         target_agg = target_agg.to(device)
         domain_label = domain_label.to(device)
 
+        # ====== Strong augmentation + JS consistency ======
+        # img_aug: 强增强视图（ColorJitter + RandomErasing）
+        # cat → 一次 forward → 切片，额外开销 ≈ 0（batch 翻倍但推理次数不变）
+        use_js = js_loss_weight > 0
+        if use_js:
+            img_aug = strong_style_batch(
+                img,
+                prob=strong_aug_prob,
+                pixel_mean=pixel_mean,
+                pixel_std=pixel_std,
+                erasing_prob=strong_aug_prob,
+            )
+            img_combined    = torch.cat([img, img_aug], dim=0)           # (2B, C, H, W)
+            domain_combined = torch.cat([domain_label, domain_label], dim=0)  # (2B,)
+        else:
+            img_combined    = img
+            domain_combined = domain_label
+
         if use_fp16 and scaler is not None:
             with torch.cuda.amp.autocast():
-                output_dict = model(img, domain_label)
+                output_combined = model(img_combined, domain_combined)
+
+                if use_js:
+                    B = img.size(0)
+                    output_dict = _build_orig_output(output_combined, B, domain_label)
+                    logits_aug = output_combined['score_agg'][B:]
+                    loss_js    = js_consistency_loss(output_dict['score_agg'], logits_aug)
+                else:
+                    output_dict = output_combined
+                    loss_js = torch.tensor(0.0, device=device)
+
                 loss = loss_fn(output_dict, target, target_agg)
+                if use_js:
+                    # 增强图同样需要 CE + Triplet 监督，否则模型对增强图无分类约束
+                    output_dict_aug = _build_aug_output(output_combined, B, domain_label)
+                    loss_aug = loss_fn(output_dict_aug, target, target_agg)
+                    loss = loss + loss_aug + js_loss_weight * loss_js
 
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
-            # 分离 grad clip: DIDN 参数独立裁剪，防止被主任务大梯度等比压缩
+
             torch.nn.utils.clip_grad_norm_(other_params, max_norm=5.0)
             if didn_params:
                 torch.nn.utils.clip_grad_norm_(didn_params, max_norm=5.0)
+            prev_scale = scaler.get_scale()
             scaler.step(optimizer)
             scaler.update()
 
-            scale = scaler.get_scale()
-            for param in center_criterion.parameters():
-                if param.grad is not None:
-                    param.grad.data = param.grad.data / scale * (1. / center_loss_weight)
-                    torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
-            optimizer_center.step()
+            # Center optimizer 不受 GradScaler 保护:
+            # 当 scaler 检测到 inf 并跳过 optimizer.step() 时 (scale 下降),
+            # 必须同步跳过 center 更新, 否则 NaN 梯度写入 center embeddings → 永久崩溃
+            if scaler.get_scale() < prev_scale:
+                optimizer_center.zero_grad()
+            else:
+                for param in center_criterion.parameters():
+                    if param.grad is not None:
+                        param.grad.data = param.grad.data / prev_scale * (1. / center_loss_weight)
+                        torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
+                optimizer_center.step()
         else:
-            output_dict = model(img, domain_label)
+            output_combined = model(img_combined, domain_combined)
+
+            if use_js:
+                B = img.size(0)
+                output_dict = _build_orig_output(output_combined, B, domain_label)
+                logits_aug = output_combined['score_agg'][B:]
+                loss_js    = js_consistency_loss(output_dict['score_agg'], logits_aug)
+            else:
+                output_dict = output_combined
+                loss_js = torch.tensor(0.0, device=device)
+
             loss = loss_fn(output_dict, target, target_agg)
+            if use_js:
+                # 增强图同样需要 CE + Triplet 监督，否则模型对增强图无分类约束
+                output_dict_aug = _build_aug_output(output_combined, B, domain_label)
+                loss_aug = loss_fn(output_dict_aug, target, target_agg)
+                loss = loss + loss_aug + js_loss_weight * loss_js
 
             loss.backward()
-            # 分离 grad clip: DIDN 参数独立裁剪
+
             torch.nn.utils.clip_grad_norm_(other_params, max_norm=5.0)
             if didn_params:
                 torch.nn.utils.clip_grad_norm_(didn_params, max_norm=5.0)
@@ -608,7 +779,94 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
             optimizer_center.step()
 
         acc = (output_dict['score_agg'].max(1)[1] == target_agg).float().mean()
+
+        # JS loss 周期性日志（与 loss_fn 内部日志频率一致）
+        if use_js:
+            js_counter = getattr(_update_v2, '_js_counter', 0) + 1
+            _update_v2._js_counter = js_counter
+            if js_counter % 100 == 0:
+                v2_logger.info(f"  [JS] loss_js={loss_js.item():.4f} (w={js_loss_weight})")
+
         return loss.item(), acc.item()
+
+    def _split_expert_outputs(expert_outputs_combined, B):
+        """从 combined expert_outputs (2B 样本) 中切出前 B 个样本的部分。
+        
+        expert_outputs 的 mask 是基于 domain_combined 的索引（长度 2B），
+        我们只保留前 B 个样本对应的 mask 和特征切片。
+        """
+        result = []
+        for dout in expert_outputs_combined:
+            mask_2b = dout['mask']          # (2B,) bool
+            mask_orig = mask_2b[:B]         # (B,) bool 仅原始样本
+            if mask_orig.sum() < 1:
+                continue
+            # 在 combined 的连续存储里，前 n_d_orig 个是原始样本
+            n_d_orig = mask_orig.sum().item()
+            result.append({
+                'domain_id':     dout['domain_id'],
+                'mask':          mask_orig,
+                'score':         dout['score'][:n_d_orig],
+                'feat_bn':       dout['feat_bn'][:n_d_orig],
+                'feat_before_bn': dout['feat_before_bn'][:n_d_orig],
+            })
+        return result
+
+    def _split_aug_expert_outputs(expert_outputs_combined, B):
+        """从 combined expert_outputs (2B 样本) 中切出后 B 个（增强）样本的部分。
+        
+        domain_combined = [d_orig, d_orig]，所以增强样本的 mask 与原始相同，
+        但特征在 expert 内部的存储是 [orig_samples | aug_samples]，
+        取 [n_d_orig : 2*n_d_orig] 即可。
+        """
+        result = []
+        for dout in expert_outputs_combined:
+            mask_2b = dout['mask']
+            mask_orig = mask_2b[:B]        # orig mask，与 aug mask 相同（domain 相同）
+            if mask_orig.sum() < 1:
+                continue
+            n_d_orig = mask_orig.sum().item()
+            result.append({
+                'domain_id':      dout['domain_id'],
+                'mask':           mask_orig,
+                'score':          dout['score'][n_d_orig:2 * n_d_orig],
+                'feat_bn':        dout['feat_bn'][n_d_orig:2 * n_d_orig],
+                'feat_before_bn': dout['feat_before_bn'][n_d_orig:2 * n_d_orig],
+            })
+        return result
+
+    def _build_orig_output(output_combined, B, domain_label_orig):
+        """从 combined output_dict 中构造仅含原始 B 个样本的 output_dict。"""
+        didn_outs = output_combined.get('didn_outputs', [])
+        # didn_outputs 的 s_gated 也是 2B，取前 B
+        didn_orig = []
+        for aux in didn_outs:
+            didn_orig.append({k: v[:B] if isinstance(v, torch.Tensor) else v
+                              for k, v in aux.items()})
+        return {
+            'score_agg':      output_combined['score_agg'][:B],
+            'feat_agg_bn':    output_combined['feat_agg_bn'][:B],
+            'feat_before_bn': output_combined['feat_before_bn'][:B],
+            'expert_outputs': _split_expert_outputs(output_combined['expert_outputs'], B),
+            'didn_outputs':   didn_orig,
+            'domain_labels':  domain_label_orig,
+        }
+
+    def _build_aug_output(output_combined, B, domain_label_orig):
+        """从 combined output_dict 中构造仅含增强 B 个样本的 output_dict。"""
+        didn_outs = output_combined.get('didn_outputs', [])
+        didn_aug = []
+        for aux in didn_outs:
+            didn_aug.append({k: v[B:] if isinstance(v, torch.Tensor) else v
+                             for k, v in aux.items()})
+        return {
+            'score_agg':      output_combined['score_agg'][B:],
+            'feat_agg_bn':    output_combined['feat_agg_bn'][B:],
+            'feat_before_bn': output_combined['feat_before_bn'][B:],
+            'expert_outputs': _split_aug_expert_outputs(output_combined['expert_outputs'], B),
+            'didn_outputs':   didn_aug,
+            'domain_labels':  domain_label_orig,
+        }
 
     return Engine(_update_v2)
 
@@ -649,11 +907,18 @@ def do_train_v2(cfg, model, center_criterion, train_loader, val_loader,
 
     v2_use_fp16 = cfg.SOLVER.FP16_ENABLED if hasattr(cfg.SOLVER, 'FP16_ENABLED') else False
     v2_freeze_iters = cfg.SOLVER.FREEZE_BACKBONE_ITERS if hasattr(cfg.SOLVER, 'FREEZE_BACKBONE_ITERS') else 500
+    v2_js_weight = getattr(cfg.SOLVER, 'JS_LOSS_WEIGHT', 0.0)
+    v2_strong_aug_prob = getattr(cfg.INPUT, 'PROB', 0.5)
+    v2_pixel_mean = tuple(cfg.INPUT.PIXEL_MEAN)
+    v2_pixel_std = tuple(cfg.INPUT.PIXEL_STD)
 
     v2_trainer = create_supervised_trainer_v2(
         model, center_criterion, optimizer, optimizer_center, loss_fn,
         cfg.SOLVER.CENTER_LOSS_WEIGHT, device=v2_device, use_fp16=v2_use_fp16,
-        freeze_backbone_iters=v2_freeze_iters)
+        freeze_backbone_iters=v2_freeze_iters, js_loss_weight=v2_js_weight,
+        strong_aug_prob=v2_strong_aug_prob,
+        pixel_mean=v2_pixel_mean,
+        pixel_std=v2_pixel_std)
 
     v2_evaluator = create_supervised_evaluator_v2(
         model,
