@@ -23,7 +23,7 @@ INPUT:
   CJ_HUE: 0.0
 
 DATASETS:
-  NAMES: ('msmt17_cuhksysu_cuhk03_market1501')
+  NAMES: ('msmt17_market1501_cuhksysu_cuhk03')
   NUM_DOMAINS: 3
 
 DATALOADER:
