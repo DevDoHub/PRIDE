@@ -37,6 +37,6 @@ command = [
     "MODEL.PRETRAIN_CHOICE", "imagenet",
     "MODEL.PRETRAIN_PATH", "/root/reid-strong-baseline/resnet50-19c8e357.pth",
     "DATASETS.NAMES", "('msmt17_cuhksysu_cuhk03_market1501')",
-    "OUTPUT_DIR", f"./logs/v2_didn-{current_time}/",
+    "OUTPUT_DIR", f"./logs/v2_didn-adv03-{current_time}/",
 ]
 subprocess.run(command)
