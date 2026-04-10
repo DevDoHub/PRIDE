@@ -97,12 +97,11 @@ class DIDN(nn.Module):
             nn.Sigmoid()
         )
 
-        # 域分类器: x_out → GAP(mean+var) → GRL → domain_logits
+        # 域分类器: x_out → GAP → GRL → domain_logits
         # GRL反转梯度 → 推动输出特征不含域信息, 门控自由学习恢复身份统计量
-        # 使用均值+方差拼接作为输入, 提供更丰富的域判别信息
         self.grl = GradientReversal(alpha=1.0)
         self.domain_clf = nn.Sequential(
-            nn.Linear(2 * num_features, gate_hidden),  # 输入: mean(C) + var(C) = 2C
+            nn.Linear(num_features, gate_hidden),
             nn.ReLU(inplace=True),
             nn.Linear(gate_hidden, num_domains),
         )
@@ -154,10 +153,7 @@ class DIDN(nn.Module):
 
         # 训练时: 对输出特征做对抗域分类 (在FP32下计算, 避免FP16溢出)
         if self.training:
-            # 使用均值+方差拼接, 提供更丰富的统计信息给域分类器
-            x_mean = x_out.mean(dim=[2, 3])                 # (B, C)
-            x_var = x_out.var(dim=[2, 3])                   # (B, C)
-            x_pooled = torch.cat([x_mean, x_var], dim=1)    # (B, 2C)
+            x_pooled = x_out.mean(dim=[2, 3])               # (B, C) 全局平均池化
             domain_logits = self.domain_clf(self.grl(x_pooled))  # (B, num_domains)
             self._aux = {
                 'domain_logits': domain_logits,              # GRL+CE 域分类

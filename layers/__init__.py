@@ -658,31 +658,44 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
                       loss_center + 
                       expert_loss_weight * (loss_cls_expert + loss_triplet_expert))
 
-        # ====== DIDN Adversarial Domain Classification Loss (GRL+CE) ======
-        # 每个DIDN模块对输出特征x_out做GAP → GRL → 域分类, 推动输出去域化
-        # L_adv = Σ_layers CE(domain_logits, domain_labels) / num_layers
-        didn_outputs = output_dict.get('didn_outputs', [])
+        # ====== Global Feature Domain Adversarial Loss (方案2: 比DIDN统计量更有效) ======
+        # 在全局特征f_inv上做域分类, 而不是DIDN内部的统计量
+        # f_inv是2048维特征, 包含足够的域信息让分类器学习
         domain_labels = output_dict.get('domain_labels', None)
-        loss_adv = torch.tensor(0.0, device=score_agg.device)
-        if didn_outputs and domain_labels is not None:
-            for aux in didn_outputs:
-                domain_logits = aux['domain_logits'].float()  # (B, num_domains)
-                loss_adv = loss_adv + F.cross_entropy(domain_logits, domain_labels)
-            loss_adv = loss_adv / len(didn_outputs)
-            total_loss = total_loss + didn_adv_weight * loss_adv
+        global_domain_logits = output_dict.get('global_domain_logits', None)
+        loss_global_adv = torch.tensor(0.0, device=score_agg.device)
+        
+        if global_domain_logits is not None and domain_labels is not None:
+            loss_global_adv = F.cross_entropy(global_domain_logits.float(), domain_labels)
+            total_loss = total_loss + didn_adv_weight * loss_global_adv
+
+        # ====== DIDN Adversarial Domain Classification Loss (可选, 默认关闭) ======
+        # 保留DIDN内部ADV但不使用, 仅用于对比实验
+        didn_outputs = output_dict.get('didn_outputs', [])
+        loss_didn_adv = torch.tensor(0.0, device=score_agg.device)
+        # 注释掉: DIDN内部ADV效果不好, 用全局ADV代替
+        # if didn_outputs and domain_labels is not None:
+        #     for aux in didn_outputs:
+        #         domain_logits = aux['domain_logits'].float()
+        #         loss_didn_adv = loss_didn_adv + F.cross_entropy(domain_logits, domain_labels)
+        #     loss_didn_adv = loss_didn_adv / len(didn_outputs)
+        #     total_loss = total_loss + didn_adv_weight * loss_didn_adv
 
         # Debug logging
-        counter = getattr(loss_func, '_counter', 0) + 1
+        counter = getattr(loss_func, '_counter', 1) + 1
         loss_func._counter = counter
         if counter % 100 == 0:
             logger.info(f"\n[V2_DCH Loss] iter={counter}:")
             logger.info(f"  cls_agg={loss_cls_agg.item():.4f}, trip_agg={loss_triplet_agg.item():.4f}")
             logger.info(f"  center={loss_center.item():.4f}")
             logger.info(f"  cls_expert={loss_cls_expert.item():.4f}, trip_expert={loss_triplet_expert.item():.4f}")
+            if global_domain_logits is not None:
+                grl_alpha = output_dict.get('grl_alpha', 1.0)
+                logger.info(f"  global_adv={loss_global_adv.item():.4f} (w={didn_adv_weight}, alpha={grl_alpha:.4f})")
             if didn_outputs:
                 gate_mean = sum(a['gate'].mean().item() for a in didn_outputs) / len(didn_outputs)
                 gate_std = sum(a['gate'].std().item() for a in didn_outputs) / len(didn_outputs)
-                logger.info(f"  adv={loss_adv.item():.4f} (w={didn_adv_weight}, g_mean={gate_mean:.4f}, g_std={gate_std:.4f})")
+                logger.info(f"  didn_gate: g_mean={gate_mean:.4f}, g_std={gate_std:.4f}")
             logger.info(f"  total={total_loss.item():.4f} (expert_weight={expert_loss_weight})\n")
 
         return total_loss

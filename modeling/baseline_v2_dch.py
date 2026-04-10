@@ -49,7 +49,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import random
 
-from .didn import DIDN, BottleneckDIDN, dann_alpha_schedule
+from .didn import DIDN, BottleneckDIDN, dann_alpha_schedule, GradientReversal
 
 
 def weights_init_kaiming(m):
@@ -344,11 +344,24 @@ class BaselineV2_DCH(nn.Module):
             clf.apply(weights_init_classifier)
             self.expert_classifiers.append(clf)
 
+        # 全局特征域对抗分类器 (方案2: 比DIDN内部统计量更有效)
+        # 原理: f_inv是2048维全局特征，包含足够的域信息
+        # GRL反转梯度 → 推动backbone产生域无关特征
+        self.global_grl = GradientReversal(alpha=1.0)
+        self.global_domain_clf = nn.Sequential(
+            nn.Linear(self.in_planes, 512),
+            nn.ReLU(inplace=True),
+            nn.Dropout(0.5),
+            nn.Linear(512, num_domains),
+        )
+        self.global_domain_clf.apply(weights_init_classifier)
+        self._grl_alpha = 1.0
+
         # 兼容旧参数
         if use_in_layer4 and in_layer4_mode == 'none':
             in_layer4_mode = 'post'
         mode_tag = {'none': '', 'post': '+BN_IN_layer4', 'replace': '+IN_layer4', 'didn': '+DIDN_layer4'}[in_layer4_mode]
-        print(f'[DCH{mode_tag}] 1 backbone + {num_domains} domain heads, params ~{self._count_params()/1e6:.1f}M')
+        print(f'[DCH{mode_tag}+GlobalADV] 1 backbone + {num_domains} domain heads, params ~{self._count_params()/1e6:.1f}M')
 
     def _count_params(self):
         """计算总参数数"""
@@ -362,6 +375,12 @@ class BaselineV2_DCH(nn.Module):
         """
         progress = min(current_iter / max(total_iters, 1), 1.0)
         alpha = dann_alpha_schedule(progress)
+        
+        # 更新全局GRL alpha
+        self.global_grl.alpha = alpha
+        self._grl_alpha = alpha
+        
+        # 更新DIDN内部GRL alpha (如果使用DIDN模式)
         for module in self.modules():
             if isinstance(module, DIDN):
                 module.set_grl_alpha(alpha)
@@ -411,6 +430,10 @@ class BaselineV2_DCH(nn.Module):
                         'feat_before_bn': f_inv_d,
                     })
 
+            # 全局特征域对抗 (方案2: 比DIDN统计量更有效)
+            # f_inv包含丰富的域信息，GRL推动backbone产生域无关特征
+            global_domain_logits = self.global_domain_clf(self.global_grl(f_inv))
+
             return {
                 'score_agg': score_agg,
                 'feat_agg_bn': f_agg_bn,
@@ -418,6 +441,8 @@ class BaselineV2_DCH(nn.Module):
                 'expert_outputs': expert_outputs,
                 'didn_outputs': didn_outputs,    # DIDN对抗域预测 (空列表当非 DIDN 模式)
                 'domain_labels': domain_labels,  # 透传域标签给损失函数
+                'global_domain_logits': global_domain_logits,  # 全局特征域分类
+                'grl_alpha': self._grl_alpha,    # 当前GRL alpha
             }
         else:
             # 推理: 仅使用 agg (完全标准 ResNet-50 + BNNeck)

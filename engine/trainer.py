@@ -850,22 +850,25 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
             'expert_outputs': _split_expert_outputs(output_combined['expert_outputs'], B),
             'didn_outputs':   didn_orig,
             'domain_labels':  domain_label_orig,
+            'global_domain_logits': output_combined['global_domain_logits'][:B],
+            'grl_alpha': output_combined['grl_alpha'],
+
+
         }
 
     def _build_aug_output(output_combined, B, domain_label_orig):
-        """从 combined output_dict 中构造仅含增强 B 个样本的 output_dict。"""
-        didn_outs = output_combined.get('didn_outputs', [])
-        didn_aug = []
-        for aux in didn_outs:
-            didn_aug.append({k: v[B:] if isinstance(v, torch.Tensor) else v
-                             for k, v in aux.items()})
+        """从 combined output_dict 中构造仅含增强 B 个样本的 output_dict。
+        
+        增强图只加 CE + Triplet 监督，不加对抗损失（global_domain_logits=None）。
+        """
         return {
             'score_agg':      output_combined['score_agg'][B:],
             'feat_agg_bn':    output_combined['feat_agg_bn'][B:],
             'feat_before_bn': output_combined['feat_before_bn'][B:],
             'expert_outputs': _split_aug_expert_outputs(output_combined['expert_outputs'], B),
-            'didn_outputs':   didn_aug,
+            'didn_outputs':   [],
             'domain_labels':  domain_label_orig,
+            'global_domain_logits': None,
         }
 
     return Engine(_update_v2)
