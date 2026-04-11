@@ -82,3 +82,6 @@ TEST:
   WEIGHT: "path"
   NECK_FEAT: 'before'
   FEAT_NORM: 'yes'
+
+SEED: 53473663
+CUDNN_BENCHMARK: True
