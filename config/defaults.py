@@ -233,7 +233,7 @@ _C.OUTPUT_DIR = ""
 # If None, will generate a random seed based on time and process ID (like META)
 # If set to a fixed number (e.g., 1234), training will be fully reproducible
 # Note: Setting a fixed seed may slightly reduce training speed
-_C.SEED = 53473663
+_C.SEED = 3816267
 
 # Benchmark different cudnn algorithms (like META)
 # If True: faster training but non-deterministic
