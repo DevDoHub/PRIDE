@@ -83,5 +83,3 @@ TEST:
   FEAT_NORM: 'yes'
 
 OUTPUT_DIR: "/root/reid-strong-baseline/logs/multi_domain_dg"
-
-SEED: null

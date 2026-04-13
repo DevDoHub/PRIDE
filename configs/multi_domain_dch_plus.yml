@@ -91,6 +91,3 @@ TEST:
   FEAT_NORM: 'yes'
 
 OUTPUT_DIR: "/root/reid-strong-baseline/logs/v2_dch_plus"
-
-SEED: null
-CUDNN_BENCHMARK: True

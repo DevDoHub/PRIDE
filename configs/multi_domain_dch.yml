@@ -80,6 +80,3 @@ TEST:
   FEAT_NORM: 'yes'
 
 OUTPUT_DIR: "/root/reid-strong-baseline/logs/multi_domain_dch"
-
-SEED: null
-CUDNN_BENCHMARK: True
