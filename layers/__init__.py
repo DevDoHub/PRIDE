@@ -664,12 +664,12 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
         didn_outputs = output_dict.get('didn_outputs', [])
         domain_labels = output_dict.get('domain_labels', None)
         loss_adv = torch.tensor(0.0, device=score_agg.device)
-        if didn_outputs and domain_labels is not None:
-            for aux in didn_outputs:
-                domain_logits = aux['domain_logits'].float()  # (B, num_domains)
-                loss_adv = loss_adv + F.cross_entropy(domain_logits, domain_labels)
-            loss_adv = loss_adv / len(didn_outputs)
-            total_loss = total_loss + didn_adv_weight * loss_adv
+        # if didn_outputs and domain_labels is not None:
+        #     for aux in didn_outputs:
+        #         domain_logits = aux['domain_logits'].float()  # (B, num_domains)
+        #         loss_adv = loss_adv + F.cross_entropy(domain_logits, domain_labels)
+        #     loss_adv = loss_adv / len(didn_outputs)
+        total_loss = total_loss + didn_adv_weight * loss_adv
 
         # Debug logging
         counter = getattr(loss_func, '_counter', 0) + 1
