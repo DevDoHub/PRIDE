@@ -153,10 +153,11 @@ class DIDN(nn.Module):
         x_out = x_normed * scale + shift  # 恢复统计量了 但是统计量是经过学习的
 
         # 训练时: 对输出特征做对抗域分类 (在FP32下计算, 避免FP16溢出)
+        x_mean = x_out.mean(dim=[2, 3])                     # (B, C)
+        x_var  = x_out.var(dim=[2, 3])                      # (B, C)
+
         if self.training:
             # 使用均值+方差拼接, 提供更丰富的统计信息给域分类器
-            x_mean = x_out.mean(dim=[2, 3])                 # (B, C)
-            x_var = x_out.var(dim=[2, 3])                   # (B, C)
             x_pooled = torch.cat([x_mean, x_var], dim=1)    # (B, 2C)
             domain_logits = self.domain_clf(self.grl(x_pooled))  # (B, num_domains)
             self._aux = {
@@ -165,6 +166,21 @@ class DIDN(nn.Module):
             }
         else:
             self._aux = None
+
+        # 可视化缓存: 训练/推理均保留 (供 visualize_didn.py 使用)
+        self._vis = {
+            'mu':         mu.detach(),           # (B, C) 输入均值
+            'sigma':      sigma.detach(),        # (B, C) 输入标准差
+            'g_mu':       g_mu.detach(),         # (B, C) 均值门控
+            'g_sigma':    g_sigma.detach(),      # (B, C) 方差门控
+            'scale':      scale.detach(),        # (B, C, 1, 1) 最终 scale
+            'shift':      shift.detach(),        # (B, C, 1, 1) 最终 shift
+            'x_in':       x.detach(),            # (B, C, H, W) DIDN输入
+            'x_normed':   x_normed.detach(),     # (B, C, H, W) IN后
+            'x_out':      x_out.detach(),        # (B, C, H, W) DIDN输出
+            'x_mean_out': x_mean.detach(),       # (B, C) 输出均值
+            'x_var_out':  x_var.detach(),        # (B, C) 输出方差
+        }
 
         # 恢复原始精度
         x_out = x_out.to(input_dtype)
