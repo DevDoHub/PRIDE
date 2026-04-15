@@ -3,6 +3,14 @@ data/market1501
 data/cuhk03
 data/msmt17
 data/cuhk-sysu
+data/i-LIDS_Pedestrian
+data/cuhk02
+data/i-LIDS-VID
+data/prid_2011
+data/VIPeR
+data/underground_reid
+
+
 
 data/dukemtmc-reid
 
