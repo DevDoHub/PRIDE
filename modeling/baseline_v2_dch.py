@@ -428,11 +428,16 @@ class BaselineV2_DCH(nn.Module):
 
     def load_param(self, trained_path):
         """加载训练好的模型"""
+        import torch.nn as nn
         checkpoint = torch.load(trained_path, map_location='cpu')
-        if isinstance(checkpoint, dict) and 'state_dict' in checkpoint:
+        if isinstance(checkpoint, nn.Module):
+            param_dict = checkpoint.state_dict()
+        elif isinstance(checkpoint, dict) and 'state_dict' in checkpoint:
             param_dict = checkpoint['state_dict']
-        else:
+        elif isinstance(checkpoint, dict):
             param_dict = checkpoint
+        else:
+            param_dict = checkpoint.state_dict()
 
         new_param = {}
         for k, v in param_dict.items():

@@ -17,6 +17,8 @@ from .veri import VeRi
 from .msmt17_cuhk03_market1501 import MSMT17CUHK03Market1501
 from .msmt17_cuhksysu_cuhk03_market1501 import MSMT17_CUHKSYSU_CUHK03_Market1501
 from .dataset_loader import ImageDataset
+from .prid2011 import PRID2011
+from .viper import VIPeR
 
 __factory = {
     'market1501': Market1501,
@@ -30,6 +32,8 @@ __factory = {
     'msmt17_cuhk03_market1501': MSMT17CUHK03Market1501,
     'msmt17_cuhksysu_cuhk03_market1501': MSMT17_CUHKSYSU_CUHK03_Market1501,
     'msmt17_cuhksysu_cuhk03_market1501_full': MSMT17_CUHKSYSU_CUHK03_All_Market1501,
+    'prid2011': PRID2011,
+    'viper': VIPeR,
 }
 
 

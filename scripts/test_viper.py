@@ -6,7 +6,7 @@ query=316, gallery=316
 
 用法:
   python3 scripts/test_viper.py \
-      --model_path logs/v2_didn-all-20260414-1857/resnet50_model_90.pth \
+      --model_path logs/v2_didn-all-20260414-1857/resnet50_model_110.pth \
       --seed 0
 """
 

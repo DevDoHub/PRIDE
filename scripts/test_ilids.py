@@ -7,8 +7,8 @@ query=60, gallery=60
 
 用法:
   python3 scripts/test_ilids.py \
-      --model_path logs/v2_didn-all-20260414-1857/resnet50_model_90.pth \
-      --seed 0
+      --model_path logs/v2_didn-all-20260414-1857/resnet50_model_110.pth \
+      --seed 42
 """
 
 import argparse, os, sys, glob

@@ -222,6 +222,8 @@ _C.TEST.WEIGHT = ""
 _C.TEST.NECK_FEAT = 'after'
 # Whether feature is nomalized before test, if yes, it is equivalent to cosine distance
 _C.TEST.FEAT_NORM = 'yes'
+# Split index for datasets with multi-trial protocols (e.g. PRID2011 10-trial)
+_C.TEST.SPLIT_ID = 0
 
 # ---------------------------------------------------------------------------- #
 # Misc options
