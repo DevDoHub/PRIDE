@@ -426,6 +426,26 @@ class BaselineV2_DCH(nn.Module):
                 return f_inv
             return f_agg_bn
 
+    def save_original_bn_stats(self):
+        """保存所有 BN 层的 running stats，供 test-time 校准前备份"""
+        self._bn_stats_cache = {}
+        for name, m in self.named_modules():
+            if isinstance(m, (nn.BatchNorm1d, nn.BatchNorm2d)):
+                self._bn_stats_cache[name] = (
+                    m.running_mean.clone(),
+                    m.running_var.clone(),
+                )
+
+    def restore_original_bn_stats(self):
+        """恢复所有 BN 层到校准前的 running stats"""
+        if not hasattr(self, '_bn_stats_cache'):
+            return
+        for name, m in self.named_modules():
+            if isinstance(m, (nn.BatchNorm1d, nn.BatchNorm2d)) and name in self._bn_stats_cache:
+                m.running_mean.copy_(self._bn_stats_cache[name][0])
+                m.running_var.copy_(self._bn_stats_cache[name][1])
+        self._bn_stats_cache = {}
+
     def load_param(self, trained_path):
         """加载训练好的模型"""
         import torch.nn as nn

@@ -225,6 +225,18 @@ _C.TEST.FEAT_NORM = 'yes'
 # Split index for datasets with multi-trial protocols (e.g. PRID2011 10-trial)
 _C.TEST.SPLIT_ID = 0
 
+# TT-AFC: Test-Time Adaptive Feature Calibration
+# Whether to enable gallery-aware BN calibration (Phase 1)
+_C.TEST.TT_AFC_BN_CALIBRATION = False
+# Interpolation coefficient beta: (1-beta)*train_stats + beta*gallery_stats
+_C.TEST.TT_AFC_BETA = 0.3
+# Whether to enable Domain-Aware Query Expansion (Phase 3)
+_C.TEST.TT_AFC_NEIGHBOR_REFINE = False
+# Top-K neighbors for query expansion
+_C.TEST.TT_AFC_TOP_K = 10
+# Query expansion alpha coefficient
+_C.TEST.TT_AFC_QE_ALPHA = 0.3
+
 # ---------------------------------------------------------------------------- #
 # Misc options
 # ---------------------------------------------------------------------------- #
