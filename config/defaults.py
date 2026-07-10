@@ -159,6 +159,8 @@ _C.SOLVER.CROSS_DOMAIN_WEIGHT = 0.5
 _C.SOLVER.DIDN_ADV_WEIGHT = 1.0
 # DIDN: gate_net/domain_clf learning rate multiplier (relative to BASE_LR)
 _C.SOLVER.DIDN_LR_FACTOR = 10.0
+# layer4 conv 权重 LR 倍率 (< 1 可防止漂移, 如 0.02 → conv lr = BASE_LR * 0.02)
+_C.SOLVER.CONV_LR_FACTOR = 1.0
 
 
 

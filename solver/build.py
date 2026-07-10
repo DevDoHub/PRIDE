@@ -44,52 +44,57 @@ def make_optimizer_with_center(cfg, model, center_criterion):
     weight_decay = cfg.SOLVER.WEIGHT_DECAY
     weight_decay_bias = cfg.SOLVER.WEIGHT_DECAY_BIAS
     bias_lr_factor = cfg.SOLVER.BIAS_LR_FACTOR
-    # 添加HEADS_LR_FACTOR支持，默认为1.0
     heads_lr_factor = getattr(cfg.SOLVER, 'HEADS_LR_FACTOR', 1.0)
-    # DIDN gate_net + domain_clf 独立学习率倍率
+    # DIDN gate_net/domain_clf/eta_gate 独立学习率倍率 (从随机初始化, 需要大lr)
     didn_lr_factor = getattr(cfg.SOLVER, 'DIDN_LR_FACTOR', 10.0)
-    
+    # layer4 conv 权重独立学习率倍率 (已预训练, 需要极小lr避免漂移)
+    conv_lr_factor = getattr(cfg.SOLVER, 'CONV_LR_FACTOR', 1.0)
+
     # 分组参数
     params = []
     didn_param_count = 0
-    
+    conv_param_count = 0
+
     for key, value in model.named_parameters():
         if not value.requires_grad:
             continue
-        
+
         lr = base_lr
         wd = weight_decay
-        
-        # ⭐ 关键：classifier/head 使用不同学习率
-        # 与META原始代码一致：classifier 可能需要更大/更小的学习率
+
         if "classifier" in key or "bottleneck" in key:
             lr = base_lr * heads_lr_factor
-        
-        # ⭐ 关键：affine网络（EMD权重预测）使用不同学习率
-        # 这些网络负责动态权重预测，可能需要更稳定的训练
+
         if "affine" in key:
             lr = base_lr * heads_lr_factor
-        
-        # ⭐ DIDN gate_net/domain_clf: 独立学习率 (默认10x)
-        # 这些小网络处于BN替换位置，主任务梯度弱，需要更大lr
-        if "gate_net" in key or "domain_clf" in key:
+
+        # ⭐ DIDN gate_net/domain_clf/eta_gate: 高lr (从随机初始化)
+        if any(kw in key for kw in ('gate_net', 'domain_clf', 'eta_gate')):
             lr = base_lr * didn_lr_factor
             didn_param_count += 1
-        
-        # bias 使用不同的 weight decay
+        # ⭐ layer4 conv 权重: 低lr (已预训练好, 只需微调)
+        # 匹配: backbone.layer4.X.convY.weight 和 backbone.layer4.X.downsample.0.weight
+        elif ('backbone.layer4' in key and
+              ('conv' in key or '.downsample.0.' in key) and
+              '.weight' in key):
+            lr = base_lr * conv_lr_factor
+            conv_param_count += 1
+
         if "bias" in key:
             lr = lr * bias_lr_factor
             wd = weight_decay_bias
-        
+
         params += [{
-            "name": key,  # 添加name便于调试
-            "params": [value], 
-            "lr": lr, 
+            "name": key,
+            "params": [value],
+            "lr": lr,
             "weight_decay": wd
         }]
-    
+
     if didn_param_count > 0:
         print(f"✅ DIDN params with {didn_lr_factor}x lr: {didn_param_count} param groups")
+    if conv_param_count > 0:
+        print(f"✅ Conv params with {conv_lr_factor}x lr ({base_lr * conv_lr_factor:.2e}): {conv_param_count} param groups")
     
     # 创建优化器
     if cfg.SOLVER.OPTIMIZER_NAME == 'SGD':

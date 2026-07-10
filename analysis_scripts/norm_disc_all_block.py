@@ -481,7 +481,7 @@ def main():
     parser.add_argument('--weight-path', type=str, default=WEIGHT_PATH)
     parser.add_argument('--out-dir',     type=str, default=OUT_DIR)
     args = parser.parse_args()
-    weight_path = args.weight_path
+    weight_path = args.weight_pathza
     out_dir     = args.out_dir
 
     os.makedirs(out_dir, exist_ok=True)

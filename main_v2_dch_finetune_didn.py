@@ -94,27 +94,27 @@ def load_dch_weights_into_didn_model(model, ckpt_path):
 
 
 def freeze_except_layer4(model):
-    """只训练 DIDN 新增参数，冻结所有 conv/BNNeck 权重：
-      - backbone.layer4.*.norm*.gate_net.*    : DIDN 门控网络 (随机初始化的新增参数)
-      - backbone.layer4.*.norm*.domain_clf.*  : DIDN 域分类器 (随机初始化的新增参数)
-
-    Conv 权重 (layer4.X.conv*/downsample) 保持 DCH 预训练值不变，
-    避免破坏已收敛的 120 epoch 特征表示。
-    BNNeck 也保持冻结，让 DIDN 先学会域解耦再考虑联合微调。
+    """差分学习率策略:
+      - backbone.layer4.* : 全部可训练
+          → conv 权重: 低 LR (CONV_LR_FACTOR, 防止漂移)
+          → DIDN gate_net/domain_clf/eta_gate: 高 LR (DIDN_LR_FACTOR, 从随机初始化)
+          → DIDN affine weight/bias: base LR
+      - bottleneck_agg / expert_bnnecks : 可训练 (base LR)
+      - 其余 layer1-3 等 : 冻结
+    实际 LR 由 make_optimizer_with_center 的 CONV_LR_FACTOR 控制。
     """
-    DIDN_KEYWORDS = ('gate_net', 'domain_clf', 'eta_gate',
-                      'bottleneck_agg', 'expert_bnnecks')
+    TRAINABLE_PREFIXES = ('backbone.layer4', 'bottleneck_agg', 'expert_bnnecks')
 
     for name, param in model.named_parameters():
-        if any(kw in name for kw in DIDN_KEYWORDS):
+        if any(name.startswith(p) for p in TRAINABLE_PREFIXES):
             param.requires_grad = True
         else:
             param.requires_grad = False
 
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total     = sum(p.numel() for p in model.parameters())
-    print(f"  🔒 冻结完毕: {trainable/1e6:.2f}M 可训练 / {total/1e6:.2f}M 总计")
-    print(f"     可训练范围: DIDN.gate_net + DIDN.domain_clf + eta_gate + bottleneck_agg + expert_bnnecks")
+    print(f"  🔓 差分LR开放: {trainable/1e6:.2f}M 可训练 / {total/1e6:.2f}M 总计")
+    print(f"     conv: CONV_LR_FACTOR×base_lr | gate/clf/eta: DIDN_LR_FACTOR×base_lr")
 
 
 # ============================================================
