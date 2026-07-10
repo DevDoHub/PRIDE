@@ -9,7 +9,7 @@
 
 权重加载策略:
   conv 权重 (layer4.X.conv1/2/3): shape 匹配 → 直接复制  ✓
-  DIDN.weight / DIDN.bias:        与 BN.weight/bias shape 一致 → 直接复制 (继承预训练 affine) ✓
+  DIDN.weight / DIDN.bias:        跳过预训练 BN，独立正态初始化并参与训练
   DIDN.gate_net / domain_clf:     checkpoint 中无对应键 → 保持随机初始化 (新增参数)
   BN.running_mean / running_var:  DIDN 无此成员 → 跳过
 
@@ -31,6 +31,7 @@ from config import cfg
 from data import make_data_loader
 from engine.trainer import do_train_v2
 from modeling import build_model
+from modeling.didn import DIDN
 from layers import make_loss_with_center_v2_dch
 from solver import make_optimizer_with_center, WarmupCosineAnnealingLR
 from utils.logger import setup_logger
@@ -54,7 +55,8 @@ OUTPUT_DIR = f"./logs/v2_dch_finetune_didn-{current_time}/"
 def load_dch_weights_into_didn_model(model, ckpt_path):
     """将预训练 DCH (BN) 权重部分加载到 DIDN 模型中 (按 shape 匹配复制)
 
-    - conv 权重 / DIDN.weight / DIDN.bias: shape 相同 → 复制
+    - conv 等非 DIDN 参数: shape 相同 → 复制
+    - DIDN.weight / DIDN.bias: 跳过预训练 BN，加载后独立正态初始化
     - DIDN 独有参数 (gate_net, domain_clf): checkpoint 中不存在 → 跳过 (保持初始化)
     - BN running_mean / running_var: DIDN 中无此键 → 跳过
     - classifier 权重: 由于 num_classes 可能变化, 也允许跳过
@@ -76,9 +78,18 @@ def load_dch_weights_into_didn_model(model, ckpt_path):
                   for k, v in param_dict.items()}
 
     own_state = model.state_dict()
-    loaded, skipped_shape, skipped_missing = 0, 0, 0
+    didn_affine_keys = {
+        f'{name + "." if name else ""}{param_name}'
+        for name, module in model.named_modules()
+        if isinstance(module, DIDN)
+        for param_name in ('weight', 'bias')
+    }
+    loaded, skipped_shape, skipped_missing, skipped_didn_affine = 0, 0, 0, 0
 
     for k, v in clean_dict.items():
+        if k in didn_affine_keys:
+            skipped_didn_affine += 1
+            continue
         if k not in own_state:
             skipped_missing += 1
             continue
@@ -88,7 +99,14 @@ def load_dch_weights_into_didn_model(model, ckpt_path):
         own_state[k].copy_(v)
         loaded += 1
 
+    # 构建阶段可能已经加载 ImageNet BN affine；再次重置以确保完全不继承。
+    with torch.no_grad():
+        for module in model.modules():
+            if isinstance(module, DIDN):
+                module.reset_affine_parameters(std=0.02)
+
     print(f"  ✅ 已复制: {loaded} 项")
+    print(f"  ⏭  跳过预训练 DIDN affine: {skipped_didn_affine} 项")
     print(f"  ⏭  跳过(shape不匹配): {skipped_shape} 项")
     print(f"  ⏭  跳过(键不存在于新模型): {skipped_missing} 项  ← DIDN gate_net/domain_clf 在此")
 
@@ -104,9 +122,15 @@ def freeze_except_layer4(model):
     """
     DIDN_KEYWORDS = ('gate_net', 'domain_clf', 'eta_gate',
                       'bottleneck_agg', 'expert_bnnecks')
+    didn_affine_param_ids = {
+        id(param)
+        for module in model.modules()
+        if isinstance(module, DIDN)
+        for param in (module.weight, module.bias)
+    }
 
     for name, param in model.named_parameters():
-        if any(kw in name for kw in DIDN_KEYWORDS):
+        if id(param) in didn_affine_param_ids or any(kw in name for kw in DIDN_KEYWORDS):
             param.requires_grad = True
         else:
             param.requires_grad = False

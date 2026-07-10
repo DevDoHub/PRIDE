@@ -9,7 +9,9 @@ DIDN通过输入依赖的门控选择性地恢复身份相关统计量,并用对
 公式:
   x_normed = IN(x) = (x - mu) / sigma
   g = gate_net([mu, sigma]) ∈ [0,1]^{2C}     # 输入依赖的门控
-  x_out = x_normed * (gamma + g_sigma * sigma) + (beta + g_mu * mu)
+  x_rec = x_normed * (gamma + g_sigma * sigma) + (beta + g_mu * mu)
+  a_eta = sigmoid(w_eta * x_rec + alpha * eta2_id - beta_eta * eta2_dom)
+  x_out = x_rec * a_eta
 
 特例:
   g → 0: 退化为IN (仅保留可学习affine)
@@ -85,7 +87,8 @@ class DIDN(nn.Module):
         gate_hidden: 门控网络的隐藏层维度
         eps: 数值稳定性
     """
-    def __init__(self, num_features, num_domains=3, gate_hidden=128, eps=1e-5):
+    def __init__(self, num_features, num_domains=3, gate_hidden=128, eps=1e-5,
+                 eta2_dom=None, eta2_id=None):
         super().__init__()
         self.num_features = num_features
         self.eps = eps
@@ -109,15 +112,29 @@ class DIDN(nn.Module):
             nn.Linear(gate_hidden, num_domains),
         )
 
-        # 可学习affine (命名为weight/bias以兼容ImageNet预训练BN权重加载)
-        self.weight = nn.Parameter(torch.ones(num_features))
-        self.bias = nn.Parameter(torch.zeros(num_features))
+        # 可学习 affine；独立正态初始化，不继承预训练 BN affine。
+        self.weight = nn.Parameter(torch.empty(num_features))
+        self.bias = nn.Parameter(torch.empty(num_features))
+        self.reset_affine_parameters()
+
+        # 可选 η² 逐点激活。当前离线统计是每个 block 的 2048 维输出通道，
+        # 由 BottleneckDIDN 注入到通道数匹配的 bn3。
+        self.eta_gate = None
+        if eta2_dom is not None and eta2_id is not None:
+            self.eta_gate = EtaGuidedSpatialGate(
+                num_features, eta2_dom=eta2_dom, eta2_id=eta2_id
+            )
 
         # 初始化gate: sigmoid(-0.5)≈0.38, 偏向IN但保留足够梯度
         nn.init.constant_(self.gate_net[2].bias, -0.5)
 
         # 训练时的辅助输出存储
         self._aux = None
+
+    def reset_affine_parameters(self, std=0.02):
+        """独立初始化 affine，不继承预训练 BN 参数。"""
+        nn.init.normal_(self.weight, mean=1.0, std=std)
+        nn.init.normal_(self.bias, mean=0.0, std=std)
 
     def set_grl_alpha(self, alpha):
         """设置GRL的梯度反转强度"""
@@ -152,7 +169,11 @@ class DIDN(nn.Module):
         scale = scale.clamp(-50, 50)
         shift = shift.clamp(-50, 50)
 
-        x_out = x_normed * scale + shift  # 恢复统计量了 但是统计量是经过学习的
+        x_rec = x_normed * scale + shift  # DIDN 选择性恢复统计量
+
+        # η² 与 DIDN 深度融合：对恢复后的特征图做逐通道、逐像素激活。
+        # 域分类器和下游网络都使用门控后的最终 x_out。
+        x_out = self.eta_gate(x_rec) if self.eta_gate is not None else x_rec
 
         # 训练时: 对输出特征做对抗域分类 (在FP32下计算, 避免FP16溢出)
         if self.training:
@@ -176,7 +197,7 @@ class DIDN(nn.Module):
 
 class EtaGuidedSpatialGate(nn.Module):
     """
-    η²驱动空间门控: 对 BottleneckDIDN 输出的特征图做 per-pixel per-channel 调制。
+    η²驱动空间门控: 对 DIDN 恢复后的特征图做 per-pixel per-channel 调制。
 
     每个空间位置 (h,w) 独立计算 per-channel 激活权重:
         gate(b,c,h,w) = sigmoid(w_c * x(b,c,h,w) + b_c)
@@ -261,13 +282,12 @@ class BottleneckDIDN(nn.Module):
         self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride, padding=1, bias=False)
         self.bn2 = DIDN(planes, num_domains=num_domains, gate_hidden=gate_hidden)
         self.conv3 = nn.Conv2d(planes, planes * 4, kernel_size=1, bias=False)
-        self.bn3 = DIDN(planes * 4, num_domains=num_domains, gate_hidden=gate_hidden)
+        self.bn3 = DIDN(
+            planes * 4, num_domains=num_domains, gate_hidden=gate_hidden,
+            eta2_dom=eta2_dom, eta2_id=eta2_id
+        )
         self.relu = nn.ReLU(inplace=True)
         self.downsample = downsample
-        # η² 驱动空间门: block 输出级 (C = planes*4 = 2048 for layer4)
-        self.eta_gate = EtaGuidedSpatialGate(
-            planes * 4, eta2_dom=eta2_dom, eta2_id=eta2_id
-        )
 
     def forward(self, x):
         residual = x
@@ -278,5 +298,4 @@ class BottleneckDIDN(nn.Module):
             residual = self.downsample(x)
         out += residual
         out = self.relu(out)
-        out = self.eta_gate(out)   # per-pixel per-channel η² 驱动调制
         return out
