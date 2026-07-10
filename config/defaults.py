@@ -57,6 +57,7 @@ _C.MODEL.USE_IN_LAYER4 = False
 _C.MODEL.IN_LAYER4_MODE = 'none'
 # DIDN: gate network hidden dimension
 _C.MODEL.DIDN_GATE_HIDDEN = 128
+_C.MODEL.ETA2_STATS_DIR = ''   # η² 先验统计量目录, 空字符串=不启用
 
 
 # -----------------------------------------------------------------------------

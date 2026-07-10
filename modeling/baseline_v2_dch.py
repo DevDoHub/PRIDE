@@ -180,7 +180,7 @@ class ResNet(nn.Module):
       - 'didn': DIDN替换BN (Domain-Identity Disentangled Normalization)
     """
     def __init__(self, last_stride=1, layers=(3, 4, 6, 3), use_in_layer4=False, in_layer4_mode='none',
-                 num_domains=3, gate_hidden=128):
+                 num_domains=3, gate_hidden=128, eta2_stats_dir=None):
         super().__init__()
         self.inplanes = 64
 
@@ -200,8 +200,14 @@ class ResNet(nn.Module):
         if in_layer4_mode == 'replace':
             self.layer4 = self._make_layer_in(BottleneckIN, 512, layers[3], stride=last_stride)
         elif in_layer4_mode == 'didn':
+            # 可选: 从预分析 CSV 加载 η² 统计量初始化 EtaGuidedSpatialGate
+            eta2_stats = None
+            if eta2_stats_dir is not None:
+                from .didn import load_eta2_stats_for_layer4
+                eta2_stats = load_eta2_stats_for_layer4(eta2_stats_dir)
             self.layer4 = self._make_layer_didn(BottleneckDIDN, 512, layers[3], stride=last_stride,
-                                               num_domains=num_domains, gate_hidden=gate_hidden)
+                                               num_domains=num_domains, gate_hidden=gate_hidden,
+                                               eta2_stats=eta2_stats)
         else:
             self.layer4 = self._make_layer(Bottleneck, 512, layers[3], stride=last_stride,
                                            use_post_in=(in_layer4_mode == 'post'))
@@ -243,20 +249,32 @@ class ResNet(nn.Module):
             layers.append(block(self.inplanes, planes))
         return nn.Sequential(*layers)
 
-    def _make_layer_didn(self, block, planes, blocks, stride=1, num_domains=3, gate_hidden=128):
-        """Make layer with DIDN (Domain-Identity Disentangled Normalization)"""
+    def _make_layer_didn(self, block, planes, blocks, stride=1, num_domains=3, gate_hidden=128,
+                         eta2_stats=None):
+        """Make layer with DIDN (Domain-Identity Disentangled Normalization)
+
+        eta2_stats: list of dicts [{'eta2_dom': array(C,), 'eta2_id': array(C,)}, ...]
+                    由 load_eta2_stats_for_layer4() 加载，用于初始化 EtaGuidedSpatialGate。
+                    为 None 时退化为原始 DIDN（gate bias=0）。
+        """
         downsample = None
         if stride != 1 or self.inplanes != planes * block.expansion:
             downsample = nn.Sequential(
                 nn.Conv2d(self.inplanes, planes * block.expansion, kernel_size=1, stride=stride, bias=False),
                 DIDN(planes * block.expansion, num_domains=num_domains, gate_hidden=gate_hidden),
             )
+        s0 = eta2_stats[0] if eta2_stats else None
         layers = [block(self.inplanes, planes, stride, downsample,
-                        num_domains=num_domains, gate_hidden=gate_hidden)]
+                        num_domains=num_domains, gate_hidden=gate_hidden,
+                        eta2_dom=s0['eta2_dom'] if s0 else None,
+                        eta2_id=s0['eta2_id']  if s0 else None)]
         self.inplanes = planes * block.expansion
-        for _ in range(1, blocks):
+        for i in range(1, blocks):
+            si = eta2_stats[i] if eta2_stats and i < len(eta2_stats) else None
             layers.append(block(self.inplanes, planes,
-                               num_domains=num_domains, gate_hidden=gate_hidden))
+                               num_domains=num_domains, gate_hidden=gate_hidden,
+                               eta2_dom=si['eta2_dom'] if si else None,
+                               eta2_id=si['eta2_id']  if si else None))
         return nn.Sequential(*layers)
 
     def forward(self, x):
@@ -304,7 +322,7 @@ class BaselineV2_DCH(nn.Module):
     def __init__(self, num_classes, last_stride, model_path, neck, neck_feat,
                  model_name, pretrain_choice, num_domains=3,
                  domain_num_classes=None, use_in_layer4=False,
-                 in_layer4_mode='none', gate_hidden=128):
+                 in_layer4_mode='none', gate_hidden=128, eta2_stats_dir=None):
         super().__init__()
 
         self.num_domains = num_domains
@@ -315,7 +333,8 @@ class BaselineV2_DCH(nn.Module):
         # 标准ResNet-50 + MixStyle (+ 可选layer4 IN/DIDN)
         self.backbone = ResNet(last_stride=last_stride, use_in_layer4=use_in_layer4,
                                in_layer4_mode=in_layer4_mode,
-                               num_domains=num_domains, gate_hidden=gate_hidden)
+                               num_domains=num_domains, gate_hidden=gate_hidden,
+                               eta2_stats_dir=eta2_stats_dir)
 
         if pretrain_choice == 'imagenet' and model_path:
             self.backbone.load_param(model_path)

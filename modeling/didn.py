@@ -33,6 +33,8 @@ DIDN通过输入依赖的门控选择性地恢复身份相关统计量,并用对
 """
 
 import math
+import csv as _csv_module
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -97,11 +99,12 @@ class DIDN(nn.Module):
             nn.Sigmoid()
         )
 
-        # 域分类器: x_out → GAP → GRL → domain_logits
+        # 域分类器: x_out → GAP(mean+var) → GRL → domain_logits
         # GRL反转梯度 → 推动输出特征不含域信息, 门控自由学习恢复身份统计量
+        # 使用均值+方差拼接作为输入, 提供更丰富的域判别信息
         self.grl = GradientReversal(alpha=1.0)
         self.domain_clf = nn.Sequential(
-            nn.Linear(num_features, gate_hidden),
+            nn.Linear(2 * num_features, gate_hidden),  # 输入: mean(C) + var(C) = 2C
             nn.ReLU(inplace=True),
             nn.Linear(gate_hidden, num_domains),
         )
@@ -153,7 +156,10 @@ class DIDN(nn.Module):
 
         # 训练时: 对输出特征做对抗域分类 (在FP32下计算, 避免FP16溢出)
         if self.training:
-            x_pooled = x_out.mean(dim=[2, 3])               # (B, C) 全局平均池化
+            # 使用均值+方差拼接, 提供更丰富的统计信息给域分类器
+            x_mean = x_out.mean(dim=[2, 3])                 # (B, C)
+            x_var = x_out.var(dim=[2, 3])                   # (B, C)
+            x_pooled = torch.cat([x_mean, x_var], dim=1)    # (B, 2C)
             domain_logits = self.domain_clf(self.grl(x_pooled))  # (B, num_domains)
             self._aux = {
                 'domain_logits': domain_logits,              # GRL+CE 域分类
@@ -168,12 +174,87 @@ class DIDN(nn.Module):
         return x_out
 
 
+class EtaGuidedSpatialGate(nn.Module):
+    """
+    η²驱动空间门控: 对 BottleneckDIDN 输出的特征图做 per-pixel per-channel 调制。
+
+    每个空间位置 (h,w) 独立计算 per-channel 激活权重:
+        gate(b,c,h,w) = sigmoid(w_c * x(b,c,h,w) + b_c)
+        out(b,c,h,w)  = x(b,c,h,w) * gate(b,c,h,w)
+
+    初始化先验 (来自 norm_disc_all_block.py 的预分析结果):
+        b_c = alpha * eta2_id[c] - beta * eta2_dom[c]
+          → ID强域弱通道(b_c > 0): gate 初始 > 0.5, 倾向保留
+          → 域强ID弱通道(b_c < 0): gate 初始 < 0.5, 倾向抑制
+        w_c ≈ 0: 初始 gate 近似为空间常数 sigmoid(b_c),
+                 随训练逐渐学习"该点特征值大时是否激活"的空间模式
+
+    参数量: 2C (每通道 1 个 w_c + 1 个 b_c), 极其轻量。
+    """
+    def __init__(self, num_channels: int,
+                 eta2_dom=None, eta2_id=None,
+                 alpha: float = 0.5, beta: float = 0.5):
+        super().__init__()
+        import numpy as np
+        # Depthwise Conv1×1: groups=C → 每通道独立的 (w_c, b_c)
+        self.gate = nn.Conv2d(num_channels, num_channels, kernel_size=1,
+                              groups=num_channels, bias=True)
+        # w_c 接近 0: 初始 gate 为空间常数 sigmoid(b_c)
+        nn.init.normal_(self.gate.weight, mean=0.0, std=0.01)
+
+        if eta2_dom is not None and eta2_id is not None:
+            eta2_dom = np.asarray(eta2_dom, dtype=np.float32)
+            eta2_id  = np.asarray(eta2_id,  dtype=np.float32)
+            prior = alpha * eta2_id - beta * eta2_dom   # (C,)
+            self.gate.bias.data.copy_(torch.from_numpy(prior))
+        else:
+            nn.init.zeros_(self.gate.bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (B, C, H, W) — 支持 FP16/FP32
+        gate = torch.sigmoid(self.gate(x.float()).to(x.dtype))
+        return x * gate
+
+
+def load_eta2_stats_for_layer4(csv_dir: str,
+                               layer: str = 'layer4',
+                               num_blocks: int = 3,
+                               num_channels: int = 2048):
+    """
+    从 norm_disc_all_block.py 的输出目录加载 layer4 各 block 的 η² 统计量。
+
+    返回: list of dict, 长度 num_blocks
+        [{'eta2_dom': np.ndarray(C,), 'eta2_id': np.ndarray(C,)}, ...]
+    block 顺序对应 layer4[0], layer4[1], layer4[2]。
+
+    示例:
+        stats = load_eta2_stats_for_layer4('analysis_data/norm_disc_dch_baseline')
+        # 然后传给 _make_layer_didn(eta2_stats=stats)
+    """
+    import numpy as np
+    stats = []
+    for b in range(1, num_blocks + 1):
+        path = os.path.join(csv_dir, f'block_{layer}_{b}_channels.csv')
+        eta2_dom = np.zeros(num_channels, dtype=np.float32)
+        eta2_id  = np.zeros(num_channels, dtype=np.float32)
+        if os.path.isfile(path):
+            with open(path, newline='') as f:
+                for row in _csv_module.DictReader(f):
+                    c = int(row['ch'])
+                    if c < num_channels:
+                        eta2_dom[c] = float(row['etaD'])
+                        eta2_id[c]  = float(row['etaI'])
+        stats.append({'eta2_dom': eta2_dom, 'eta2_id': eta2_id})
+    return stats
+
+
 class BottleneckDIDN(nn.Module):
     """Bottleneck with DIDN replacing BN (layer4专用)"""
     expansion = 4
 
     def __init__(self, inplanes, planes, stride=1, downsample=None,
-                 num_domains=3, gate_hidden=128):
+                 num_domains=3, gate_hidden=128,
+                 eta2_dom=None, eta2_id=None):
         super().__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.bn1 = DIDN(planes, num_domains=num_domains, gate_hidden=gate_hidden)
@@ -183,6 +264,10 @@ class BottleneckDIDN(nn.Module):
         self.bn3 = DIDN(planes * 4, num_domains=num_domains, gate_hidden=gate_hidden)
         self.relu = nn.ReLU(inplace=True)
         self.downsample = downsample
+        # η² 驱动空间门: block 输出级 (C = planes*4 = 2048 for layer4)
+        self.eta_gate = EtaGuidedSpatialGate(
+            planes * 4, eta2_dom=eta2_dom, eta2_id=eta2_id
+        )
 
     def forward(self, x):
         residual = x
@@ -192,4 +277,6 @@ class BottleneckDIDN(nn.Module):
         if self.downsample is not None:
             residual = self.downsample(x)
         out += residual
-        return self.relu(out)
+        out = self.relu(out)
+        out = self.eta_gate(out)   # per-pixel per-channel η² 驱动调制
+        return out
