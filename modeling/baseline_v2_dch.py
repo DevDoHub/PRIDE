@@ -378,11 +378,13 @@ class BaselineV2_DCH(nn.Module):
         
         解决问题: alpha=1.0从头开始 → 域分类器永远学不到有意义的信号
         方案: alpha从0渐进到1, 让域分类器先学会区分域, 再逐步反转梯度
+        覆盖: DIDN 模块 + EtaGuidedChannelGate 模块
         """
+        from .didn import EtaGuidedChannelGate
         progress = min(current_iter / max(total_iters, 1), 1.0)
         alpha = dann_alpha_schedule(progress)
         for module in self.modules():
-            if isinstance(module, DIDN):
+            if isinstance(module, (DIDN, EtaGuidedChannelGate)):
                 module.set_grl_alpha(alpha)
         return alpha
 
@@ -399,11 +401,12 @@ class BaselineV2_DCH(nn.Module):
         feat_map = self.backbone(x)
         f_inv = self.gap(feat_map).flatten(1)  # (B, 2048)
 
-        # 收集DIDN辅助输出 (仅当使用DIDN模式时)
+        # 收集 DIDN + EtaGuidedChannelGate 辅助输出 (训练时用于 adv loss)
         didn_outputs = []
         if self.training:
+            from .didn import EtaGuidedChannelGate
             for module in self.backbone.modules():
-                if isinstance(module, DIDN) and module._aux is not None:
+                if isinstance(module, (DIDN, EtaGuidedChannelGate)) and module._aux is not None:
                     didn_outputs.append(module._aux)
                     module._aux = None  # 清理引用
 

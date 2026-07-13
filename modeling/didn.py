@@ -85,38 +85,49 @@ class DIDN(nn.Module):
         gate_hidden: 门控网络的隐藏层维度
         eps: 数值稳定性
     """
-    def __init__(self, num_features, num_domains=3, gate_hidden=128, eps=1e-5):
+    def __init__(self, num_features, num_domains=3, gate_hidden=128, eps=1e-5,
+                 eta2_dom=None, eta2_id=None):
         super().__init__()
+        import numpy as np
         self.num_features = num_features
         self.eps = eps
         stat_dim = 2 * num_features
 
-        # 门控网络: 输入统计量 → 输出每通道保留比例
+        # 门控网络: 输入统计量 → 输出 logit (不含 Sigmoid, 在 forward 里统一做)
         self.gate_net = nn.Sequential(
             nn.Linear(stat_dim, gate_hidden),
             nn.ReLU(inplace=True),
             nn.Linear(gate_hidden, stat_dim),
-            nn.Sigmoid()
+            # 无 Sigmoid: sigmoid(gate_net(s) + channel_bias) 在 forward 里做
         )
 
-        # 域分类器: x_out → GAP(mean+var) → GRL → domain_logits
-        # GRL反转梯度 → 推动输出特征不含域信息, 门控自由学习恢复身份统计量
-        # 使用均值+方差拼接作为输入, 提供更丰富的域判别信息
+        # per-channel 可学习 gate bias: 融入 η² 分析数据
+        #   eta2 已知时: bias = logit(purity), 域强通道从负值出发(偏IN), ID强通道从正值出发(偏恢复)
+        #   eta2 未知时: bias = -0.5 (sigmoid(-0.5)≈0.38, 默认偏IN)
+        if eta2_dom is not None and eta2_id is not None:
+            eta2_dom = np.asarray(eta2_dom, dtype=np.float32)
+            eta2_id  = np.asarray(eta2_id,  dtype=np.float32)
+            purity   = np.clip(eta2_id / (eta2_id + eta2_dom + 1e-8), 0.05, 0.95)
+            cb       = np.log(purity / (1.0 - purity))          # logit(purity), shape (C,)
+            cb_2c    = np.tile(cb, 2).astype(np.float32)        # (2C,) for g_mu and g_sigma
+        else:
+            cb_2c = np.full(stat_dim, -0.5, dtype=np.float32)   # 默认偏IN
+        self.channel_bias = nn.Parameter(torch.from_numpy(cb_2c))
+
+        # 域分类器
         self.grl = GradientReversal(alpha=1.0)
         self.domain_clf = nn.Sequential(
-            nn.Linear(2 * num_features, gate_hidden),  # 输入: mean(C) + var(C) = 2C
+            nn.Linear(2 * num_features, gate_hidden),
             nn.ReLU(inplace=True),
             nn.Linear(gate_hidden, num_domains),
         )
 
-        # 可学习affine (命名为weight/bias以兼容ImageNet预训练BN权重加载)
+        # 可学习affine
         self.weight = nn.Parameter(torch.ones(num_features))
-        self.bias = nn.Parameter(torch.zeros(num_features))
+        self.bias   = nn.Parameter(torch.zeros(num_features))
 
-        # 初始化gate: sigmoid(-0.5)≈0.38, 偏向IN但保留足够梯度
-        nn.init.constant_(self.gate_net[2].bias, -0.5)
-
-        # 训练时的辅助输出存储
+        # gate_net 最后线性层 bias 初始化为 0 (channel_bias 已承担初始化职责)
+        nn.init.constant_(self.gate_net[2].bias, 0.0)
         self._aux = None
 
     def set_grl_alpha(self, alpha):
@@ -138,9 +149,10 @@ class DIDN(nn.Module):
         # IN标准化
         x_normed = (x - mu.view(B, C, 1, 1)) / sigma.view(B, C, 1, 1)#In
 
-        # 输入依赖的门控
+        # 输入依赖的门控: g = sigmoid(gate_net(s) + channel_bias)
+        # channel_bias 融入 η² 先验: 域强通道从负值出发(gate<0.5), ID强通道从正值出发(gate>0.5)
         s = torch.cat([mu, sigma], dim=1)                   # (B, 2C)
-        g = self.gate_net(s)                                # (B, 2C) ∈ [0,1]
+        g = torch.sigmoid(self.gate_net(s) + self.channel_bias)  # (B, 2C) ∈ (0,1)
         g_mu, g_sigma = g[:, :C], g[:, C:]
 
         # 选择性恢复: x_out = IN(x) * (gamma + g_sigma * sigma) + (beta + g_mu * mu)
@@ -174,46 +186,86 @@ class DIDN(nn.Module):
         return x_out
 
 
-class EtaGuidedSpatialGate(nn.Module):
+class EtaGuidedChannelGate(nn.Module):
     """
-    η²驱动空间门控: 对 BottleneckDIDN 输出的特征图做 per-pixel per-channel 调制。
-
-    每个空间位置 (h,w) 独立计算 per-channel 激活权重:
-        gate(b,c,h,w) = sigmoid(w_c * x(b,c,h,w) + b_c)
-        out(b,c,h,w)  = x(b,c,h,w) * gate(b,c,h,w)
-
-    初始化先验 (来自 norm_disc_all_block.py 的预分析结果):
-        b_c = alpha * eta2_id[c] - beta * eta2_dom[c]
-          → ID强域弱通道(b_c > 0): gate 初始 > 0.5, 倾向保留
-          → 域强ID弱通道(b_c < 0): gate 初始 < 0.5, 倾向抑制
-        w_c ≈ 0: 初始 gate 近似为空间常数 sigmoid(b_c),
-                 随训练逐渐学习"该点特征值大时是否激活"的空间模式
-
-    参数量: 2C (每通道 1 个 w_c + 1 个 b_c), 极其轻量。
+    η²驱动通道注意力 (v4): SE-Net + 本地对抗域分类器
+    
+    设计目标: 彻底解决之前两个问题
+    1. 旧方案 gate≈0.9 全地 → 换用 etaD 归一化初始化，真正压制域强通道
+    2. 旧方案无域抑制信号 → 内置 GRL 域分类器，adv 梯度直接穿过 FC gate
+    
+    架构:
+      GAP(x) → FC → sigmoid → gate   ← 输入自适应 (SE-Net style)
+                     ↓
+              gated_gap → GRL → domain_clf → adv loss
+              (adv 梯度反传: domain_clf → GRL → FC → gate 学会去域化)
+    
+    初始化:
+      FC bias = logit(1 - etaD_norm): 域强通道 bias 为负值 → gate 初始≈0.05 (强抑制)
+                                       域弱通道 bias 为正值 → gate 初始≈0.95 (弱抑制)
+      FC weight = 0: 初始 gate = sigmoid(bias), 纯由 η² 先验决定
     """
-    def __init__(self, num_channels: int,
-                 eta2_dom=None, eta2_id=None,
-                 alpha: float = 0.5, beta: float = 0.5):
+    def __init__(self, num_channels: int, eta2_dom=None, eta2_id=None,
+                 num_domains: int = 3, gate_hidden: int = 64):
         super().__init__()
         import numpy as np
-        # Depthwise Conv1×1: groups=C → 每通道独立的 (w_c, b_c)
-        self.gate = nn.Conv2d(num_channels, num_channels, kernel_size=1,
-                              groups=num_channels, bias=True)
-        # w_c 接近 0: 初始 gate 为空间常数 sigmoid(b_c)
-        nn.init.normal_(self.gate.weight, mean=0.0, std=0.01)
 
-        if eta2_dom is not None and eta2_id is not None:
+        # SE-Net 风格: GAP → FC → sigmoid (输入自适应通道注意力)
+        self.fc = nn.Linear(num_channels, num_channels)
+
+        if eta2_dom is not None:
             eta2_dom = np.asarray(eta2_dom, dtype=np.float32)
-            eta2_id  = np.asarray(eta2_id,  dtype=np.float32)
-            prior = alpha * eta2_id - beta * eta2_dom   # (C,)
-            self.gate.bias.data.copy_(torch.from_numpy(prior))
+            # etaD_norm = etaD / max(etaD): 归一化到 [0,1], 最强域通道 norm=1
+            etaD_norm = eta2_dom / (eta2_dom.max() + 1e-8)
+            # gate_init = 1 - etaD_norm: 域强 → 0.05, 域弱 → 0.95
+            gate_init = np.clip(1.0 - etaD_norm, 0.05, 0.95)
+            bias_init = np.log(gate_init / (1.0 - gate_init)).astype(np.float32)
+            self.fc.bias.data.copy_(torch.from_numpy(bias_init))
         else:
-            nn.init.zeros_(self.gate.bias)
+            nn.init.constant_(self.fc.bias, 2.0)   # sigmoid(2)≈0.88, 近恒等
+        nn.init.zeros_(self.fc.weight)              # weight=0: 初始 gate = sigmoid(bias)
+
+        # 本地 GRL 域分类器: adv 梯度直接穿过 fc.weight
+        # forward: gated_gap → grl → domain_clf → CE loss
+        # backward: CE → grl(反转) → gated_gap → (x*gate).mean → gate → fc.weight
+        self.grl = GradientReversal(alpha=1.0)
+        self.domain_clf = nn.Sequential(
+            nn.Linear(num_channels, gate_hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(gate_hidden, num_domains),
+        )
+        nn.init.normal_(self.domain_clf[0].weight, 0, 0.01)
+        nn.init.zeros_(self.domain_clf[0].bias)
+
+        self._aux = None
+
+    def set_grl_alpha(self, alpha: float):
+        self.grl.alpha = alpha
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (B, C, H, W) — 支持 FP16/FP32
-        gate = torch.sigmoid(self.gate(x.float()).to(x.dtype))
-        return x * gate
+        B, C, H, W = x.shape
+        xf = x.float()
+        gap = xf.mean(dim=[2, 3])               # (B, C) Global Average Pool
+        gate = torch.sigmoid(self.fc(gap))      # (B, C) ∈ (0,1)
+        out  = xf * gate.view(B, C, 1, 1)       # 通道加权
+
+        if self.training:
+            # gated_gap: 门控后的全局池化特征
+            gated_gap = out.mean(dim=[2, 3])    # (B, C)
+            # adv: GRL 反转梯度 → fc 学会产生使域不可分的 gate
+            domain_logits = self.domain_clf(self.grl(gated_gap))
+            self._aux = {
+                'domain_logits': domain_logits,          # 用于 adv loss
+                'gate': gate.detach().mean(0),           # 日志: 每通道均值
+            }
+        else:
+            self._aux = None
+
+        return out.to(x.dtype)
+
+
+# 保留旧名称兼容性
+EtaGuidedSpatialGate = EtaGuidedChannelGate
 
 
 def load_eta2_stats_for_layer4(csv_dir: str,
@@ -261,22 +313,24 @@ class BottleneckDIDN(nn.Module):
         self.conv2 = nn.Conv2d(planes, planes, kernel_size=3, stride=stride, padding=1, bias=False)
         self.bn2 = DIDN(planes, num_domains=num_domains, gate_hidden=gate_hidden)
         self.conv3 = nn.Conv2d(planes, planes * 4, kernel_size=1, bias=False)
-        self.bn3 = DIDN(planes * 4, num_domains=num_domains, gate_hidden=gate_hidden)
-        self.relu = nn.ReLU(inplace=True)
+        # bn3 (2048通道) 传入 η² 先验: per-channel bias = logit(purity)
+        # 域强通道从负bias出发(偏IN), ID强通道从正bias出发(偏恢复)
+        self.bn3 = DIDN(planes * 4, num_domains=num_domains, gate_hidden=gate_hidden,
+                        eta2_dom=eta2_dom, eta2_id=eta2_id)
         self.downsample = downsample
-        # η² 驱动空间门: block 输出级 (C = planes*4 = 2048 for layer4)
-        self.eta_gate = EtaGuidedSpatialGate(
-            planes * 4, eta2_dom=eta2_dom, eta2_id=eta2_id
+        # EtaGate: SE + 本地 adv, 作用于残差输出
+        self.eta_gate = EtaGuidedChannelGate(
+            planes * 4, eta2_dom=eta2_dom, eta2_id=eta2_id,
+            num_domains=num_domains, gate_hidden=64
         )
 
     def forward(self, x):
         residual = x
-        out = self.relu(self.bn1(self.conv1(x)))
-        out = self.relu(self.bn2(self.conv2(out)))
+        out = F.relu(self.bn1(self.conv1(x)))             # 标准 ReLU: 保留中间层非线性
+        out = F.relu(self.bn2(self.conv2(out)))           # 标准 ReLU: 保留中间层非线性
         out = self.bn3(self.conv3(out))
         if self.downsample is not None:
             residual = self.downsample(x)
         out += residual
-        out = self.relu(out)
-        out = self.eta_gate(out)   # per-pixel per-channel η² 驱动调制
+        out = self.eta_gate(out)   # sigmoid门控: η²驱动通道选择, 仅作用于残差输出
         return out

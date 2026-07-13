@@ -3,8 +3,8 @@
 
 将预训练好的 DCH 模型 (resnet50_model_120.pth, BN layer4) 迁移为 DIDN 模型:
   - layer4 中所有 BN 替换为 DIDN (Domain-Identity Disentangled Normalization)
-  - 冻结 layer4 以外的所有参数
-  - 仅训练 layer4 (conv 权重继承, DIDN gate_net/domain_clf 随机初始化)
+  - 冻结 stem 和 layer1-3，包括其 BN running stats
+  - 训练 layer4 全部参数和 BNNeck (conv 权重继承, DIDN 新增参数随机初始化)
   - 训练 10 轮, 观察 DIDN 对抗域损失的效果
 
 权重加载策略:
@@ -93,28 +93,53 @@ def load_dch_weights_into_didn_model(model, ckpt_path):
     print(f"  ⏭  跳过(键不存在于新模型): {skipped_missing} 项  ← DIDN gate_net/domain_clf 在此")
 
 
-def freeze_except_layer4(model):
-    """只训练 DIDN 新增参数，冻结所有 conv/BNNeck 权重：
-      - backbone.layer4.*.norm*.gate_net.*    : DIDN 门控网络 (随机初始化的新增参数)
-      - backbone.layer4.*.norm*.domain_clf.*  : DIDN 域分类器 (随机初始化的新增参数)
+class _KeepFrozenBNStats:
+    """可 pickle 的 callable: 每次 forward 前将冻结的 BN 层设为 eval。
 
-    Conv 权重 (layer4.X.conv*/downsample) 保持 DCH 预训练值不变，
-    避免破坏已收敛的 120 epoch 特征表示。
-    BNNeck 也保持冻结，让 DIDN 先学会域解耦再考虑联合微调。
+    使用类而非局部函数, 以便 torch.save 可以正常序列化 model hooks。
     """
-    DIDN_KEYWORDS = ('gate_net', 'domain_clf', 'eta_gate',
-                      'bottleneck_agg', 'expert_bnnecks')
+    def __init__(self, frozen_bns):
+        self.frozen_bns = frozen_bns
+
+    def __call__(self, module, inputs):
+        for bn in self.frozen_bns:
+            bn.eval()
+
+
+def freeze_except_layer4(model):
+    """开放 layer4 的所有参数以及训练头，冻结其余 backbone：
+      - backbone.layer4.* : conv / DIDN / downsample 全部可训练
+      - bottleneck_agg / expert_bnnecks : BNNeck 可训练
+
+    stem 和 layer1-3 的权重以及 BN running stats 保持冻结。
+    """
+    TRAINABLE_PREFIXES = ('backbone.layer4.', 'bottleneck_agg.',
+                          'expert_bnnecks.')
 
     for name, param in model.named_parameters():
-        if any(kw in name for kw in DIDN_KEYWORDS):
-            param.requires_grad = True
-        else:
-            param.requires_grad = False
+        param.requires_grad = name.startswith(TRAINABLE_PREFIXES)
+
+    # requires_grad=False 不会阻止 BatchNorm 更新 running_mean/running_var。
+    # trainer 每个 iteration 都会调用 model.train()，因此在每次 forward 前重新
+    # 将 stem、layer1-3 中的 BN 设为 eval；layer4 的 DIDN 和各训练头不受影响。
+    frozen_bn_prefixes = ('backbone.bn1', 'backbone.layer1',
+                          'backbone.layer2', 'backbone.layer3')
+    frozen_bns = [
+        module for name, module in model.named_modules()
+        if isinstance(module, torch.nn.modules.batchnorm._BatchNorm)
+        and any(name == prefix or name.startswith(prefix + '.')
+                for prefix in frozen_bn_prefixes)
+    ]
+
+    hook_fn = _KeepFrozenBNStats(frozen_bns)
+    hook_fn(model, None)
+    model.register_forward_pre_hook(hook_fn)
 
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total     = sum(p.numel() for p in model.parameters())
     print(f"  🔒 冻结完毕: {trainable/1e6:.2f}M 可训练 / {total/1e6:.2f}M 总计")
-    print(f"     可训练范围: DIDN.gate_net + DIDN.domain_clf + eta_gate + bottleneck_agg + expert_bnnecks")
+    print(f"     已固定 BN running stats: backbone.bn1 + layer1-3 ({len(frozen_bns)} 层)")
+    print(f"     可训练范围: backbone.layer4 全部 + bottleneck_agg + expert_bnnecks")
 
 
 # ============================================================
@@ -133,7 +158,7 @@ def main():
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     logger = setup_logger("reid_baseline", OUTPUT_DIR, 0)
-    logger.info(f"[FINETUNE] DCH → DIDN: 仅训练 layer4, {cfg.SOLVER.MAX_EPOCHS} 轮")
+    logger.info(f"[FINETUNE] DCH → DIDN: 训练 layer4 全部参数 + BNNeck, {cfg.SOLVER.MAX_EPOCHS} 轮")
     logger.info(f"  预训练权重 : {PRETRAINED_DCH}")
     logger.info(f"  输出目录   : {OUTPUT_DIR}")
     logger.info(f"  配置文件   : {CONFIG_FILE}")
@@ -158,7 +183,7 @@ def main():
     # ---------- 部分加载 DCH 预训练权重 ----------
     load_dch_weights_into_didn_model(model, PRETRAINED_DCH)
 
-    # ---------- 冻结 layer4 以外的所有参数 ----------
+    # ---------- 开放 layer4 全部参数和 BNNeck，冻结其余 backbone ----------
     freeze_except_layer4(model)
 
     # ---------- 损失函数 ----------

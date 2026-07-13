@@ -46,7 +46,7 @@ SOLVER:
   CLUSTER_MARGIN: 0.3
 
   EXPERT_LOSS_WEIGHT: 1.0
-  DIDN_ADV_WEIGHT: 0.1        # DIDN 对抗域损失权重
+  DIDN_ADV_WEIGHT: 0.3        # DIDN+EtaGate 对抗域损失权重 (0.1→0.3: 增强adv约束力)
   DIDN_LR_FACTOR: 5.0         # gate_net / domain_clf 使用 5× LR
 
   FP16_ENABLED: True
