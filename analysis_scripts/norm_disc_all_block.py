@@ -40,6 +40,7 @@ run_all_blocks.py
 """
 
 import argparse
+import json
 import os
 import sys
 import csv
@@ -63,6 +64,9 @@ from analysis_scripts.analyze_eta_squared_mmcc import (
     compute_eta2, compute_eta2_domain,
     BLOCKS, extract_all_block_features,
 )
+from data.datasets.cuhk03 import CUHK03
+from data.datasets.cuhksysu import CUHKSYSU
+from data.datasets.msmt17 import MSMT17
 
 # ── 配置 ────────────────────────────────────────────────────────────────
 OUT_DIR    = os.path.join(_ROOT, 'analysis_data', 'norm_disc_all_blocks')
@@ -70,7 +74,15 @@ BATCH_SIZE = 64
 N_WORKERS  = 4
 DEVICE     = 'cuda' if torch.cuda.is_available() else 'cpu'
 THRESH     = 0.10   # η² 四象限分类阈值
-K_DOM      = 4      # 域数量
+
+
+def add_source_train_split(dataset, records, domain_id, domain_name):
+    """Add the exact source-train records used by the ReID data loaders."""
+    for img_path, pid, _ in records:
+        dataset.imgs.append(img_path)
+        dataset.domains.append(domain_id)
+        dataset.pids.append(pid)
+    print('  %-12s %6d source-train images' % (domain_name + ':', len(records)))
 
 
 # ════════════════════════════ per-channel 统计 ═══════════════════════════
@@ -147,7 +159,10 @@ def channel_stats(feats, domains, pids):
     eta2_i 用去单图 PID 版本, 与 block-level LDA 口径一致.
     """
     N, C = feats.shape
-    K = K_DOM
+    # Do not hard-code four domains: strict DG analysis uses the three source
+    # datasets only, while the legacy descriptive analysis also included the
+    # Market target domain.
+    K = len(np.unique(domains))
 
     eta_d = compute_eta2_domain(feats, domains).astype(np.float64)
     eta_i = compute_eta2_id_nosingleton(feats, domains, pids).astype(np.float64)
@@ -480,8 +495,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--weight-path', type=str, default=WEIGHT_PATH)
     parser.add_argument('--out-dir',     type=str, default=OUT_DIR)
+    parser.add_argument('--image-height', type=int, default=IMG_SIZE[0])
+    parser.add_argument('--image-width',  type=int, default=IMG_SIZE[1])
+    parser.add_argument(
+        '--source-only', action='store_true',
+        help='Use MSMT17, CUHK03 and CUHK-SYSU only; exclude Market1501.'
+    )
+    parser.add_argument(
+        '--layer4-only', action='store_true',
+        help='Extract only the three layer4 blocks required by ETA.'
+    )
     args = parser.parse_args()
-    weight_path = args.weight_pathza
+    weight_path = args.weight_path
     out_dir     = args.out_dir
 
     os.makedirs(out_dir, exist_ok=True)
@@ -491,16 +516,31 @@ def main():
 
     # ── 数据集 ──────────────────────────────────────────────────────────
     transform = T.Compose([
-        T.Resize(IMG_SIZE),
+        T.Resize([args.image_height, args.image_width]),
         T.ToTensor(),
         T.Normalize(PIXEL_MEAN, PIXEL_STD),
     ])
     ds = MultiDomainDataset(transform)
     print('\n▶ 加载数据集 ...')
-    ds.add_msmt17(MSMT_DIR,   0)
-    ds.add_cuhk03(CUHK03_DIR, 1)
-    ds.add_cuhk_sysu(SYSU_DIR,   2)
-    ds.add_market1501(MARKET_DIR, 3)
+    if args.source_only:
+        data_root = os.path.join(_ROOT, 'data')
+        sources = [
+            ('MSMT17', MSMT17(root=data_root, verbose=False).train),
+            ('CUHK-SYSU', CUHKSYSU(root=data_root, verbose=False).train),
+            ('CUHK03', CUHK03(root=data_root, verbose=False).train),
+        ]
+        for domain_id, (domain_name, records) in enumerate(sources):
+            add_source_train_split(ds, records, domain_id, domain_name)
+        domain_names = [name for name, _ in sources]
+        split_protocol = 'source_train_only'
+    else:
+        # Legacy descriptive mode retained for reproducing earlier reports.
+        ds.add_msmt17(MSMT_DIR,   0)
+        ds.add_cuhk03(CUHK03_DIR, 1)
+        ds.add_cuhk_sysu(SYSU_DIR,   2)
+        ds.add_market1501(MARKET_DIR, 3)
+        domain_names = ['MSMT17', 'CUHK03', 'CUHK-SYSU', 'Market1501']
+        split_protocol = 'legacy_source_test_plus_target_test'
     if BALANCE_PER_DOMAIN:
         ds.balance_domains(
             max_per_pid=MAX_PER_PID,
@@ -514,16 +554,22 @@ def main():
 
     # ── 模型 ────────────────────────────────────────────────────────────
     print('\n▶ 加载模型 ...')
-    model = torch.load(weight_path, map_location='cpu', weights_only=False)
+    model = torch.load(weight_path, map_location='cpu')
     model.eval().to(DEVICE)
 
     # ── 一次前向, 提取所有 block 的 GAP 特征 ──────────────────────────
     print('\n▶ 提取所有 block GAP 特征 (一次前向) ...')
-    feats_all, domains, pids, _ = extract_all_block_features(model, loader, BLOCKS)
+    selected_blocks = (
+        [block for block in BLOCKS if block[0] == 'layer4']
+        if args.layer4_only else BLOCKS
+    )
+    feats_all, domains, pids, _ = extract_all_block_features(
+        model, loader, selected_blocks
+    )
 
     # ── 逐 block 分析 ──────────────────────────────────────────────────
     summary_rows = []
-    for (layer, idx) in BLOCKS:
+    for (layer, idx) in selected_blocks:
         block_no = idx + 1
         key = (layer, idx)
         f = feats_all[key].astype(np.float64)   # (N, C)
@@ -589,8 +635,9 @@ def main():
         'etaD_proj', 'tF_dom', 'etaI_proj', 'tF_id',
         'DS', 'IR', 'MX', 'NO',
     )
+    num_domains = len(np.unique(domains))
     lines = [
-        '4 domains balanced  N=%d  weight: %s' % (N, weight_path),
+        '%d domains balanced  N=%d  weight: %s' % (num_domains, N, weight_path),
         '',
         '列说明:',
         '  etaD/etaI _mean/max : per-channel η² 均值/最大值 (etaI 已去单图PID, 与block-level对齐)',
@@ -632,6 +679,22 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(summary_rows[0].keys()))
         w.writeheader()
         w.writerows(summary_rows)
+
+    # The training entry point consumes this metadata to prevent accidental
+    # target leakage through ETA initialization statistics.
+    metadata = {
+        'source_only': bool(args.source_only),
+        'num_domains': int(num_domains),
+        'domain_names': domain_names,
+        'split_protocol': split_protocol,
+        'num_samples': int(N),
+        'image_size': [int(args.image_height), int(args.image_width)],
+        'blocks': ['{}.{}'.format(layer, idx + 1)
+                   for layer, idx in selected_blocks],
+        'weight_path': os.path.abspath(weight_path),
+    }
+    with open(os.path.join(out_dir, 'metadata.json'), 'w') as f:
+        json.dump(metadata, f, indent=2)
 
     print('\n' + '\n'.join(lines[-20:]))
     print('\n所有结果在:', out_dir)

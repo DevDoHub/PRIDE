@@ -1,0 +1,36 @@
+2026-07-09 12:56:17,154 reid_baseline INFO: [FINETUNE] DCH → DIDN: 仅训练 layer4, 10 轮
+2026-07-09 12:56:17,154 reid_baseline INFO:   预训练权重 : /root/reid-strong-baseline/resnet50_model_120.pth
+2026-07-09 12:56:17,154 reid_baseline INFO:   输出目录   : ./logs/v2_dch_finetune_didn-20260709-2056/
+2026-07-09 12:56:17,154 reid_baseline INFO:   配置文件   : configs/multi_domain_dch_finetune_didn.yml
+2026-07-09 12:56:18,892 reid_baseline INFO:   num_classes=13452, num_domains=3, iters/epoch=1116
+2026-07-09 12:56:25,086 reid_baseline.train INFO: V2: Start training (single-forward, mixed-domain)
+2026-07-09 12:56:25,194 reid_baseline.train INFO: V2: Using PyTorch AMP
+2026-07-09 12:56:25,196 reid_baseline.train INFO: V2: Gradient clipping groups: 100 DIDN params, 151 other params
+2026-07-09 12:56:40,411 reid_baseline.train INFO: Epoch[1] Iter[20/1116] Loss: 18.496, Acc: 0.000, Lr: 8.40e-05
+2026-07-09 12:56:48,387 reid_baseline.train INFO: Epoch[1] Iter[40/1116] Loss: 18.647, Acc: 0.000, Lr: 1.38e-04
+2026-07-09 12:56:56,361 reid_baseline.train INFO: Epoch[1] Iter[60/1116] Loss: 18.671, Acc: 0.000, Lr: 1.92e-04
+2026-07-09 12:57:01,496 reid_baseline.train WARNING: ⚠️ Scaler detected inf grads at iter 73, scale: 65536.0 → 32768.0, skipping both optimizers
+2026-07-09 12:57:03,096 reid_baseline.train WARNING: ⚠️ Scaler detected inf grads at iter 77, scale: 32768.0 → 16384.0, skipping both optimizers
+2026-07-09 12:57:04,319 reid_baseline.train INFO: Epoch[1] Iter[80/1116] Loss: 18.639, Acc: 0.000, Lr: 2.46e-04
+2026-07-09 12:57:12,100 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=100:
+2026-07-09 12:57:12,101 reid_baseline.debug INFO:   cls_agg=9.5058, trip_agg=0.2112
+2026-07-09 12:57:12,101 reid_baseline.debug INFO:   center=1.0325
+2026-07-09 12:57:12,101 reid_baseline.debug INFO:   cls_expert=6.6216, trip_expert=0.2112
+2026-07-09 12:57:12,102 reid_baseline.debug INFO:   adv=1.1054 (w=0.1, g_mean=0.3779, g_std=0.0067)
+2026-07-09 12:57:12,103 reid_baseline.debug INFO:   total=17.6928 (expert_weight=1.0)
+
+2026-07-09 12:57:12,324 reid_baseline.train INFO: Epoch[1] Iter[100/1116] Loss: 18.627, Acc: 0.000, Lr: 3.00e-04
+2026-07-09 12:57:20,223 reid_baseline.train INFO: Epoch[1] Iter[120/1116] Loss: 18.612, Acc: 0.000, Lr: 3.00e-04
+2026-07-09 12:57:28,126 reid_baseline.train INFO: Epoch[1] Iter[140/1116] Loss: 18.554, Acc: 0.000, Lr: 3.00e-04
+2026-07-09 12:57:36,118 reid_baseline.train INFO: Epoch[1] Iter[160/1116] Loss: 18.535, Acc: 0.000, Lr: 3.00e-04
+2026-07-09 12:57:44,018 reid_baseline.train INFO: Epoch[1] Iter[180/1116] Loss: 18.526, Acc: 0.000, Lr: 3.00e-04
+2026-07-09 12:57:51,844 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=200:
+2026-07-09 12:57:51,844 reid_baseline.debug INFO:   cls_agg=9.5068, trip_agg=0.1136
+2026-07-09 12:57:51,845 reid_baseline.debug INFO:   center=0.9649
+2026-07-09 12:57:51,845 reid_baseline.debug INFO:   cls_expert=6.6421, trip_expert=0.1136
+2026-07-09 12:57:51,846 reid_baseline.debug INFO:   adv=1.1114 (w=0.1, g_mean=0.3780, g_std=0.0092)
+2026-07-09 12:57:51,846 reid_baseline.debug INFO:   total=17.4520 (expert_weight=1.0)
+
+2026-07-09 12:57:52,077 reid_baseline.train INFO: Epoch[1] Iter[200/1116] Loss: 18.466, Acc: 0.000, Lr: 3.00e-04

@@ -90,10 +90,10 @@ def load_dch_weights_into_didn_model(model, ckpt_path):
 
     print(f"  ✅ 已复制: {loaded} 项")
     print(f"  ⏭  跳过(shape不匹配): {skipped_shape} 项")
-    print(f"  ⏭  跳过(键不存在于新模型): {skipped_missing} 项  ← DIDN gate_net/domain_clf 在此")
+    print(f"  ⏭  跳过(键不存在于新模型): {skipped_missing} 项  ← 原 BN running statistics 等")
 
 
-def freeze_except_layer4(model):
+def  freeze_except_layer4(model):
     """差分学习率策略:
       - backbone.layer4.* : 全部可训练
           → conv 权重: 低 LR (CONV_LR_FACTOR, 防止漂移)

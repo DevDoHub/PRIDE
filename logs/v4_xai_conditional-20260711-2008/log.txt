@@ -1,0 +1,15 @@
+2026-07-11 12:08:59,308 reid_baseline INFO: Loaded pure DCH checkpoint: 342 tensors, missing=0, unexpected=0
+2026-07-11 12:09:17,543 reid_baseline INFO: Basis estimation: 64/256 batches, counts=[2816, 2816, 2560]
+2026-07-11 12:09:29,125 reid_baseline INFO: Basis estimation: 128/256 batches, counts=[5632, 5632, 5120]
+2026-07-11 12:09:40,716 reid_baseline INFO: Basis estimation: 192/256 batches, counts=[8448, 8448, 7680]
+2026-07-11 12:09:52,321 reid_baseline INFO: Basis estimation: 256/256 batches, counts=[11264, 11264, 10240]
+2026-07-11 12:09:53,003 reid_baseline INFO: Source counts: [11264, 11264, 10240]
+2026-07-11 12:09:53,003 reid_baseline INFO: Source mean norms: [1.4351, 1.5891, 1.524]
+2026-07-11 12:09:53,003 reid_baseline INFO: Domain-mean singular values: [0.4744, 0.2781, 0.0]
+2026-07-11 12:09:53,004 reid_baseline INFO: Subspace initialization: rank=32 (2 source-mean + 30 exploratory)
+2026-07-11 12:09:53,052 reid_baseline INFO: Trainable: generator=0.607M, invariant_probe=0.529M
+2026-07-11 12:09:53,319 reid_baseline INFO: Starting conditional XAI: rank=32, probe_steps=1, epochs=10
+2026-07-11 12:09:53,320 reid_baseline.train INFO: V2: Start training (single-forward, mixed-domain)
+2026-07-11 12:09:53,323 reid_baseline.train INFO: V2: Using PyTorch AMP
+2026-07-11 12:09:53,324 reid_baseline.train INFO: V2: Gradient clipping groups: 0 DIDN params, 188 other params
+2026-07-11 12:09:53,325 reid_baseline.train INFO: V2: Alternating invariant-domain probe enabled (1 probe step(s)/batch)

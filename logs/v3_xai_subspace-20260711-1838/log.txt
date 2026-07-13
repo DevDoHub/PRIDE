@@ -1,0 +1,14 @@
+2026-07-11 10:39:02,605 reid_baseline INFO: Loaded pure DCH checkpoint: 342 tensors, missing=0, unexpected=0
+2026-07-11 10:39:21,272 reid_baseline INFO: Basis estimation: 64/256 batches, counts=[2816, 2816, 2560]
+2026-07-11 10:39:32,748 reid_baseline INFO: Basis estimation: 128/256 batches, counts=[5632, 5632, 5120]
+2026-07-11 10:39:44,262 reid_baseline INFO: Basis estimation: 192/256 batches, counts=[8448, 8448, 7680]
+2026-07-11 10:39:55,737 reid_baseline INFO: Basis estimation: 256/256 batches, counts=[11264, 11264, 10240]
+2026-07-11 10:39:56,453 reid_baseline INFO: Source counts: [11264, 11264, 10240]
+2026-07-11 10:39:56,454 reid_baseline INFO: Source mean norms: [1.4355, 1.5923, 1.5243]
+2026-07-11 10:39:56,454 reid_baseline INFO: Domain-mean singular values: [0.4762, 0.2785, 0.0]
+2026-07-11 10:39:56,454 reid_baseline INFO: Subspace initialization: rank=8 (2 source-mean + 6 exploratory)
+2026-07-11 10:39:56,474 reid_baseline INFO: Trainable parameters: 0.017M
+2026-07-11 10:39:56,765 reid_baseline INFO: Starting XAI subspace training: rank=8, epochs=10, iters/epoch=1193
+2026-07-11 10:39:56,765 reid_baseline.train INFO: V2: Start training (single-forward, mixed-domain)
+2026-07-11 10:39:56,768 reid_baseline.train INFO: V2: Using PyTorch AMP
+2026-07-11 10:39:56,769 reid_baseline.train INFO: V2: Gradient clipping groups: 0 DIDN params, 178 other params

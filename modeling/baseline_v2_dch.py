@@ -103,6 +103,51 @@ class MixStyle(nn.Module):
 
         return x_normed * sig_mix + mu_mix
 
+    def cross_domain(self, x, domain_labels, strength=0.8):
+        """Apply donor statistics from a guaranteed different source domain.
+
+        Returns the counterfactual feature and the donor domain for causal
+        style supervision.  Content/spatial structure always comes from x.
+        """
+        if domain_labels is None or x.size(0) != domain_labels.numel():
+            raise ValueError('cross_domain MixStyle requires one domain label per sample')
+        if not 0.0 < strength <= 1.0:
+            raise ValueError('strength must be in (0, 1]')
+
+        permutations = []
+        for index in range(x.size(0)):
+            candidates = torch.nonzero(
+                domain_labels != domain_labels[index], as_tuple=False
+            ).flatten()
+            if candidates.numel() == 0:
+                raise ValueError('cross-domain MixStyle requires at least two domains')
+            choice = torch.randint(candidates.numel(), (1,), device=x.device)
+            permutations.append(candidates[choice])
+        permutation = torch.cat(permutations)
+
+        counterfactual = self.apply_donor(
+            x, x, permutation, strength=strength
+        )
+        return counterfactual, domain_labels[permutation], permutation
+
+    def apply_donor(self, x, donor_reference, permutation, strength=0.8):
+        """Mix x with statistics from fixed donor indices in another tensor."""
+        mu = x.mean(dim=[2, 3], keepdim=True)
+        var = x.var(dim=[2, 3], keepdim=True, unbiased=False)
+        sig = (var + 1e-6).sqrt()
+        normalized = (x - mu) / sig
+
+        donor_mu_all = donor_reference.mean(dim=[2, 3], keepdim=True)
+        donor_var_all = donor_reference.var(
+            dim=[2, 3], keepdim=True, unbiased=False
+        )
+        donor_sig_all = (donor_var_all + 1e-6).sqrt()
+        donor_mu = donor_mu_all[permutation].detach()
+        donor_sig = donor_sig_all[permutation].detach()
+        mixed_mu = (1.0 - strength) * mu + strength * donor_mu
+        mixed_sig = (1.0 - strength) * sig + strength * donor_sig
+        return normalized * mixed_sig + mixed_mu
+
 
 class Bottleneck(nn.Module):
     expansion = 4
@@ -180,7 +225,8 @@ class ResNet(nn.Module):
       - 'didn': DIDN替换BN (Domain-Identity Disentangled Normalization)
     """
     def __init__(self, last_stride=1, layers=(3, 4, 6, 3), use_in_layer4=False, in_layer4_mode='none',
-                 num_domains=3, gate_hidden=128, eta2_stats_dir=None):
+                 num_domains=3, gate_hidden=128, eta2_stats_dir=None,
+                 eta_gate_enabled=True):
         super().__init__()
         self.inplanes = 64
 
@@ -207,7 +253,8 @@ class ResNet(nn.Module):
                 eta2_stats = load_eta2_stats_for_layer4(eta2_stats_dir)
             self.layer4 = self._make_layer_didn(BottleneckDIDN, 512, layers[3], stride=last_stride,
                                                num_domains=num_domains, gate_hidden=gate_hidden,
-                                               eta2_stats=eta2_stats)
+                                               eta2_stats=eta2_stats,
+                                               eta_gate_enabled=eta_gate_enabled)
         else:
             self.layer4 = self._make_layer(Bottleneck, 512, layers[3], stride=last_stride,
                                            use_post_in=(in_layer4_mode == 'post'))
@@ -250,7 +297,7 @@ class ResNet(nn.Module):
         return nn.Sequential(*layers)
 
     def _make_layer_didn(self, block, planes, blocks, stride=1, num_domains=3, gate_hidden=128,
-                         eta2_stats=None):
+                         eta2_stats=None, eta_gate_enabled=True):
         """Make layer with DIDN (Domain-Identity Disentangled Normalization)
 
         eta2_stats: list of dicts [{'eta2_dom': array(C,), 'eta2_id': array(C,)}, ...]
@@ -267,14 +314,16 @@ class ResNet(nn.Module):
         layers = [block(self.inplanes, planes, stride, downsample,
                         num_domains=num_domains, gate_hidden=gate_hidden,
                         eta2_dom=s0['eta2_dom'] if s0 else None,
-                        eta2_id=s0['eta2_id']  if s0 else None)]
+                        eta2_id=s0['eta2_id']  if s0 else None,
+                        eta_gate_enabled=eta_gate_enabled)]
         self.inplanes = planes * block.expansion
         for i in range(1, blocks):
             si = eta2_stats[i] if eta2_stats and i < len(eta2_stats) else None
             layers.append(block(self.inplanes, planes,
                                num_domains=num_domains, gate_hidden=gate_hidden,
                                eta2_dom=si['eta2_dom'] if si else None,
-                               eta2_id=si['eta2_id']  if si else None))
+                               eta2_id=si['eta2_id']  if si else None,
+                               eta_gate_enabled=eta_gate_enabled))
         return nn.Sequential(*layers)
 
     def forward(self, x):
@@ -290,6 +339,42 @@ class ResNet(nn.Module):
         x = self.layer3(x)
         x = self.layer4(x)
         return x
+
+    def forward_counterfactual(self, x, domain_labels, style_strength=0.8,
+                               style_levels=2):
+        """Paired original/cross-domain-style forward with shared content."""
+        x = self.conv1(x)
+        x = self.bn1(x)
+        x = self.relu(x)
+        x = self.maxpool(x)
+        layer1 = self.layer1(x)
+
+        counterfactual_l1, donor_domains, donor_indices = \
+            self.mix_style1.cross_domain(
+                layer1, domain_labels, strength=style_strength
+            )
+
+        # The original branch deliberately bypasses stochastic MixStyle.  Only
+        # the paired branch changes style, making the intervention attributable.
+        original_l2 = self.layer2(layer1)
+        counterfactual_l2 = self.layer2(counterfactual_l1)
+        if style_levels >= 2:
+            counterfactual_l2 = self.mix_style2.apply_donor(
+                counterfactual_l2, original_l2, donor_indices,
+                strength=style_strength
+            )
+
+        original = self.layer3(original_l2)
+        counterfactual = self.layer3(counterfactual_l2)
+        if style_levels >= 3:
+            counterfactual = self.mix_style2.apply_donor(
+                counterfactual, original, donor_indices,
+                strength=style_strength
+            )
+
+        original = self.layer4(original)
+        counterfactual = self.layer4(counterfactual)
+        return original, counterfactual, donor_domains, donor_indices
 
     def load_param(self, model_path):
         """加载标准ImageNet预训练权重"""
@@ -322,7 +407,8 @@ class BaselineV2_DCH(nn.Module):
     def __init__(self, num_classes, last_stride, model_path, neck, neck_feat,
                  model_name, pretrain_choice, num_domains=3,
                  domain_num_classes=None, use_in_layer4=False,
-                 in_layer4_mode='none', gate_hidden=128, eta2_stats_dir=None):
+                 in_layer4_mode='none', gate_hidden=128, eta2_stats_dir=None,
+                 eta_gate_enabled=True):
         super().__init__()
 
         self.num_domains = num_domains
@@ -334,7 +420,8 @@ class BaselineV2_DCH(nn.Module):
         self.backbone = ResNet(last_stride=last_stride, use_in_layer4=use_in_layer4,
                                in_layer4_mode=in_layer4_mode,
                                num_domains=num_domains, gate_hidden=gate_hidden,
-                               eta2_stats_dir=eta2_stats_dir)
+                               eta2_stats_dir=eta2_stats_dir,
+                               eta_gate_enabled=eta_gate_enabled)
 
         if pretrain_choice == 'imagenet' and model_path:
             self.backbone.load_param(model_path)
@@ -369,6 +456,55 @@ class BaselineV2_DCH(nn.Module):
         mode_tag = {'none': '', 'post': '+BN_IN_layer4', 'replace': '+IN_layer4', 'didn': '+DIDN_layer4'}[in_layer4_mode]
         print(f'[DCH{mode_tag}] 1 backbone + {num_domains} domain heads, params ~{self._count_params()/1e6:.1f}M')
 
+        # Optional XAI domain-subspace module.  It is attached by the dedicated
+        # fine-tuning entry point so the original DCH/DIDN checkpoints and
+        # ablations remain unchanged.
+        self.embedding_disentangler = None
+        self._freeze_backbone_stats = False
+        self._freeze_early_backbone_stats = False
+        self._freeze_reid_head_stats = False
+
+    def set_embedding_disentangler(self, module):
+        self.embedding_disentangler = module
+
+    def freeze_backbone_stats(self, enabled=True):
+        """Keep the frozen backbone (including BN buffers) in eval mode."""
+        self._freeze_backbone_stats = enabled
+        if enabled:
+            self.backbone.eval()
+
+    def freeze_reid_head_stats(self, enabled=True):
+        """Prevent frozen BNNeck buffers from drifting during adapter tuning."""
+        self._freeze_reid_head_stats = enabled
+        if enabled:
+            self.bottleneck_agg.eval()
+            self.expert_bnnecks.eval()
+
+    def freeze_early_backbone_stats(self, enabled=True):
+        """Freeze stem/layer1-3 BN buffers while layer4 remains trainable."""
+        self._freeze_early_backbone_stats = enabled
+        if enabled:
+            self.backbone.bn1.eval()
+            self.backbone.layer1.eval()
+            self.backbone.layer2.eval()
+            self.backbone.layer3.eval()
+
+    def train(self, mode=True):
+        super().train(mode)
+        if mode and self._freeze_backbone_stats:
+            self.backbone.eval()
+            if self.embedding_disentangler is not None:
+                self.embedding_disentangler.train()
+        elif mode and self._freeze_early_backbone_stats:
+            self.backbone.bn1.eval()
+            self.backbone.layer1.eval()
+            self.backbone.layer2.eval()
+            self.backbone.layer3.eval()
+        if mode and self._freeze_reid_head_stats:
+            self.bottleneck_agg.eval()
+            self.expert_bnnecks.eval()
+        return self
+
     def _count_params(self):
         """计算总参数数"""
         return sum(p.numel() for p in self.parameters())
@@ -396,8 +532,57 @@ class BaselineV2_DCH(nn.Module):
             训练: dict with scores and features
             推理: (B, 2048) BNNeck_agg features
         """
-        feat_map = self.backbone(x)
-        f_inv = self.gap(feat_map).flatten(1)  # (B, 2048)
+        counterfactual_map = None
+        donor_domains = None
+        donor_indices = None
+        use_counterfactual = (
+            self.training
+            and self.embedding_disentangler is not None
+            and getattr(self.embedding_disentangler, 'requires_counterfactual', False)
+        )
+        if use_counterfactual:
+            counterfactual_mode = getattr(
+                self.embedding_disentangler,
+                'counterfactual_mode', 'feature_mixstyle'
+            )
+            if counterfactual_mode == 'fourier':
+                counterfactual_images, donor_domains, donor_indices = \
+                    self.embedding_disentangler.make_counterfactual_images(
+                        x, domain_labels
+                    )
+                feat_map = self.backbone(x)
+                counterfactual_map = self.backbone(counterfactual_images)
+            else:
+                feat_map, counterfactual_map, donor_domains, donor_indices = \
+                    self.backbone.forward_counterfactual(
+                        x, domain_labels,
+                        style_strength=self.embedding_disentangler.style_strength,
+                        style_levels=self.embedding_disentangler.style_levels,
+                    )
+        else:
+            feat_map = self.backbone(x)
+        f_raw = self.gap(feat_map).flatten(1)  # (B, 2048)
+        subspace_outputs = None
+        counterfactual_outputs = None
+        if self.embedding_disentangler is not None:
+            subspace_outputs = self.embedding_disentangler(f_raw)
+            # This is the only feature path visible to every ReID head and to
+            # inference, so the removed domain component cannot bypass it.
+            f_inv = subspace_outputs['identity_features']
+        else:
+            f_inv = f_raw
+
+        if counterfactual_map is not None:
+            f_counterfactual_raw = self.gap(counterfactual_map).flatten(1)
+            counterfactual_outputs = self.embedding_disentangler(
+                f_counterfactual_raw
+            )
+            counterfactual_outputs.update({
+                'raw_features': f_counterfactual_raw,
+                'donor_domains': donor_domains,
+                'donor_indices': donor_indices,
+                'donor_strength': self.embedding_disentangler.effective_style_strength,
+            })
 
         # 收集DIDN辅助输出 (仅当使用DIDN模式时)
         didn_outputs = []
@@ -411,6 +596,14 @@ class BaselineV2_DCH(nn.Module):
             # Aggregation: 全样本 → 全局ID分类
             f_agg_bn = self.bottleneck_agg(f_inv)
             score_agg = self.classifier_agg(f_agg_bn)
+
+            if counterfactual_outputs is not None:
+                f_counterfactual = counterfactual_outputs['identity_features']
+                f_counterfactual_bn = self.bottleneck_agg(f_counterfactual)
+                counterfactual_outputs.update({
+                    'feat_agg_bn': f_counterfactual_bn,
+                    'score_agg': self.classifier_agg(f_counterfactual_bn),
+                })
 
             # Expert Heads: 域内样本 → 域ID分类
             expert_outputs = []
@@ -437,6 +630,8 @@ class BaselineV2_DCH(nn.Module):
                 'expert_outputs': expert_outputs,
                 'didn_outputs': didn_outputs,    # DIDN对抗域预测 (空列表当非 DIDN 模式)
                 'domain_labels': domain_labels,  # 透传域标签给损失函数
+                'subspace_outputs': subspace_outputs,
+                'counterfactual_outputs': counterfactual_outputs,
             }
         else:
             # 推理: 仅使用 agg (完全标准 ResNet-50 + BNNeck)

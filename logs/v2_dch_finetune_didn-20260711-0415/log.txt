@@ -1,0 +1,5 @@
+2026-07-10 20:15:08,084 reid_baseline INFO: [FINETUNE] DCH → DIDN: 仅训练 layer4, 10 轮
+2026-07-10 20:15:08,084 reid_baseline INFO:   预训练权重 : /root/reid-strong-baseline/resnet50_model_120.pth
+2026-07-10 20:15:08,084 reid_baseline INFO:   输出目录   : ./logs/v2_dch_finetune_didn-20260711-0415/
+2026-07-10 20:15:08,084 reid_baseline INFO:   配置文件   : configs/multi_domain_dch_finetune_didn.yml
+2026-07-10 20:15:09,545 reid_baseline INFO:   num_classes=13742, num_domains=3, iters/epoch=1193

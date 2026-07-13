@@ -625,7 +625,12 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
         loss_triplet_agg = triplet(feat_before_bn, target_agg, normalize_feature=True)[0]
 
         # 3. Center loss (all samples, using BNNeck features, global ID space)
-        loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_agg_bn, target_agg)
+        if getattr(cfg.SOLVER, 'DISABLE_CENTER_LOSS', False):
+            # Model-only fine-tuning checkpoints do not include trained center
+            # vectors; random centers can dominate a small subspace update.
+            loss_center = feat_agg_bn.new_zeros(())
+        else:
+            loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_agg_bn, target_agg)
 
         # ====== Expert Losses (domain-specific supervision) ======
         loss_cls_expert = torch.tensor(0.0, device=score_agg.device)
@@ -685,6 +690,364 @@ def make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes=None):
                 logger.info(f"  adv={loss_adv.item():.4f} (w={didn_adv_weight}, g_mean={gate_mean:.4f}, g_std={gate_std:.4f})")
             logger.info(f"  total={total_loss.item():.4f} (expert_weight={expert_loss_weight})\n")
 
+        return total_loss
+
+    return loss_func, center_criterion
+
+
+def make_loss_with_center_v2_xai_subspace(cfg, num_classes,
+                                           domain_num_classes=None):
+    """DCH ReID objective plus explicit orthogonal disentanglement losses."""
+    base_loss_func, center_criterion = make_loss_with_center_v2_dch(
+        cfg, num_classes, domain_num_classes
+    )
+    from modeling.xai_subspace import (
+        domain_covariance_loss,
+        relational_identity_loss,
+    )
+
+    capture_weight = getattr(cfg.SOLVER, 'SUBSPACE_CAPTURE_WEIGHT', 0.2)
+    remove_weight = getattr(cfg.SOLVER, 'SUBSPACE_REMOVE_WEIGHT', 1.0)
+    relation_weight = getattr(cfg.SOLVER, 'SUBSPACE_RELATION_WEIGHT', 0.5)
+    anchor_weight = getattr(cfg.SOLVER, 'SUBSPACE_ANCHOR_WEIGHT', 0.1)
+
+    def loss_func(output_dict, target_domain, target_agg):
+        total_loss = base_loss_func(output_dict, target_domain, target_agg)
+        aux = output_dict.get('subspace_outputs')
+        domain_labels = output_dict.get('domain_labels')
+        if aux is None or domain_labels is None:
+            return total_loss
+
+        loss_capture = F.cross_entropy(
+            aux['domain_logits'].float(), domain_labels
+        )
+        loss_remove = domain_covariance_loss(
+            aux['identity_features'], domain_labels,
+            aux['domain_logits'].size(1)
+        )
+        loss_cov_raw = domain_covariance_loss(
+            aux['teacher_features'], domain_labels,
+            aux['domain_logits'].size(1)
+        )
+        loss_relation = relational_identity_loss(
+            aux['identity_features'], aux['teacher_features']
+        )
+
+        disentangler = output_dict.get('embedding_disentangler')
+        if disentangler is None:
+            # The model places this scalar in the output to avoid searching the
+            # module tree from inside a loss closure.
+            loss_anchor = aux.get('anchor_loss', total_loss.new_zeros(()))
+        else:
+            loss_anchor = disentangler.anchor_loss()
+
+        total_loss = (
+            total_loss
+            + capture_weight * loss_capture
+            + remove_weight * loss_remove
+            + relation_weight * loss_relation
+            + anchor_weight * loss_anchor
+        )
+
+        counter = getattr(loss_func, '_counter', 0) + 1
+        loss_func._counter = counter
+        if counter % 100 == 0:
+            with torch.no_grad():
+                domain_acc = (
+                    aux['domain_logits'].argmax(1) == domain_labels
+                ).float().mean()
+                predictions = aux['domain_logits'].argmax(1)
+                per_domain_acc = []
+                for domain_id in range(aux['domain_logits'].size(1)):
+                    domain_mask = domain_labels == domain_id
+                    if domain_mask.any():
+                        accuracy = (
+                            predictions[domain_mask] == domain_id
+                        ).float().mean().item()
+                        per_domain_acc.append(round(accuracy, 3))
+                    else:
+                        per_domain_acc.append(None)
+                removed_ratio = (
+                    aux['domain_component'].float().norm(dim=1).mean()
+                    / aux['teacher_features'].float().norm(dim=1).mean().clamp_min(1e-12)
+                )
+                suppression_ratio = (
+                    1.0 - loss_remove / loss_cov_raw.clamp_min(1e-12)
+                )
+            logger.info(
+                "[XAI Subspace] capture=%.4f acc=%.3f per_domain=%s, "
+                "cov_raw=%.6f cov_id=%.6f suppression=%.3f, "
+                "relation=%.6f anchor=%.6f shift=%.6f angle=%.2fdeg, "
+                "removed_norm=%.3f",
+                loss_capture.item(), domain_acc.item(), per_domain_acc,
+                loss_cov_raw.item(), loss_remove.item(), suppression_ratio.item(),
+                loss_relation.item(), loss_anchor.item(),
+                aux['subspace_shift'].item(), aux['max_principal_angle'].item(),
+                removed_ratio.item()
+            )
+
+        return total_loss
+
+    return loss_func, center_criterion
+
+
+def make_loss_with_center_v2_xai_conditional(cfg, num_classes,
+                                              domain_num_classes=None):
+    """DCH objective plus conditional residual and strong-probe confusion."""
+    base_loss_func, center_criterion = make_loss_with_center_v2_dch(
+        cfg, num_classes, domain_num_classes
+    )
+    from modeling.xai_subspace import (
+        domain_covariance_loss,
+        relational_identity_loss,
+    )
+    from modeling.xai_conditional import (
+        domain_coral_loss,
+        uniform_domain_confusion_loss,
+    )
+
+    capture_weight = cfg.SOLVER.CONDITIONAL_CAPTURE_WEIGHT
+    confusion_weight = cfg.SOLVER.CONDITIONAL_CONFUSION_WEIGHT
+    covariance_weight = cfg.SOLVER.CONDITIONAL_COV_WEIGHT
+    coral_weight = cfg.SOLVER.CONDITIONAL_CORAL_WEIGHT
+    relation_weight = cfg.SOLVER.CONDITIONAL_RELATION_WEIGHT
+    cosine_weight = cfg.SOLVER.CONDITIONAL_COSINE_WEIGHT
+    compact_weight = cfg.SOLVER.CONDITIONAL_COMPACT_WEIGHT
+    intervention_warmup_iters = max(
+        int(cfg.SOLVER.CONDITIONAL_INTERVENTION_WARMUP_ITERS), 1
+    )
+
+    def loss_func(output_dict, target_domain, target_agg):
+        total_loss = base_loss_func(output_dict, target_domain, target_agg)
+        aux = output_dict.get('subspace_outputs')
+        domain_labels = output_dict.get('domain_labels')
+        if aux is None or domain_labels is None:
+            return total_loss
+
+        loss_capture = F.cross_entropy(aux['domain_logits'].float(), domain_labels)
+        loss_confusion = uniform_domain_confusion_loss(
+            aux['invariant_domain_logits']
+        )
+        loss_cov_identity = domain_covariance_loss(
+            aux['identity_features'], domain_labels,
+            aux['domain_logits'].size(1)
+        )
+        loss_cov_raw = domain_covariance_loss(
+            aux['teacher_features'], domain_labels,
+            aux['domain_logits'].size(1)
+        )
+        loss_coral_identity = domain_coral_loss(
+            aux['identity_sketch'], domain_labels
+        )
+        loss_coral_raw = domain_coral_loss(
+            aux['teacher_sketch'], domain_labels
+        )
+        loss_relation = relational_identity_loss(
+            aux['identity_features'], aux['teacher_features']
+        )
+        loss_cosine = 1.0 - F.cosine_similarity(
+            aux['identity_features'].float(),
+            aux['teacher_features'].detach().float(), dim=1
+        ).mean()
+        # The module enforces a hard residual cap; this term is retained as an
+        # optional diagnostic/secondary penalty and is zero by default.
+        loss_compact = aux['residual_ratio'].pow(2)
+
+        counter = getattr(loss_func, '_counter', 0) + 1
+        loss_func._counter = counter
+        intervention_scale = min(counter / intervention_warmup_iters, 1.0)
+        # CORAL magnitudes depend on sketch scale.  Optimize a dimensionless
+        # ratio relative to the frozen baseline covariance instead.
+        loss_coral_relative = (
+            loss_coral_identity / loss_coral_raw.detach().clamp_min(1e-12)
+        )
+
+        total_loss = (
+            total_loss
+            + capture_weight * loss_capture
+            + intervention_scale * confusion_weight * loss_confusion
+            + intervention_scale * covariance_weight * loss_cov_identity
+            + intervention_scale * coral_weight * loss_coral_relative
+            + relation_weight * loss_relation
+            + cosine_weight * loss_cosine
+            + compact_weight * loss_compact
+        )
+
+        if counter % 100 == 0:
+            with torch.no_grad():
+                capture_predictions = aux['domain_logits'].argmax(1)
+                probe_predictions = aux['invariant_domain_logits'].argmax(1)
+                capture_acc = (capture_predictions == domain_labels).float().mean()
+                probe_acc = (probe_predictions == domain_labels).float().mean()
+                per_domain_probe = []
+                for domain_id in range(aux['domain_logits'].size(1)):
+                    mask = domain_labels == domain_id
+                    per_domain_probe.append(round(
+                        (probe_predictions[mask] == domain_id).float().mean().item(), 3
+                    ))
+                cov_suppression = 1.0 - (
+                    loss_cov_identity / loss_cov_raw.clamp_min(1e-12)
+                )
+                coral_suppression = 1.0 - (
+                    loss_coral_identity / loss_coral_raw.clamp_min(1e-12)
+                )
+                probe_train_loss = aux.get(
+                    'probe_train_loss', loss_confusion.new_tensor(float('nan'))
+                )
+
+            logger.info(
+                "[XAI Conditional] capture=%.4f acc=%.3f, "
+                "probe_train=%.4f probe_acc=%.3f per_domain=%s confusion=%.4f, "
+                "cov_raw=%.6f cov_id=%.6f cov_sup=%.3f, "
+                "coral_raw=%.3e coral_id=%.3e coral_sup=%.3f, "
+                "ramp=%.3f relation=%.6f cosine=%.6f, "
+                "residual=%.3f cap_active=%.3f compact=%.6f",
+                loss_capture.item(), capture_acc.item(),
+                probe_train_loss.item(), probe_acc.item(), per_domain_probe,
+                loss_confusion.item(), loss_cov_raw.item(),
+                loss_cov_identity.item(), cov_suppression.item(),
+                loss_coral_raw.item(), loss_coral_identity.item(),
+                coral_suppression.item(), intervention_scale,
+                loss_relation.item(), loss_cosine.item(),
+                aux['residual_ratio'].item(), aux['cap_active_ratio'].item(),
+                loss_compact.item()
+            )
+        return total_loss
+
+    return loss_func, center_criterion
+
+
+def make_loss_with_center_v2_xai_counterfactual(cfg, num_classes,
+                                                 domain_num_classes=None):
+    """Same-person cross-domain-style counterfactual disentanglement loss."""
+    base_loss_func, center_criterion = make_loss_with_center_v2_dch(
+        cfg, num_classes, domain_num_classes
+    )
+    from modeling.xai_subspace import relational_identity_loss
+    from modeling.xai_counterfactual import soft_style_cross_entropy
+
+    xent_counterfactual = CrossEntropyLabelSmooth(num_classes=num_classes)
+    triplet = TripletLoss(cfg.SOLVER.MARGIN)
+    warmup_iters = max(int(cfg.SOLVER.CF_WARMUP_ITERS), 1)
+
+    def loss_func(output_dict, target_domain, target_agg):
+        total_loss = base_loss_func(output_dict, target_domain, target_agg)
+        original = output_dict.get('subspace_outputs')
+        counterfactual = output_dict.get('counterfactual_outputs')
+        domain_labels = output_dict.get('domain_labels')
+        if original is None or counterfactual is None or domain_labels is None:
+            return total_loss
+
+        counterfactual_identity = counterfactual['identity_features'].float()
+        original_identity = original['identity_features'].float()
+        loss_cf_cls = xent_counterfactual(
+            counterfactual['score_agg'], target_agg
+        )
+        loss_cf_triplet = triplet(
+            counterfactual_identity, target_agg, normalize_feature=True
+        )[0]
+
+        loss_identity_consistency = 1.0 - F.cosine_similarity(
+            original_identity, counterfactual_identity, dim=1
+        ).mean()
+        loss_cf_relation = relational_identity_loss(
+            counterfactual_identity, original_identity.detach()
+        )
+
+        loss_style_original = F.cross_entropy(
+            original['domain_logits'].float(), domain_labels
+        )
+        loss_style_counterfactual = soft_style_cross_entropy(
+            counterfactual['domain_logits'], domain_labels,
+            counterfactual['donor_domains'],
+            counterfactual['donor_strength'],
+        )
+        loss_style = 0.5 * (
+            loss_style_original + loss_style_counterfactual
+        )
+
+        raw_delta = (
+            counterfactual['raw_features'].float()
+            - original['teacher_features'].detach().float()
+        )
+        domain_delta = (
+            counterfactual['domain_component'].float()
+            - original['domain_component'].float()
+        )
+        loss_delta_direction = 1.0 - F.cosine_similarity(
+            domain_delta, raw_delta.detach(), dim=1
+        ).mean()
+        loss_delta_magnitude = F.smooth_l1_loss(
+            domain_delta.norm(dim=1), raw_delta.detach().norm(dim=1)
+        )
+        loss_delta = loss_delta_direction + loss_delta_magnitude
+
+        loss_original_relation = relational_identity_loss(
+            original_identity, original['teacher_features']
+        )
+        loss_original_cosine = 1.0 - F.cosine_similarity(
+            original_identity,
+            original['teacher_features'].detach().float(), dim=1
+        ).mean()
+
+        counter = getattr(loss_func, '_counter', 0) + 1
+        loss_func._counter = counter
+        ramp = min(counter / warmup_iters, 1.0)
+        total_loss = (
+            total_loss
+            + ramp * cfg.SOLVER.CF_REID_WEIGHT * (
+                loss_cf_cls + loss_cf_triplet
+            )
+            + ramp * cfg.SOLVER.CF_CONSISTENCY_WEIGHT * (
+                loss_identity_consistency + loss_cf_relation
+            )
+            + ramp * cfg.SOLVER.CF_STYLE_WEIGHT * loss_style
+            + ramp * cfg.SOLVER.CF_DELTA_WEIGHT * loss_delta
+            + cfg.SOLVER.CF_RELATION_WEIGHT * loss_original_relation
+            + cfg.SOLVER.CF_COSINE_WEIGHT * loss_original_cosine
+        )
+
+        if counter % 100 == 0:
+            with torch.no_grad():
+                original_style_acc = (
+                    original['domain_logits'].argmax(1) == domain_labels
+                ).float().mean()
+                donor_style_acc = (
+                    counterfactual['domain_logits'].argmax(1)
+                    == counterfactual['donor_domains']
+                ).float().mean()
+                raw_shift = (
+                    raw_delta.norm(dim=1).mean()
+                    / original['teacher_features'].float().norm(
+                        dim=1
+                    ).mean().clamp_min(1e-12)
+                )
+                invariant_shift = (
+                    (counterfactual_identity - original_identity).norm(dim=1).mean()
+                    / original_identity.norm(dim=1).mean().clamp_min(1e-12)
+                )
+                explained = (
+                    domain_delta.norm(dim=1).mean()
+                    / raw_delta.norm(dim=1).mean().clamp_min(1e-12)
+                )
+            logger.info(
+                "[XAI Counterfactual] ramp=%.3f cf_cls=%.4f cf_tri=%.4f, "
+                "id_cons=%.6f cf_rel=%.6f, style=%.4f "
+                "orig_acc=%.3f donor_acc=%.3f, delta_dir=%.4f "
+                "delta_mag=%.4f explained=%.3f, raw_shift=%.3f "
+                "inv_shift=%.3f, orig_rel=%.6f orig_cos=%.6f, "
+                "residual=%.3f/%.3f cap=%.3f/%.3f",
+                ramp, loss_cf_cls.item(), loss_cf_triplet.item(),
+                loss_identity_consistency.item(), loss_cf_relation.item(),
+                loss_style.item(), original_style_acc.item(),
+                donor_style_acc.item(), loss_delta_direction.item(),
+                loss_delta_magnitude.item(), explained.item(), raw_shift.item(),
+                invariant_shift.item(), loss_original_relation.item(),
+                loss_original_cosine.item(), original['residual_ratio'].item(),
+                counterfactual['residual_ratio'].item(),
+                original['cap_active_ratio'].item(),
+                counterfactual['cap_active_ratio'].item()
+            )
         return total_loss
 
     return loss_func, center_criterion

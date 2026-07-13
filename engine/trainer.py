@@ -8,6 +8,7 @@ import logging
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from ignite.engine import Engine, Events
 from ignite.handlers import ModelCheckpoint, Timer
 from ignite.metrics import RunningAverage
@@ -465,7 +466,9 @@ def do_train_with_center(
 
 def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_center,
                                   loss_fn, center_loss_weight,
-                                  device=None, use_fp16=False, freeze_backbone_iters=500):
+                                  device=None, use_fp16=False, freeze_backbone_iters=500,
+                                  probe_optimizer=None, probe_steps=1,
+                                  grl_total_iters=None):
     """Trainer for BaselineV2 (EGDIL: single forward pass, mixed-domain batches)"""
     v2_logger = logging.getLogger("reid_baseline.train")
 
@@ -484,8 +487,11 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
     v2_backbone_frozen = [False]
     v2_backbone_unfrozen = [False]
 
-    # DIDN GRL alpha schedule: total iters for DANN warmup
-    v2_total_iters = [0]  # will be set on first epoch
+    # Explicitly use the duration of this run. Ignite state is not guaranteed
+    # to expose max_epochs/epoch_length during the first update.
+    if grl_total_iters is not None:
+        grl_total_iters = max(int(grl_total_iters), 1)
+        v2_logger.info(f"V2: GRL alpha schedule over {grl_total_iters} iterations")
 
     def _freeze_backbone_v2(actual_model):
         """冻结backbone，但豁免DIDN模块（让domain_cls在freeze期间预训练）"""
@@ -524,6 +530,42 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
         if id(p) not in didn_param_ids:
             other_params.append(p)
     v2_logger.info(f"V2: Gradient clipping groups: {len(didn_params)} DIDN params, {len(other_params)} other params")
+    if probe_optimizer is not None:
+        v2_logger.info(
+            f"V2: Alternating invariant-domain probe enabled ({probe_steps} probe step(s)/batch)"
+        )
+
+    def _update_invariant_probe(output_dict, domain_labels, actual_model):
+        """Train probe on detached fi, then freeze it for generator gradients."""
+        if probe_optimizer is None:
+            return
+        aux = output_dict.get('subspace_outputs')
+        module = getattr(actual_model, 'embedding_disentangler', None)
+        if aux is None or module is None or not hasattr(module, 'probe_logits'):
+            return
+
+        identity_detached = aux['identity_features'].detach().float()
+        module.set_probe_trainable(True)
+        probe_loss = None
+        for _ in range(max(int(probe_steps), 1)):
+            probe_optimizer.zero_grad()
+            with torch.cuda.amp.autocast(enabled=False):
+                probe_logits = module.probe_logits(identity_detached)
+                probe_loss = F.cross_entropy(probe_logits, domain_labels)
+            probe_loss.backward()
+            torch.nn.utils.clip_grad_norm_(
+                module.invariant_probe.parameters(), max_norm=5.0
+            )
+            probe_optimizer.step()
+        probe_optimizer.zero_grad()
+
+        # Freeze probe weights, recompute logits, and retain the differentiable
+        # path from the fixed strong probe back to identity_features.
+        module.set_probe_trainable(False)
+        aux['invariant_domain_logits'] = module.probe_logits(
+            aux['identity_features']
+        )
+        aux['probe_train_loss'] = probe_loss.detach()
 
     def _update_v2(engine, batch):
         v2_iter_counter[0] += 1
@@ -552,16 +594,9 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
 
         # DIDN: update GRL alpha with DANN schedule
         if hasattr(actual_model, 'update_grl_alpha'):
-            if v2_total_iters[0] == 0:
-                # Estimate total iters from engine state (epochs × iters_per_epoch)
-                # Fallback: use a large number so alpha ramps slowly
-                try:
-                    n_epochs = engine.state.max_epochs
-                    iters_per_epoch = engine.state.epoch_length
-                    v2_total_iters[0] = n_epochs * iters_per_epoch
-                except:
-                    v2_total_iters[0] = 120 * 1116  # fallback
-            actual_model.update_grl_alpha(current_iter, v2_total_iters[0])
+            if grl_total_iters is None:
+                raise ValueError("grl_total_iters must be provided for DIDN GRL scheduling")
+            actual_model.update_grl_alpha(current_iter, grl_total_iters)
 
         optimizer.zero_grad()
         optimizer_center.zero_grad()
@@ -575,6 +610,8 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
         if use_fp16 and scaler is not None:
             with torch.cuda.amp.autocast():
                 output_dict = model(img, domain_label)
+            _update_invariant_probe(output_dict, domain_label, actual_model)
+            with torch.cuda.amp.autocast():
                 loss = loss_fn(output_dict, target, target_agg)
 
             # NaN 诊断: 检测 forward pass 和 loss 中的 NaN
@@ -609,6 +646,9 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
                 # 跳过这个 batch
                 optimizer.zero_grad()
                 optimizer_center.zero_grad()
+                module = getattr(actual_model, 'embedding_disentangler', None)
+                if module is not None and hasattr(module, 'set_probe_trainable'):
+                    module.set_probe_trainable(True)
                 acc = (output_dict['score_agg'].max(1)[1] == target_agg).float().mean()
                 return loss.item(), acc.item()
 
@@ -648,6 +688,7 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
                 v2_logger.error(f"  step_skipped={step_skipped}, scale={scaler.get_scale()}")
         else:
             output_dict = model(img, domain_label)
+            _update_invariant_probe(output_dict, domain_label, actual_model)
             loss = loss_fn(output_dict, target, target_agg)
 
             loss.backward()
@@ -662,6 +703,10 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
                     param.grad.data *= (1. / center_loss_weight)
                     torch.nn.utils.clip_grad_norm_([param], max_norm=10.0)
             optimizer_center.step()
+
+        module = getattr(actual_model, 'embedding_disentangler', None)
+        if module is not None and hasattr(module, 'set_probe_trainable'):
+            module.set_probe_trainable(True)
 
         acc = (output_dict['score_agg'].max(1)[1] == target_agg).float().mean()
         return loss.item(), acc.item()
@@ -691,7 +736,8 @@ def create_supervised_evaluator_v2(model, metrics, device=None):
 
 
 def do_train_v2(cfg, model, center_criterion, train_loader, val_loader,
-                optimizer, optimizer_center, scheduler, loss_fn, num_query, start_epoch):
+                optimizer, optimizer_center, scheduler, loss_fn, num_query, start_epoch,
+                probe_optimizer=None, probe_steps=1):
     """Training loop for BaselineV2"""
     v2_log_period = cfg.SOLVER.LOG_PERIOD
     v2_checkpoint_period = cfg.SOLVER.CHECKPOINT_PERIOD
@@ -714,30 +760,37 @@ def do_train_v2(cfg, model, center_criterion, train_loader, val_loader,
     v2_trainer = create_supervised_trainer_v2(
         model, center_criterion, optimizer, optimizer_center, loss_fn,
         cfg.SOLVER.CENTER_LOSS_WEIGHT, device=v2_device, use_fp16=v2_use_fp16,
-        freeze_backbone_iters=v2_freeze_iters)
+        freeze_backbone_iters=v2_freeze_iters,
+        probe_optimizer=probe_optimizer, probe_steps=probe_steps,
+        grl_total_iters=v2_epochs * len(train_loader))
 
     v2_evaluator = create_supervised_evaluator_v2(
         model,
         metrics={'r1_mAP': R1_mAP(num_query, max_rank=50, feat_norm=cfg.TEST.FEAT_NORM)},
         device=v2_device)
 
+    v2_checkpoint_objects = {
+        'model': model,
+        'optimizer': optimizer,
+        'center_param': center_criterion,
+        'optimizer_center': optimizer_center,
+    }
+    if probe_optimizer is not None:
+        v2_checkpoint_objects['probe_optimizer'] = probe_optimizer
+
     try:
         # newer ignite: no save_interval param
         v2_checkpointer = ModelCheckpoint(v2_output_dir, cfg.MODEL.NAME,
                                        n_saved=10, require_empty=False)
         v2_trainer.add_event_handler(Events.EPOCH_COMPLETED(every=v2_checkpoint_period), v2_checkpointer,
-                                  {'model': model, 'optimizer': optimizer,
-                                   'center_param': center_criterion,
-                                   'optimizer_center': optimizer_center})
+                                  v2_checkpoint_objects)
     except (ValueError, TypeError):
         # older ignite: requires save_interval
         v2_checkpointer = ModelCheckpoint(v2_output_dir, cfg.MODEL.NAME,
                                        save_interval=v2_checkpoint_period,
                                        n_saved=10, require_empty=False)
         v2_trainer.add_event_handler(Events.EPOCH_COMPLETED, v2_checkpointer,
-                                  {'model': model, 'optimizer': optimizer,
-                                   'center_param': center_criterion,
-                                   'optimizer_center': optimizer_center})
+                                  v2_checkpoint_objects)
 
     v2_timer = Timer(average=True)
     v2_timer.attach(v2_trainer, start=Events.EPOCH_STARTED, resume=Events.ITERATION_STARTED,

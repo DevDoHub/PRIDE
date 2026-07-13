@@ -32,6 +32,7 @@ def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
         in_layer4_mode = getattr(cfg.MODEL, 'IN_LAYER4_MODE', 'none')
         gate_hidden = getattr(cfg.MODEL, 'DIDN_GATE_HIDDEN', 128)
         eta2_stats_dir = getattr(cfg.MODEL, 'ETA2_STATS_DIR', None) or None
+        eta_gate_enabled = getattr(cfg.MODEL, 'ETA_GATE_ENABLED', True)
         model = BaselineV2_DCH(
             num_classes,
             cfg.MODEL.LAST_STRIDE,
@@ -46,6 +47,7 @@ def build_model(cfg, num_classes, num_domains=2, domain_num_classes=None):
             in_layer4_mode=in_layer4_mode,
             gate_hidden=gate_hidden,
             eta2_stats_dir=eta2_stats_dir,
+            eta_gate_enabled=eta_gate_enabled,
         )
     elif architecture == 'v3':
         model = BaselineV3(

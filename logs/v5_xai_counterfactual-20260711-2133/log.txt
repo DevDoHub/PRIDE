@@ -1,0 +1,273 @@
+2026-07-11 13:33:11,799 reid_baseline INFO: Loaded pure DCH checkpoint: 342 tensors, missing=0, unexpected=0
+2026-07-11 13:33:29,984 reid_baseline INFO: Basis estimation: 64/256 batches, counts=[2816, 2816, 2560]
+2026-07-11 13:33:41,649 reid_baseline INFO: Basis estimation: 128/256 batches, counts=[5632, 5632, 5120]
+2026-07-11 13:33:53,298 reid_baseline INFO: Basis estimation: 192/256 batches, counts=[8448, 8448, 7680]
+2026-07-11 13:34:04,929 reid_baseline INFO: Basis estimation: 256/256 batches, counts=[11264, 11264, 10240]
+2026-07-11 13:34:05,649 reid_baseline INFO: Source counts: [11264, 11264, 10240]
+2026-07-11 13:34:05,649 reid_baseline INFO: Source mean norms: [1.4354, 1.589, 1.5241]
+2026-07-11 13:34:05,649 reid_baseline INFO: Domain-mean singular values: [0.4744, 0.278, 0.0]
+2026-07-11 13:34:05,649 reid_baseline INFO: Subspace initialization: rank=32 (2 source-mean + 30 exploratory)
+2026-07-11 13:34:05,679 reid_baseline INFO: Trainable counterfactual generator: 0.607M, rank=32, style=0.80
+2026-07-11 13:34:05,951 reid_baseline INFO: Starting counterfactual XAI: epochs=10, iters/epoch=1193
+2026-07-11 13:34:05,951 reid_baseline.train INFO: V2: Start training (single-forward, mixed-domain)
+2026-07-11 13:34:05,954 reid_baseline.train INFO: V2: Using PyTorch AMP
+2026-07-11 13:34:05,955 reid_baseline.train INFO: V2: Gradient clipping groups: 0 DIDN params, 182 other params
+2026-07-11 13:34:11,581 reid_baseline.train WARNING: ⚠️ Scaler detected inf grads at iter 7, scale: 65536.0 → 32768.0, skipping both optimizers
+2026-07-11 13:34:13,703 reid_baseline.train WARNING: ⚠️ Scaler detected inf grads at iter 15, scale: 32768.0 → 16384.0, skipping both optimizers
+2026-07-11 13:34:15,010 reid_baseline.train INFO: Epoch[1] Iter[20/1193] Loss: 2.471, Acc: 1.000, Lr: 1.80e-05
+2026-07-11 13:34:20,185 reid_baseline.train INFO: Epoch[1] Iter[40/1193] Loss: 2.514, Acc: 1.000, Lr: 2.60e-05
+2026-07-11 13:34:20,709 reid_baseline.train WARNING: ⚠️ Scaler detected inf grads at iter 42, scale: 16384.0 → 8192.0, skipping both optimizers
+2026-07-11 13:34:25,734 reid_baseline.train INFO: Epoch[1] Iter[60/1193] Loss: 2.575, Acc: 1.000, Lr: 3.40e-05
+2026-07-11 13:34:31,153 reid_baseline.train INFO: Epoch[1] Iter[80/1193] Loss: 2.646, Acc: 1.000, Lr: 4.20e-05
+2026-07-11 13:34:36,514 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=100:
+2026-07-11 13:34:36,514 reid_baseline.debug INFO:   cls_agg=1.3109, trip_agg=0.0000
+2026-07-11 13:34:36,515 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:34:36,515 reid_baseline.debug INFO:   cls_expert=1.1401, trip_expert=0.0000
+2026-07-11 13:34:36,515 reid_baseline.debug INFO:   total=2.4510 (expert_weight=1.0)
+
+2026-07-11 13:34:36,523 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.083 cf_cls=1.3118 cf_tri=0.0000, id_cons=0.000833 cf_rel=0.000007, style=1.0983 orig_acc=0.344 donor_acc=0.367, delta_dir=0.8881 delta_mag=0.0035 explained=0.011, raw_shift=0.038 inv_shift=0.038, orig_rel=0.000007 orig_cos=0.000080, residual=0.012/0.012 cap=0.000/0.000
+2026-07-11 13:34:36,563 reid_baseline.train INFO: Epoch[1] Iter[100/1193] Loss: 2.724, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:34:41,836 reid_baseline.train INFO: Epoch[1] Iter[120/1193] Loss: 2.807, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:34:47,224 reid_baseline.train INFO: Epoch[1] Iter[140/1193] Loss: 2.891, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:34:52,500 reid_baseline.train INFO: Epoch[1] Iter[160/1193] Loss: 2.975, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:34:57,693 reid_baseline.train INFO: Epoch[1] Iter[180/1193] Loss: 3.060, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:02,761 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=200:
+2026-07-11 13:35:02,761 reid_baseline.debug INFO:   cls_agg=1.3086, trip_agg=0.0000
+2026-07-11 13:35:02,761 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:35:02,761 reid_baseline.debug INFO:   cls_expert=1.1371, trip_expert=0.0000
+2026-07-11 13:35:02,761 reid_baseline.debug INFO:   total=2.4457 (expert_weight=1.0)
+
+2026-07-11 13:35:02,770 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.167 cf_cls=1.3093 cf_tri=0.0001, id_cons=0.000947 cf_rel=0.000006, style=1.0975 orig_acc=0.344 donor_acc=0.312, delta_dir=0.8283 delta_mag=0.0036 explained=0.024, raw_shift=0.041 inv_shift=0.041, orig_rel=0.000016 orig_cos=0.000221, residual=0.021/0.021 cap=0.000/0.000
+2026-07-11 13:35:02,805 reid_baseline.train INFO: Epoch[1] Iter[200/1193] Loss: 3.144, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:07,929 reid_baseline.train INFO: Epoch[1] Iter[220/1193] Loss: 3.228, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:13,050 reid_baseline.train INFO: Epoch[1] Iter[240/1193] Loss: 3.313, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:18,205 reid_baseline.train INFO: Epoch[1] Iter[260/1193] Loss: 3.394, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:23,357 reid_baseline.train INFO: Epoch[1] Iter[280/1193] Loss: 3.473, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:28,494 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=300:
+2026-07-11 13:35:28,495 reid_baseline.debug INFO:   cls_agg=1.3096, trip_agg=0.0001
+2026-07-11 13:35:28,495 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:35:28,495 reid_baseline.debug INFO:   cls_expert=1.1381, trip_expert=0.0001
+2026-07-11 13:35:28,495 reid_baseline.debug INFO:   total=2.4479 (expert_weight=1.0)
+
+2026-07-11 13:35:28,503 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.250 cf_cls=1.3101 cf_tri=0.0001, id_cons=0.000670 cf_rel=0.000005, style=1.0973 orig_acc=0.422 donor_acc=0.352, delta_dir=0.7861 delta_mag=0.0026 explained=0.034, raw_shift=0.035 inv_shift=0.035, orig_rel=0.000027 orig_cos=0.000403, residual=0.029/0.029 cap=0.000/0.000
+2026-07-11 13:35:28,534 reid_baseline.train INFO: Epoch[1] Iter[300/1193] Loss: 3.551, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:33,661 reid_baseline.train INFO: Epoch[1] Iter[320/1193] Loss: 3.627, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:38,782 reid_baseline.train INFO: Epoch[1] Iter[340/1193] Loss: 3.709, Acc: 1.000, Lr: 5.00e-05
+2026-07-11 13:35:43,914 reid_baseline.train INFO: Epoch[1] Iter[360/1193] Loss: 3.789, Acc: 1.000, Lr: 4.99e-05
+2026-07-11 13:35:49,034 reid_baseline.train INFO: Epoch[1] Iter[380/1193] Loss: 3.862, Acc: 1.000, Lr: 4.99e-05
+2026-07-11 13:35:54,130 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=400:
+2026-07-11 13:35:54,130 reid_baseline.debug INFO:   cls_agg=1.3093, trip_agg=0.0006
+2026-07-11 13:35:54,130 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:35:54,131 reid_baseline.debug INFO:   cls_expert=1.1353, trip_expert=0.0006
+2026-07-11 13:35:54,131 reid_baseline.debug INFO:   total=2.4458 (expert_weight=1.0)
+
+2026-07-11 13:35:54,139 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.333 cf_cls=1.3098 cf_tri=0.0006, id_cons=0.000768 cf_rel=0.000005, style=1.0958 orig_acc=0.688 donor_acc=0.172, delta_dir=0.7568 delta_mag=0.0030 explained=0.046, raw_shift=0.037 inv_shift=0.037, orig_rel=0.000029 orig_cos=0.000628, residual=0.037/0.037 cap=0.000/0.000
+2026-07-11 13:35:54,174 reid_baseline.train INFO: Epoch[1] Iter[400/1193] Loss: 3.934, Acc: 1.000, Lr: 4.99e-05
+2026-07-11 13:35:59,316 reid_baseline.train INFO: Epoch[1] Iter[420/1193] Loss: 4.010, Acc: 1.000, Lr: 4.99e-05
+2026-07-11 13:36:04,420 reid_baseline.train INFO: Epoch[1] Iter[440/1193] Loss: 4.083, Acc: 0.999, Lr: 4.99e-05
+2026-07-11 13:36:09,501 reid_baseline.train INFO: Epoch[1] Iter[460/1193] Loss: 4.156, Acc: 1.000, Lr: 4.99e-05
+2026-07-11 13:36:14,550 reid_baseline.train INFO: Epoch[1] Iter[480/1193] Loss: 4.223, Acc: 1.000, Lr: 4.99e-05
+2026-07-11 13:36:19,710 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=500:
+2026-07-11 13:36:19,711 reid_baseline.debug INFO:   cls_agg=1.3093, trip_agg=0.0000
+2026-07-11 13:36:19,711 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:36:19,711 reid_baseline.debug INFO:   cls_expert=1.1343, trip_expert=0.0000
+2026-07-11 13:36:19,711 reid_baseline.debug INFO:   total=2.4436 (expert_weight=1.0)
+
+2026-07-11 13:36:19,719 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.417 cf_cls=1.3099 cf_tri=0.0000, id_cons=0.000786 cf_rel=0.000005, style=1.0976 orig_acc=0.656 donor_acc=0.148, delta_dir=0.7459 delta_mag=0.0031 explained=0.054, raw_shift=0.038 inv_shift=0.038, orig_rel=0.000031 orig_cos=0.000724, residual=0.040/0.040 cap=0.000/0.000
+2026-07-11 13:36:19,755 reid_baseline.train INFO: Epoch[1] Iter[500/1193] Loss: 4.296, Acc: 1.000, Lr: 4.99e-05
+2026-07-11 13:36:25,245 reid_baseline.train INFO: Epoch[1] Iter[520/1193] Loss: 4.370, Acc: 1.000, Lr: 4.98e-05
+2026-07-11 13:36:30,575 reid_baseline.train INFO: Epoch[1] Iter[540/1193] Loss: 4.441, Acc: 1.000, Lr: 4.98e-05
+2026-07-11 13:36:36,121 reid_baseline.train INFO: Epoch[1] Iter[560/1193] Loss: 4.524, Acc: 1.000, Lr: 4.98e-05
+2026-07-11 13:36:41,357 reid_baseline.train INFO: Epoch[1] Iter[580/1193] Loss: 4.591, Acc: 1.000, Lr: 4.98e-05
+2026-07-11 13:36:46,775 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=600:
+2026-07-11 13:36:46,775 reid_baseline.debug INFO:   cls_agg=1.3108, trip_agg=0.0000
+2026-07-11 13:36:46,775 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:36:46,776 reid_baseline.debug INFO:   cls_expert=1.1318, trip_expert=0.0000
+2026-07-11 13:36:46,776 reid_baseline.debug INFO:   total=2.4426 (expert_weight=1.0)
+
+2026-07-11 13:36:46,787 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.500 cf_cls=1.3117 cf_tri=0.0000, id_cons=0.000921 cf_rel=0.000004, style=1.0954 orig_acc=0.602 donor_acc=0.172, delta_dir=0.7025 delta_mag=0.0033 explained=0.067, raw_shift=0.040 inv_shift=0.040, orig_rel=0.000045 orig_cos=0.001136, residual=0.051/0.051 cap=0.000/0.000
+2026-07-11 13:36:46,833 reid_baseline.train INFO: Epoch[1] Iter[600/1193] Loss: 4.655, Acc: 1.000, Lr: 4.98e-05
+2026-07-11 13:36:52,511 reid_baseline.train INFO: Epoch[1] Iter[620/1193] Loss: 4.717, Acc: 1.000, Lr: 4.98e-05
+2026-07-11 13:36:57,787 reid_baseline.train INFO: Epoch[1] Iter[640/1193] Loss: 4.788, Acc: 1.000, Lr: 4.97e-05
+2026-07-11 13:37:03,092 reid_baseline.train INFO: Epoch[1] Iter[660/1193] Loss: 4.865, Acc: 1.000, Lr: 4.97e-05
+2026-07-11 13:37:08,313 reid_baseline.train INFO: Epoch[1] Iter[680/1193] Loss: 4.930, Acc: 1.000, Lr: 4.97e-05
+2026-07-11 13:37:13,408 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=700:
+2026-07-11 13:37:13,408 reid_baseline.debug INFO:   cls_agg=1.3262, trip_agg=0.0000
+2026-07-11 13:37:13,409 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:37:13,409 reid_baseline.debug INFO:   cls_expert=1.1457, trip_expert=0.0000
+2026-07-11 13:37:13,409 reid_baseline.debug INFO:   total=2.4719 (expert_weight=1.0)
+
+2026-07-11 13:37:13,418 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.583 cf_cls=1.3275 cf_tri=0.0000, id_cons=0.000734 cf_rel=0.000005, style=1.0951 orig_acc=0.602 donor_acc=0.203, delta_dir=0.6758 delta_mag=0.0028 explained=0.074, raw_shift=0.036 inv_shift=0.036, orig_rel=0.000037 orig_cos=0.001270, residual=0.055/0.055 cap=0.000/0.000
+2026-07-11 13:37:13,454 reid_baseline.train INFO: Epoch[1] Iter[700/1193] Loss: 5.003, Acc: 1.000, Lr: 4.97e-05
+2026-07-11 13:37:18,601 reid_baseline.train INFO: Epoch[1] Iter[720/1193] Loss: 5.065, Acc: 1.000, Lr: 4.97e-05
+2026-07-11 13:37:23,755 reid_baseline.train INFO: Epoch[1] Iter[740/1193] Loss: 5.122, Acc: 1.000, Lr: 4.96e-05
+2026-07-11 13:37:29,010 reid_baseline.train INFO: Epoch[1] Iter[760/1193] Loss: 5.229, Acc: 1.000, Lr: 4.96e-05
+2026-07-11 13:37:34,402 reid_baseline.train INFO: Epoch[1] Iter[780/1193] Loss: 5.288, Acc: 1.000, Lr: 4.96e-05
+2026-07-11 13:37:40,030 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=800:
+2026-07-11 13:37:40,030 reid_baseline.debug INFO:   cls_agg=1.3100, trip_agg=0.0000
+2026-07-11 13:37:40,030 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:37:40,030 reid_baseline.debug INFO:   cls_expert=1.1296, trip_expert=0.0000
+2026-07-11 13:37:40,031 reid_baseline.debug INFO:   total=2.4396 (expert_weight=1.0)
+
+2026-07-11 13:37:40,038 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.667 cf_cls=1.3105 cf_tri=0.0000, id_cons=0.001051 cf_rel=0.000005, style=1.0945 orig_acc=0.656 donor_acc=0.195, delta_dir=0.6603 delta_mag=0.0039 explained=0.079, raw_shift=0.042 inv_shift=0.042, orig_rel=0.000047 orig_cos=0.001414, residual=0.058/0.058 cap=0.000/0.000
+2026-07-11 13:37:40,082 reid_baseline.train INFO: Epoch[1] Iter[800/1193] Loss: 5.343, Acc: 1.000, Lr: 4.96e-05
+2026-07-11 13:37:45,754 reid_baseline.train INFO: Epoch[1] Iter[820/1193] Loss: 5.415, Acc: 1.000, Lr: 4.96e-05
+2026-07-11 13:37:51,113 reid_baseline.train INFO: Epoch[1] Iter[840/1193] Loss: 5.465, Acc: 1.000, Lr: 4.95e-05
+2026-07-11 13:37:56,278 reid_baseline.train INFO: Epoch[1] Iter[860/1193] Loss: 5.547, Acc: 1.000, Lr: 4.95e-05
+2026-07-11 13:38:01,501 reid_baseline.train INFO: Epoch[1] Iter[880/1193] Loss: 5.635, Acc: 1.000, Lr: 4.95e-05
+2026-07-11 13:38:06,579 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=900:
+2026-07-11 13:38:06,579 reid_baseline.debug INFO:   cls_agg=1.3135, trip_agg=0.0000
+2026-07-11 13:38:06,580 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:38:06,580 reid_baseline.debug INFO:   cls_expert=1.1314, trip_expert=0.0000
+2026-07-11 13:38:06,580 reid_baseline.debug INFO:   total=2.4449 (expert_weight=1.0)
+
+2026-07-11 13:38:06,588 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.750 cf_cls=1.3140 cf_tri=0.0000, id_cons=0.000719 cf_rel=0.000005, style=1.0924 orig_acc=0.586 donor_acc=0.195, delta_dir=0.6463 delta_mag=0.0026 explained=0.085, raw_shift=0.036 inv_shift=0.036, orig_rel=0.000049 orig_cos=0.001563, residual=0.061/0.061 cap=0.000/0.000
+2026-07-11 13:38:06,619 reid_baseline.train INFO: Epoch[1] Iter[900/1193] Loss: 5.687, Acc: 1.000, Lr: 4.94e-05
+2026-07-11 13:38:11,943 reid_baseline.train INFO: Epoch[1] Iter[920/1193] Loss: 5.740, Acc: 1.000, Lr: 4.94e-05
+2026-07-11 13:38:17,178 reid_baseline.train INFO: Epoch[1] Iter[940/1193] Loss: 5.822, Acc: 1.000, Lr: 4.94e-05
+2026-07-11 13:38:22,488 reid_baseline.train INFO: Epoch[1] Iter[960/1193] Loss: 5.912, Acc: 1.000, Lr: 4.94e-05
+2026-07-11 13:38:27,988 reid_baseline.train INFO: Epoch[1] Iter[980/1193] Loss: 5.974, Acc: 1.000, Lr: 4.93e-05
+2026-07-11 13:38:33,440 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1000:
+2026-07-11 13:38:33,440 reid_baseline.debug INFO:   cls_agg=1.3158, trip_agg=0.0000
+2026-07-11 13:38:33,440 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:38:33,440 reid_baseline.debug INFO:   cls_expert=1.1308, trip_expert=0.0000
+2026-07-11 13:38:33,440 reid_baseline.debug INFO:   total=2.4466 (expert_weight=1.0)
+
+2026-07-11 13:38:33,450 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.833 cf_cls=1.3165 cf_tri=0.0000, id_cons=0.000901 cf_rel=0.000007, style=1.0971 orig_acc=0.453 donor_acc=0.258, delta_dir=0.6456 delta_mag=0.0033 explained=0.084, raw_shift=0.039 inv_shift=0.039, orig_rel=0.000061 orig_cos=0.001628, residual=0.063/0.063 cap=0.000/0.000
+2026-07-11 13:38:33,491 reid_baseline.train INFO: Epoch[1] Iter[1000/1193] Loss: 6.033, Acc: 1.000, Lr: 4.93e-05
+2026-07-11 13:38:39,108 reid_baseline.train INFO: Epoch[1] Iter[1020/1193] Loss: 6.106, Acc: 1.000, Lr: 4.93e-05
+2026-07-11 13:38:44,508 reid_baseline.train INFO: Epoch[1] Iter[1040/1193] Loss: 6.155, Acc: 1.000, Lr: 4.92e-05
+2026-07-11 13:38:49,734 reid_baseline.train INFO: Epoch[1] Iter[1060/1193] Loss: 6.225, Acc: 1.000, Lr: 4.92e-05
+2026-07-11 13:38:55,004 reid_baseline.train INFO: Epoch[1] Iter[1080/1193] Loss: 6.319, Acc: 1.000, Lr: 4.92e-05
+2026-07-11 13:39:00,258 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1100:
+2026-07-11 13:39:00,258 reid_baseline.debug INFO:   cls_agg=1.3151, trip_agg=0.0000
+2026-07-11 13:39:00,258 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:39:00,258 reid_baseline.debug INFO:   cls_expert=1.1281, trip_expert=0.0000
+2026-07-11 13:39:00,258 reid_baseline.debug INFO:   total=2.4432 (expert_weight=1.0)
+
+2026-07-11 13:39:00,266 reid_baseline.debug INFO: [XAI Counterfactual] ramp=0.917 cf_cls=1.3160 cf_tri=0.0000, id_cons=0.000863 cf_rel=0.000006, style=1.0919 orig_acc=0.367 donor_acc=0.328, delta_dir=0.6423 delta_mag=0.0030 explained=0.096, raw_shift=0.039 inv_shift=0.039, orig_rel=0.000047 orig_cos=0.001929, residual=0.069/0.069 cap=0.000/0.000
+2026-07-11 13:39:00,301 reid_baseline.train INFO: Epoch[1] Iter[1100/1193] Loss: 6.382, Acc: 1.000, Lr: 4.91e-05
+2026-07-11 13:39:05,561 reid_baseline.train INFO: Epoch[1] Iter[1120/1193] Loss: 6.446, Acc: 1.000, Lr: 4.91e-05
+2026-07-11 13:39:10,907 reid_baseline.train INFO: Epoch[1] Iter[1140/1193] Loss: 6.498, Acc: 1.000, Lr: 4.91e-05
+2026-07-11 13:39:16,523 reid_baseline.train INFO: Epoch[1] Iter[1160/1193] Loss: 6.559, Acc: 1.000, Lr: 4.90e-05
+2026-07-11 13:39:21,931 reid_baseline.train INFO: Epoch[1] Iter[1180/1193] Loss: 6.624, Acc: 1.000, Lr: 4.90e-05
+2026-07-11 13:39:26,318 reid_baseline.train INFO: Epoch 1 done. Time per batch: 305.492[s] Speed: 499.9[samples/s]
+2026-07-11 13:39:26,318 reid_baseline.train INFO: ----------
+2026-07-11 13:42:50,738 reid_baseline.train INFO: Validation Results - Epoch: 1
+2026-07-11 13:42:50,738 reid_baseline.train INFO: mAP: 64.6%
+2026-07-11 13:42:50,738 reid_baseline.train INFO: CMC curve, Rank-1  :82.0%
+2026-07-11 13:42:50,738 reid_baseline.train INFO: CMC curve, Rank-5  :91.8%
+2026-07-11 13:42:50,738 reid_baseline.train INFO: CMC curve, Rank-10 :94.7%
+2026-07-11 13:42:54,565 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1200:
+2026-07-11 13:42:54,565 reid_baseline.debug INFO:   cls_agg=1.3170, trip_agg=0.0000
+2026-07-11 13:42:54,565 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:42:54,566 reid_baseline.debug INFO:   cls_expert=1.1334, trip_expert=0.0000
+2026-07-11 13:42:54,566 reid_baseline.debug INFO:   total=2.4504 (expert_weight=1.0)
+
+2026-07-11 13:42:54,575 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3189 cf_tri=0.0000, id_cons=0.000891 cf_rel=0.000008, style=1.0901 orig_acc=0.500 donor_acc=0.289, delta_dir=0.6431 delta_mag=0.0033 explained=0.080, raw_shift=0.039 inv_shift=0.040, orig_rel=0.000045 orig_cos=0.001448, residual=0.061/0.061 cap=0.000/0.000
+2026-07-11 13:42:57,371 reid_baseline.train WARNING: ⚠️ Scaler detected inf grads at iter 1210, scale: 8192.0 → 4096.0, skipping both optimizers
+2026-07-11 13:42:58,259 reid_baseline.train INFO: Epoch[2] Iter[20/1193] Loss: 6.802, Acc: 0.995, Lr: 4.89e-05
+2026-07-11 13:43:03,718 reid_baseline.train INFO: Epoch[2] Iter[40/1193] Loss: 6.823, Acc: 0.996, Lr: 4.89e-05
+2026-07-11 13:43:09,067 reid_baseline.train INFO: Epoch[2] Iter[60/1193] Loss: 6.849, Acc: 0.998, Lr: 4.89e-05
+2026-07-11 13:43:14,524 reid_baseline.train INFO: Epoch[2] Iter[80/1193] Loss: 6.855, Acc: 0.998, Lr: 4.88e-05
+2026-07-11 13:43:20,020 reid_baseline.train INFO: Epoch[2] Iter[100/1193] Loss: 6.841, Acc: 0.999, Lr: 4.88e-05
+2026-07-11 13:43:21,863 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1300:
+2026-07-11 13:43:21,863 reid_baseline.debug INFO:   cls_agg=1.3112, trip_agg=0.0000
+2026-07-11 13:43:21,864 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:43:21,864 reid_baseline.debug INFO:   cls_expert=1.1297, trip_expert=0.0000
+2026-07-11 13:43:21,864 reid_baseline.debug INFO:   total=2.4409 (expert_weight=1.0)
+
+2026-07-11 13:43:21,873 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3119 cf_tri=0.0000, id_cons=0.000785 cf_rel=0.000004, style=1.0927 orig_acc=0.375 donor_acc=0.297, delta_dir=0.6491 delta_mag=0.0028 explained=0.092, raw_shift=0.037 inv_shift=0.037, orig_rel=0.000035 orig_cos=0.001691, residual=0.064/0.064 cap=0.000/0.000
+2026-07-11 13:43:25,461 reid_baseline.train INFO: Epoch[2] Iter[120/1193] Loss: 6.863, Acc: 0.999, Lr: 4.87e-05
+2026-07-11 13:43:30,956 reid_baseline.train INFO: Epoch[2] Iter[140/1193] Loss: 6.849, Acc: 0.999, Lr: 4.87e-05
+2026-07-11 13:43:36,386 reid_baseline.train INFO: Epoch[2] Iter[160/1193] Loss: 6.868, Acc: 1.000, Lr: 4.87e-05
+2026-07-11 13:43:41,943 reid_baseline.train INFO: Epoch[2] Iter[180/1193] Loss: 6.865, Acc: 1.000, Lr: 4.86e-05
+2026-07-11 13:43:47,287 reid_baseline.train INFO: Epoch[2] Iter[200/1193] Loss: 6.850, Acc: 1.000, Lr: 4.86e-05
+2026-07-11 13:43:49,161 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1400:
+2026-07-11 13:43:49,161 reid_baseline.debug INFO:   cls_agg=1.3144, trip_agg=0.0000
+2026-07-11 13:43:49,161 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:43:49,162 reid_baseline.debug INFO:   cls_expert=1.1290, trip_expert=0.0000
+2026-07-11 13:43:49,162 reid_baseline.debug INFO:   total=2.4434 (expert_weight=1.0)
+
+2026-07-11 13:43:49,170 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3153 cf_tri=0.0000, id_cons=0.000869 cf_rel=0.000005, style=1.0904 orig_acc=0.406 donor_acc=0.281, delta_dir=0.6096 delta_mag=0.0030 explained=0.092, raw_shift=0.039 inv_shift=0.039, orig_rel=0.000044 orig_cos=0.001784, residual=0.068/0.068 cap=0.000/0.000
+2026-07-11 13:43:52,788 reid_baseline.train INFO: Epoch[2] Iter[220/1193] Loss: 6.822, Acc: 1.000, Lr: 4.85e-05
+2026-07-11 13:43:58,309 reid_baseline.train INFO: Epoch[2] Iter[240/1193] Loss: 6.798, Acc: 1.000, Lr: 4.85e-05
+2026-07-11 13:44:03,760 reid_baseline.train INFO: Epoch[2] Iter[260/1193] Loss: 6.807, Acc: 1.000, Lr: 4.84e-05
+2026-07-11 13:44:09,303 reid_baseline.train INFO: Epoch[2] Iter[280/1193] Loss: 6.812, Acc: 1.000, Lr: 4.84e-05
+2026-07-11 13:44:14,828 reid_baseline.train INFO: Epoch[2] Iter[300/1193] Loss: 6.801, Acc: 1.000, Lr: 4.83e-05
+2026-07-11 13:44:16,755 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1500:
+2026-07-11 13:44:16,755 reid_baseline.debug INFO:   cls_agg=1.3119, trip_agg=0.0000
+2026-07-11 13:44:16,755 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:44:16,756 reid_baseline.debug INFO:   cls_expert=1.1313, trip_expert=0.0000
+2026-07-11 13:44:16,756 reid_baseline.debug INFO:   total=2.4432 (expert_weight=1.0)
+
+2026-07-11 13:44:16,764 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3124 cf_tri=0.0000, id_cons=0.000795 cf_rel=0.000004, style=1.0938 orig_acc=0.539 donor_acc=0.227, delta_dir=0.6563 delta_mag=0.0027 explained=0.086, raw_shift=0.037 inv_shift=0.037, orig_rel=0.000026 orig_cos=0.001475, residual=0.062/0.062 cap=0.000/0.000
+2026-07-11 13:44:20,396 reid_baseline.train INFO: Epoch[2] Iter[320/1193] Loss: 6.809, Acc: 1.000, Lr: 4.83e-05
+2026-07-11 13:44:26,172 reid_baseline.train INFO: Epoch[2] Iter[340/1193] Loss: 6.794, Acc: 1.000, Lr: 4.82e-05
+2026-07-11 13:44:31,647 reid_baseline.train INFO: Epoch[2] Iter[360/1193] Loss: 6.794, Acc: 1.000, Lr: 4.82e-05
+2026-07-11 13:44:37,146 reid_baseline.train INFO: Epoch[2] Iter[380/1193] Loss: 6.785, Acc: 1.000, Lr: 4.81e-05
+2026-07-11 13:44:42,516 reid_baseline.train INFO: Epoch[2] Iter[400/1193] Loss: 6.779, Acc: 1.000, Lr: 4.81e-05
+2026-07-11 13:44:44,341 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1600:
+2026-07-11 13:44:44,341 reid_baseline.debug INFO:   cls_agg=1.3182, trip_agg=0.0003
+2026-07-11 13:44:44,341 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:44:44,342 reid_baseline.debug INFO:   cls_expert=1.1334, trip_expert=0.0003
+2026-07-11 13:44:44,342 reid_baseline.debug INFO:   total=2.4523 (expert_weight=1.0)
+
+2026-07-11 13:44:44,351 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3187 cf_tri=0.0006, id_cons=0.000736 cf_rel=0.000004, style=1.0904 orig_acc=0.539 donor_acc=0.250, delta_dir=0.6019 delta_mag=0.0026 explained=0.086, raw_shift=0.036 inv_shift=0.036, orig_rel=0.000036 orig_cos=0.001552, residual=0.065/0.065 cap=0.000/0.000
+2026-07-11 13:44:47,998 reid_baseline.train INFO: Epoch[2] Iter[420/1193] Loss: 6.768, Acc: 1.000, Lr: 4.80e-05
+2026-07-11 13:44:53,604 reid_baseline.train INFO: Epoch[2] Iter[440/1193] Loss: 6.757, Acc: 1.000, Lr: 4.80e-05
+2026-07-11 13:44:59,110 reid_baseline.train INFO: Epoch[2] Iter[460/1193] Loss: 6.756, Acc: 1.000, Lr: 4.79e-05
+2026-07-11 13:45:04,594 reid_baseline.train INFO: Epoch[2] Iter[480/1193] Loss: 6.741, Acc: 1.000, Lr: 4.79e-05
+2026-07-11 13:45:09,995 reid_baseline.train INFO: Epoch[2] Iter[500/1193] Loss: 6.736, Acc: 1.000, Lr: 4.78e-05
+2026-07-11 13:45:11,868 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1700:
+2026-07-11 13:45:11,868 reid_baseline.debug INFO:   cls_agg=1.3143, trip_agg=0.0000
+2026-07-11 13:45:11,868 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:45:11,868 reid_baseline.debug INFO:   cls_expert=1.1310, trip_expert=0.0000
+2026-07-11 13:45:11,868 reid_baseline.debug INFO:   total=2.4453 (expert_weight=1.0)
+
+2026-07-11 13:45:11,876 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3151 cf_tri=0.0000, id_cons=0.000867 cf_rel=0.000005, style=1.0868 orig_acc=0.617 donor_acc=0.172, delta_dir=0.6083 delta_mag=0.0033 explained=0.077, raw_shift=0.039 inv_shift=0.039, orig_rel=0.000037 orig_cos=0.001407, residual=0.063/0.063 cap=0.000/0.000
+2026-07-11 13:45:15,514 reid_baseline.train INFO: Epoch[2] Iter[520/1193] Loss: 6.721, Acc: 1.000, Lr: 4.78e-05
+2026-07-11 13:45:21,059 reid_baseline.train INFO: Epoch[2] Iter[540/1193] Loss: 6.724, Acc: 1.000, Lr: 4.77e-05
+2026-07-11 13:45:26,668 reid_baseline.train INFO: Epoch[2] Iter[560/1193] Loss: 6.712, Acc: 1.000, Lr: 4.77e-05
+2026-07-11 13:45:32,115 reid_baseline.train INFO: Epoch[2] Iter[580/1193] Loss: 6.717, Acc: 1.000, Lr: 4.76e-05
+2026-07-11 13:45:37,592 reid_baseline.train INFO: Epoch[2] Iter[600/1193] Loss: 6.717, Acc: 1.000, Lr: 4.76e-05
+2026-07-11 13:45:39,379 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1800:
+2026-07-11 13:45:39,380 reid_baseline.debug INFO:   cls_agg=1.3138, trip_agg=0.0000
+2026-07-11 13:45:39,380 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:45:39,380 reid_baseline.debug INFO:   cls_expert=1.1309, trip_expert=0.0000
+2026-07-11 13:45:39,380 reid_baseline.debug INFO:   total=2.4447 (expert_weight=1.0)
+
+2026-07-11 13:45:39,388 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3141 cf_tri=0.0000, id_cons=0.000819 cf_rel=0.000005, style=1.0813 orig_acc=0.602 donor_acc=0.227, delta_dir=0.6048 delta_mag=0.0030 explained=0.084, raw_shift=0.039 inv_shift=0.039, orig_rel=0.000035 orig_cos=0.001466, residual=0.064/0.064 cap=0.000/0.000
+2026-07-11 13:45:42,945 reid_baseline.train INFO: Epoch[2] Iter[620/1193] Loss: 6.712, Acc: 1.000, Lr: 4.75e-05
+2026-07-11 13:45:48,338 reid_baseline.train INFO: Epoch[2] Iter[640/1193] Loss: 6.709, Acc: 1.000, Lr: 4.75e-05
+2026-07-11 13:45:53,848 reid_baseline.train INFO: Epoch[2] Iter[660/1193] Loss: 6.701, Acc: 1.000, Lr: 4.74e-05
+2026-07-11 13:45:59,303 reid_baseline.train INFO: Epoch[2] Iter[680/1193] Loss: 6.687, Acc: 1.000, Lr: 4.73e-05
+2026-07-11 13:46:04,707 reid_baseline.train INFO: Epoch[2] Iter[700/1193] Loss: 6.674, Acc: 1.000, Lr: 4.73e-05
+2026-07-11 13:46:06,635 reid_baseline.debug INFO: 
+[V2_DCH Loss] iter=1900:
+2026-07-11 13:46:06,636 reid_baseline.debug INFO:   cls_agg=1.3140, trip_agg=0.0000
+2026-07-11 13:46:06,636 reid_baseline.debug INFO:   center=0.0000
+2026-07-11 13:46:06,636 reid_baseline.debug INFO:   cls_expert=1.1314, trip_expert=0.0000
+2026-07-11 13:46:06,636 reid_baseline.debug INFO:   total=2.4455 (expert_weight=1.0)
+
+2026-07-11 13:46:06,644 reid_baseline.debug INFO: [XAI Counterfactual] ramp=1.000 cf_cls=1.3146 cf_tri=0.0001, id_cons=0.000714 cf_rel=0.000003, style=1.0868 orig_acc=0.688 donor_acc=0.141, delta_dir=0.5965 delta_mag=0.0026 explained=0.073, raw_shift=0.035 inv_shift=0.036, orig_rel=0.000026 orig_cos=0.001086, residual=0.056/0.056 cap=0.000/0.000
+2026-07-11 13:46:10,232 reid_baseline.train INFO: Epoch[2] Iter[720/1193] Loss: 6.661, Acc: 1.000, Lr: 4.72e-05
+2026-07-11 13:46:15,810 reid_baseline.train INFO: Epoch[2] Iter[740/1193] Loss: 6.679, Acc: 1.000, Lr: 4.72e-05

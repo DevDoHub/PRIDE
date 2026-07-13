@@ -44,7 +44,7 @@ def dann_alpha_schedule(progress):
     """DANN-style progressive alpha: 0→1 as progress 0→1
     
     alpha = 2 / (1 + exp(-10 * p)) - 1
-    p=0 → alpha=0, p=0.5 → alpha=0.73, p=1.0 → alpha=1.0
+    p=0 → alpha=0, p=0.5 → alpha≈0.987, p=1.0 → alpha≈1.0
     """
     return 2.0 / (1.0 + math.exp(-10.0 * progress)) - 1.0
 
@@ -254,7 +254,7 @@ class BottleneckDIDN(nn.Module):
 
     def __init__(self, inplanes, planes, stride=1, downsample=None,
                  num_domains=3, gate_hidden=128,
-                 eta2_dom=None, eta2_id=None):
+                 eta2_dom=None, eta2_id=None, eta_gate_enabled=True):
         super().__init__()
         self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)
         self.bn1 = DIDN(planes, num_domains=num_domains, gate_hidden=gate_hidden)
@@ -265,8 +265,11 @@ class BottleneckDIDN(nn.Module):
         self.relu = nn.ReLU(inplace=True)
         self.downsample = downsample
         # η² 驱动空间门: block 输出级 (C = planes*4 = 2048 for layer4)
-        self.eta_gate = EtaGuidedSpatialGate(
-            planes * 4, eta2_dom=eta2_dom, eta2_id=eta2_id
+        self.eta_gate = (
+            EtaGuidedSpatialGate(
+                planes * 4, eta2_dom=eta2_dom, eta2_id=eta2_id
+            )
+            if eta_gate_enabled else None
         )
 
     def forward(self, x):
@@ -278,5 +281,10 @@ class BottleneckDIDN(nn.Module):
             residual = self.downsample(x)
         out += residual
         out = self.relu(out)
-        out = self.eta_gate(out)   # per-pixel per-channel η² 驱动调制
+        # Backward compatibility: early DIDN checkpoints were pickled before
+        # EtaGuidedSpatialGate was added to BottleneckDIDN.  Those checkpoints
+        # must reproduce their original no-ETA forward instead of failing.
+        eta_gate = getattr(self, 'eta_gate', None)
+        if eta_gate is not None:
+            out = eta_gate(out)   # per-pixel per-channel η² 驱动调制
         return out

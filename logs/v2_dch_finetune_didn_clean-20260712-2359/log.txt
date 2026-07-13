@@ -1,0 +1,6 @@
+2026-07-12 15:59:39,815 reid_baseline INFO: Clean DIDN-only: ETA disabled, early BN frozen, trainable=23.661M
+2026-07-12 15:59:39,816 reid_baseline INFO: Strict DG evaluation: Market only at epoch 10
+2026-07-12 15:59:41,279 reid_baseline.train INFO: V2: Start training (single-forward, mixed-domain)
+2026-07-12 16:00:24,313 reid_baseline.train INFO: V2: Using PyTorch AMP
+2026-07-12 16:00:29,904 reid_baseline.train INFO: V2: GRL alpha schedule over 11160 iterations
+2026-07-12 16:01:50,627 reid_baseline.train INFO: V2: Gradient clipping groups: 100 DIDN params, 151 other params
