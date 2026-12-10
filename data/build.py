@@ -8,7 +8,7 @@ from torch.utils.data import DataLoader
 
 from .collate_batch import train_collate_fn, train_collate_fn_with_domain, val_collate_fn
 from .datasets import init_dataset, ImageDataset
-from .samplers import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid, MetaDomainSampler, MixedDomainPKSampler
+from .samplers import RandomIdentitySamplerWithDomain, RandomIdentitySampler_alignedreid, MetaDomainSampler, MixedDomainPKSampler, DomainBalancedMixedPKSampler
 from .transforms import build_transforms
 
 
@@ -57,7 +57,10 @@ def make_data_loader(cfg):
         if num_domains > 1 and len(dataset.train) > 0 and len(dataset.train[0]) >= 5:
             # Check if v2 architecture is requested
             architecture = getattr(cfg.MODEL, 'ARCHITECTURE', 'v1')
-            if architecture in ('v2', 'v2_dch', 'v2_dch_plus', 'v3'):
+            if architecture in ('v2_meta_didn', 'v2_vit_didn', 'vit_baseline') or cfg.DATALOADER.SAMPLER == 'domain_balanced_triplet':
+                # V2_META_DIDN: 3域严格均衡混合 PK 采样器 (每批同时含3域且每域样本数1:1:1均分，适配多专家并行更新)
+                sampler = DomainBalancedMixedPKSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
+            elif architecture in ('v2', 'v2_dch', 'v2_dch_plus', 'v3'):
                 # V2/V2_DCH: Mixed-domain PK sampler (all domains in every batch)
                 sampler = MixedDomainPKSampler(dataset.train, cfg.SOLVER.IMS_PER_BATCH, cfg.DATALOADER.NUM_INSTANCE)
             else:

@@ -291,8 +291,8 @@ def create_supervised_trainer_with_center(model, center_criterion, optimizer, op
             for name, module in actual_model.named_children():
                 if 'base' in name:
                     module.eval()
-        optimizer.zero_grad()
-        optimizer_center.zero_grad()
+        optimizer.zero_grad(set_to_none=True)
+        optimizer_center.zero_grad(set_to_none=True)
         img, target, target_agg, domain_label = batch
         img = img.to(device) if torch.cuda.device_count() >= 1 else img
         target = target.to(device) if torch.cuda.device_count() >= 1 else target
@@ -580,7 +580,8 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
                                   js_loss_weight=0.0,
                                   strong_aug_prob=0.5,
                                   pixel_mean=(0.485, 0.456, 0.406),
-                                  pixel_std=(0.229, 0.224, 0.225)):
+                                  pixel_std=(0.229, 0.224, 0.225),
+                                  total_iters=0):
     """Trainer for BaselineV2 (EGDIL: single forward pass, mixed-domain batches)"""
     v2_logger = logging.getLogger("reid_baseline.train")
 
@@ -600,29 +601,32 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
     v2_backbone_unfrozen = [False]
 
     # DIDN GRL alpha schedule: total iters for DANN warmup
-    v2_total_iters = [0]  # will be set on first epoch
+    v2_total_iters = [int(total_iters) if total_iters else 0]
+    _BACKBONE_NAMES = ('backbone', 'base', 'base_agg')
 
     def _freeze_backbone_v2(actual_model):
-        """冻结backbone，但豁免DIDN模块（让domain_cls在freeze期间预训练）"""
+        """冻结backbone (单主干 backbone 或多专家 base + base_agg)，但豁免 DIDN 模块。"""
         from modeling.didn import DIDN
         for name, module in actual_model.named_children():
-            if name == 'backbone':
+            if name in _BACKBONE_NAMES:
                 module.eval()
                 for param in module.parameters():
                     param.requires_grad = False
-                # 豁免DIDN模块：恢复train模式 + requires_grad
-                for m in module.modules():
-                    if isinstance(m, DIDN):
-                        m.train()
-                        for param in m.parameters():
-                            param.requires_grad = True
+                if not getattr(actual_model, 'freeze_didn_during_warmup', False):
+                    for m in module.modules():
+                        if isinstance(m, DIDN):
+                            m.train()
+                            for param in m.parameters():
+                                param.requires_grad = True
 
     def _unfreeze_backbone_v2(actual_model):
         for name, module in actual_model.named_children():
-            if name == 'backbone':
+            if name in _BACKBONE_NAMES:
                 module.train()
                 for param in module.parameters():
                     param.requires_grad = True
+        if hasattr(actual_model, 'keep_unused_bn_frozen'):
+            actual_model.keep_unused_bn_frozen()
 
     # 预分离 DIDN 参数和其他参数，用于独立 gradient clipping
     from modeling.didn import DIDN
@@ -658,12 +662,15 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
 
         model.train()
         if freeze_backbone_iters > 0 and current_iter <= freeze_backbone_iters:
-            actual_model.backbone.eval()
-            # 豁免DIDN模块：保持train模式
             from modeling.didn import DIDN
-            for m in actual_model.backbone.modules():
-                if isinstance(m, DIDN):
-                    m.train()
+            for bname in _BACKBONE_NAMES:
+                bmod = getattr(actual_model, bname, None)
+                if bmod is not None:
+                    bmod.eval()
+                    if not getattr(actual_model, 'freeze_didn_during_warmup', False):
+                        for m in bmod.modules():
+                            if isinstance(m, DIDN):
+                                m.train()
 
         # DIDN: update GRL alpha with DANN schedule
         if hasattr(actual_model, 'update_grl_alpha'):
@@ -676,10 +683,13 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
                     v2_total_iters[0] = n_epochs * iters_per_epoch
                 except:
                     v2_total_iters[0] = 120 * 1116  # fallback
-            actual_model.update_grl_alpha(current_iter, v2_total_iters[0])
+            if getattr(actual_model, 'freeze_didn_during_warmup', False):
+                actual_model.update_grl_alpha(current_iter, v2_total_iters[0], freeze_backbone_iters)
+            else:
+                actual_model.update_grl_alpha(current_iter, v2_total_iters[0])
 
-        optimizer.zero_grad()
-        optimizer_center.zero_grad()
+        optimizer.zero_grad(set_to_none=True)
+        optimizer_center.zero_grad(set_to_none=True)
 
         img, target, target_agg, domain_label = batch
         img = img.to(device)
@@ -838,12 +848,11 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
     def _build_orig_output(output_combined, B, domain_label_orig):
         """从 combined output_dict 中构造仅含原始 B 个样本的 output_dict。"""
         didn_outs = output_combined.get('didn_outputs', [])
-        # didn_outputs 的 s_gated 也是 2B，取前 B
         didn_orig = []
         for aux in didn_outs:
             didn_orig.append({k: v[:B] if isinstance(v, torch.Tensor) else v
                               for k, v in aux.items()})
-        return {
+        out = {
             'score_agg':      output_combined['score_agg'][:B],
             'feat_agg_bn':    output_combined['feat_agg_bn'][:B],
             'feat_before_bn': output_combined['feat_before_bn'][:B],
@@ -851,6 +860,13 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
             'didn_outputs':   didn_orig,
             'domain_labels':  domain_label_orig,
         }
+        if 'feat_final_before_bn' in output_combined:
+            out['feat_final_before_bn'] = output_combined['feat_final_before_bn'][:B]
+        if 'feat_final_bn' in output_combined:
+            out['feat_final_bn'] = output_combined['feat_final_bn'][:B]
+        if 'score_final' in output_combined:
+            out['score_final'] = output_combined['score_final'][:B]
+        return out
 
     def _build_aug_output(output_combined, B, domain_label_orig):
         """从 combined output_dict 中构造仅含增强 B 个样本的 output_dict。"""
@@ -859,7 +875,7 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
         for aux in didn_outs:
             didn_aug.append({k: v[B:] if isinstance(v, torch.Tensor) else v
                              for k, v in aux.items()})
-        return {
+        out = {
             'score_agg':      output_combined['score_agg'][B:],
             'feat_agg_bn':    output_combined['feat_agg_bn'][B:],
             'feat_before_bn': output_combined['feat_before_bn'][B:],
@@ -867,6 +883,13 @@ def create_supervised_trainer_v2(model, center_criterion, optimizer, optimizer_c
             'didn_outputs':   didn_aug,
             'domain_labels':  domain_label_orig,
         }
+        if 'feat_final_before_bn' in output_combined:
+            out['feat_final_before_bn'] = output_combined['feat_final_before_bn'][B:]
+        if 'feat_final_bn' in output_combined:
+            out['feat_final_bn'] = output_combined['feat_final_bn'][B:]
+        if 'score_final' in output_combined:
+            out['score_final'] = output_combined['score_final'][B:]
+        return out
 
     return Engine(_update_v2)
 
@@ -912,13 +935,15 @@ def do_train_v2(cfg, model, center_criterion, train_loader, val_loader,
     v2_pixel_mean = tuple(cfg.INPUT.PIXEL_MEAN)
     v2_pixel_std = tuple(cfg.INPUT.PIXEL_STD)
 
+    v2_total_iters = v2_epochs * len(train_loader)
     v2_trainer = create_supervised_trainer_v2(
         model, center_criterion, optimizer, optimizer_center, loss_fn,
         cfg.SOLVER.CENTER_LOSS_WEIGHT, device=v2_device, use_fp16=v2_use_fp16,
         freeze_backbone_iters=v2_freeze_iters, js_loss_weight=v2_js_weight,
         strong_aug_prob=v2_strong_aug_prob,
         pixel_mean=v2_pixel_mean,
-        pixel_std=v2_pixel_std)
+        pixel_std=v2_pixel_std,
+        total_iters=v2_total_iters)
 
     v2_evaluator = create_supervised_evaluator_v2(
         model,
@@ -980,7 +1005,9 @@ def do_train_v2(cfg, model, center_criterion, train_loader, val_loader,
     @v2_trainer.on(Events.EPOCH_COMPLETED)
     def v2_log_validation(engine):
         if engine.state.epoch % v2_eval_period == 0:
+            torch.cuda.empty_cache()
             v2_evaluator.run(val_loader)
+            torch.cuda.empty_cache()
             cmc, mAP = v2_evaluator.state.metrics['r1_mAP']
             v2_logger.info("Validation Results - Epoch: {}".format(engine.state.epoch))
             v2_logger.info("mAP: {:.1%}".format(mAP))

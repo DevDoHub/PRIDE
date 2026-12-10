@@ -1,0 +1,94 @@
+MODEL:
+  PRETRAIN_CHOICE: "clip"
+  PRETRAIN_PATH: "/root/.cache/clip/openai_clip_vit_b16.bin"
+  METRIC_LOSS_TYPE: "triplet_center"
+  IF_LABELSMOOTH: "on"
+  IF_WITH_CENTER: "yes"
+  NAME: "vit_base_clip"
+  LAST_STRIDE: 1
+  VIT_STRIDE: 16
+  NECK: "bnneck"
+  NUM_EXPERTS: 3
+  NUM_DOMAINS: 3
+  ARCHITECTURE: "v2_vit_didn"
+  USE_MIXSTYLE: True
+  IN_LAYER4_MODE: "didn"
+  USE_EXPERT_HEADS: True
+  DIDN_GATE_HIDDEN: 128
+
+INPUT:
+  SIZE_TRAIN: [256, 128]
+  SIZE_TEST: [256, 128]
+  PROB: 0.5
+  RE_PROB: 0.0
+  PADDING: 10
+  PIXEL_MEAN: [0.48145466, 0.4578275, 0.40821073]
+  PIXEL_STD: [0.26862954, 0.26130258, 0.27577711]
+  CJ_ENABLED: True
+  CJ_PROB: 0.5
+  CJ_BRIGHTNESS: 0.15
+  CJ_CONTRAST: 0.1
+  CJ_SATURATION: 0.0
+  CJ_HUE: 0.0
+
+DATASETS:
+  NAMES: ("msmt17_cuhksysu_cuhk03_market1501")
+  NUM_DOMAINS: 3
+
+DATALOADER:
+  SAMPLER: "domain_balanced_triplet"
+  NUM_INSTANCE: 4
+  NUM_WORKERS: 8
+
+SOLVER:
+  OPTIMIZER_NAME: "AdamW"
+  MAX_EPOCHS: 60
+  # Heads & Token-DIDN LR = 3.0e-4; Pretrained CLIP ViT LR = 3.0e-4 * 0.05 = 1.5e-5
+  BASE_LR: 0.0003
+  BACKBONE_LR_FACTOR: 0.05
+  HEADS_LR_FACTOR: 1.0
+  BIAS_LR_FACTOR: 1
+  MOMENTUM: 0.9
+  NESTEROV: False
+
+  MARGIN: 0.3
+  CLUSTER_MARGIN: 0.3
+  CENTER_LR: 0.5
+  CENTER_LOSS_WEIGHT: 0.0005
+
+  EXPERT_LOSS_WEIGHT: 1.0
+  DIDN_ADV_WEIGHT: 0.2
+  JS_LOSS_WEIGHT: 0.3
+
+  WEIGHT_DECAY: 0.0005
+  WEIGHT_DECAY_BIAS: 0.0
+
+  # 120 = 30 IDs x 4 (exact [40, 40, 40] per domain; Dual-View forward = 240 imgs, 1193 iters/epoch)
+  IMS_PER_BATCH: 120
+
+  FP16_ENABLED: True
+
+  LR_SCHEDULER: "CosineAnnealingLR"
+  ETA_MIN_LR: 0.000001
+
+  WARMUP_FACTOR: 0.01
+  WARMUP_ITERS: 1193
+  WARMUP_METHOD: "linear"
+
+  # Epoch 1 (1193 iters): freeze pretrained CLIP ViT while warming up 13742-ID heads & Token-DIDN (LP-FT)
+  FREEZE_BACKBONE_ITERS: 1193
+
+  CHECKPOINT_PERIOD: 10
+  LOG_PERIOD: 20
+  EVAL_PERIOD: 5
+
+TEST:
+  IMS_PER_BATCH: 256
+  RE_RANKING: "no"
+  WEIGHT: "path"
+  NECK_FEAT: "before"
+  FEAT_NORM: "yes"
+
+OUTPUT_DIR: "./logs/v2_vit_didn"
+SEED: null
+CUDNN_BENCHMARK: True

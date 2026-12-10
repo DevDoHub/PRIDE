@@ -46,31 +46,47 @@ def make_optimizer_with_center(cfg, model, center_criterion):
     bias_lr_factor = cfg.SOLVER.BIAS_LR_FACTOR
     # 添加HEADS_LR_FACTOR支持，默认为1.0
     heads_lr_factor = getattr(cfg.SOLVER, 'HEADS_LR_FACTOR', 1.0)
+    backbone_lr_factor = getattr(cfg.SOLVER, 'BACKBONE_LR_FACTOR', 1.0)
+    architecture = getattr(cfg.MODEL, 'ARCHITECTURE', 'v1')
+    is_vit = cfg.MODEL.NAME.startswith('vit') or architecture in ('v2_vit_didn', 'vit_baseline')
     
     # 分组参数
     params = []
     
+    vit_pretrained_cnt, head_new_cnt = 0, 0
     for key, value in model.named_parameters():
         if not value.requires_grad:
             continue
-        
+
         lr = base_lr
         wd = weight_decay
-        
-        # ⭐ 关键：classifier/head 使用不同学习率
-        # 与META原始代码一致：classifier 可能需要更大/更小的学习率
-        if "classifier" in key or "bottleneck" in key:
-            lr = base_lr * heads_lr_factor
-        
-        # ⭐ 关键：affine网络（EMD权重预测）使用不同学习率
-        # 这些网络负责动态权重预测，可能需要更稳定的训练
-        if "affine" in key:
-            lr = base_lr * heads_lr_factor
-        
-        # bias 使用不同的 weight decay
-        if "bias" in key:
-            lr = lr * bias_lr_factor
-            wd = weight_decay_bias
+
+        if is_vit and key.startswith("backbone.") and ("token_didns" not in key):
+            # Pretrained CLIP ViT parameters: small fine-tuning LR & no weight decay on 1D/embeddings/LN
+            lr = base_lr * backbone_lr_factor
+            if (
+                key.endswith(".bias")
+                or ".ln_" in key
+                or "positional_embedding" in key
+                or "class_embedding" in key
+            ):
+                wd = 0.0
+            vit_pretrained_cnt += 1
+        elif is_vit and "token_didns" in key:
+            # Token-DIDN sits inside ViT blocks 9..11: use 2x backbone LR (3.0e-5) for smooth AdamW adaptation
+            lr = base_lr * min(heads_lr_factor, backbone_lr_factor * 2.0)
+            if "bias" in key or value.ndim <= 1 or "mix_logit" in key:
+                wd = 0.0
+            head_new_cnt += 1
+        else:
+            if "classifier" in key or "bottleneck" in key or "affine" in key:
+                lr = base_lr * heads_lr_factor
+            if "bias" in key:
+                lr = lr * bias_lr_factor
+                wd = weight_decay_bias
+            elif is_vit and (value.ndim <= 1 or "mix_logit" in key):
+                wd = 0.0
+            head_new_cnt += 1
         
         params += [{
             "name": key,  # 添加name便于调试
@@ -79,6 +95,8 @@ def make_optimizer_with_center(cfg, model, center_criterion):
             "weight_decay": wd
         }]
     
+    if is_vit:
+        print(f'[ViT Optimizer Groups] Pretrained ViT tensors: {vit_pretrained_cnt} (lr={base_lr*backbone_lr_factor:.2e}) | New PRIDE/Head tensors: {head_new_cnt} (lr={base_lr*heads_lr_factor:.2e})')
     # 创建优化器
     if cfg.SOLVER.OPTIMIZER_NAME == 'SGD':
         nesterov = getattr(cfg.SOLVER, 'NESTEROV', False)

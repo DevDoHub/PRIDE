@@ -87,7 +87,7 @@ def train(cfg):
             model.load_state_dict(torch.load(cfg.MODEL.PRETRAIN_PATH))
             optimizer.load_state_dict(torch.load(path_to_optimizer))
             scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch)
-        elif cfg.MODEL.PRETRAIN_CHOICE == 'imagenet':
+        elif cfg.MODEL.PRETRAIN_CHOICE in ('imagenet', 'clip'):
             start_epoch = 0
             scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch)
         else:
@@ -119,6 +119,13 @@ def train(cfg):
             # V2_DIDN: DIDN (Domain-Identity Disentangled Normalization) in layer4
             from layers import make_loss_with_center_v2_dch
             loss_func, center_criterion = make_loss_with_center_v2_dch(cfg, num_classes, domain_num_classes)
+        elif architecture in ('v2_vit_didn', 'vit_baseline'):
+            from layers import make_loss_with_center_vit_didn
+            loss_func, center_criterion = make_loss_with_center_vit_didn(cfg, num_classes, domain_num_classes, feat_dim=768)
+        elif architecture == 'v2_meta_didn':
+            # V2_META_DIDN: Multi-Expert META + Global-DIDN + Dual-View JS
+            from layers import make_loss_with_center_meta_didn
+            loss_func, center_criterion = make_loss_with_center_meta_didn(cfg, num_classes, domain_num_classes)
         elif architecture == 'v2_dch_plus':
             # V2_DCH+: Circle Loss + Metric Dropout + Cross-domain Mining
             from layers import make_loss_with_center_v2_dch_plus
@@ -148,7 +155,7 @@ def train(cfg):
             center_criterion.load_state_dict(torch.load(path_to_center_param))
             optimizer_center.load_state_dict(torch.load(path_to_optimizer_center))
             scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch, start_epoch)
-        elif cfg.MODEL.PRETRAIN_CHOICE == 'imagenet':
+        elif cfg.MODEL.PRETRAIN_CHOICE in ('imagenet', 'clip'):
             start_epoch = 0
             scheduler = make_scheduler(cfg, optimizer, num_iters_per_epoch)
         elif cfg.MODEL.PRETRAIN_CHOICE == 'resnet50-19c8e357':
@@ -157,7 +164,7 @@ def train(cfg):
         else:
             print('Only support pretrain_choice for imagenet and self, but got {}'.format(cfg.MODEL.PRETRAIN_CHOICE))
 
-        if architecture in ('v2', 'v2_dch', 'v2_dch_plus', 'v2_didn', 'v3'):
+        if architecture in ('v2', 'v2_dch', 'v2_dch_plus', 'v2_didn', 'v2_meta_didn', 'v2_vit_didn', 'vit_baseline', 'v3'):
             # Both V2 (DRD) and V2_DCH use the same training loop (single forward pass)
             do_train_v2(
                 cfg, model, center_criterion, train_loader, val_loader,

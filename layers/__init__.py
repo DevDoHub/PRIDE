@@ -899,3 +899,245 @@ def make_loss_with_center_v2_dch_plus(cfg, num_classes, domain_num_classes=None)
         return total_loss
 
     return loss_func, center_criterion
+
+
+def _hard_ap_an_distances_normalized(features, labels):
+    """在 L2 归一化特征空间中向量化计算每个样本的 hardest positive (max AP, 排除自身对角线) 与 hardest negative (min AN) 欧氏距离。"""
+    N = features.size(0)
+    if N < 2:
+        return None, None
+    with torch.cuda.amp.autocast(enabled=False):
+        feats = F.normalize(features.float(), p=2, dim=1)
+        sim = torch.mm(feats, feats.t()).float()
+        dist_mat = (2.0 - 2.0 * sim).clamp(min=1e-12).sqrt()
+
+        eq_mask = labels.unsqueeze(1).eq(labels.unsqueeze(0))
+        is_neg = ~eq_mask
+        is_pos = eq_mask.clone()
+        is_pos.fill_diagonal_(False)
+
+        if not (is_pos.sum(dim=1) > 0).all() or not (is_neg.sum(dim=1) > 0).all():
+            dist_ap_list, dist_an_list = [], []
+            for i in range(N):
+                pos_d = dist_mat[i][is_pos[i]]
+                neg_d = dist_mat[i][is_neg[i]]
+                if pos_d.numel() > 0 and neg_d.numel() > 0:
+                    dist_ap_list.append(pos_d.max())
+                    dist_an_list.append(neg_d.min())
+            if not dist_ap_list:
+                return None, None
+            return torch.stack(dist_ap_list), torch.stack(dist_an_list)
+
+        dist_ap = dist_mat.masked_fill(~is_pos, -1.0).max(dim=1)[0]
+        dist_an = dist_mat.masked_fill(~is_neg, 1e4).min(dim=1)[0]
+        return dist_ap, dist_an
+
+
+def make_loss_with_center_meta_didn(cfg, num_classes, domain_num_classes=None):
+    """Joint Loss for BaselineMetaDIDN (Multi-Expert META + Global-DIDN + Dual-View JS).
+
+    全程在 FP32 (autocast disabled) 下计算损失以确保大批次数值稳定性:
+      1. Global-DIDN 聚合分支: 全局 ID LabelSmooth CE + L2-Norm Triplet + Center Loss
+      2. 3 个域专属 BN 专家分支: 各域子批次并行计算域内 ID LabelSmooth CE + L2-Norm Triplet
+      3. META Mimic F_final 分支: 跨专家 RMS-EMD 动态聚合特征与本域专家特征的距离保持损失 (MarginRankingLoss)
+      4. DIDN 对抗域分类损失: Global-DIDN layer4 各模块 GRL + CE 域判别损失
+    """
+    feat_dim = 512 if cfg.MODEL.NAME in ('resnet18', 'resnet34') else 2048
+    triplet = TripletLoss(cfg.SOLVER.MARGIN)
+    center_criterion = CenterLoss(num_classes=num_classes, feat_dim=feat_dim, use_gpu=True)
+    ranking_loss = nn.MarginRankingLoss(margin=0.0)
+
+    if cfg.MODEL.IF_LABELSMOOTH == 'on':
+        xent_agg = CrossEntropyLabelSmooth(num_classes=num_classes)
+        if domain_num_classes is not None:
+            xent_experts = [CrossEntropyLabelSmooth(num_classes=nc) for nc in domain_num_classes]
+            print(f"[META_DIDN] LabelSmooth ON: global={num_classes}, experts={domain_num_classes}")
+        else:
+            xent_experts = [xent_agg] * 3
+    else:
+        xent_agg = F.cross_entropy
+        xent_experts = [F.cross_entropy] * (len(domain_num_classes) if domain_num_classes else 3)
+
+    expert_loss_weight = getattr(cfg.SOLVER, 'EXPERT_LOSS_WEIGHT', 1.0)
+    meta_loss_weight = getattr(cfg.SOLVER, 'META_LOSS_WEIGHT', 0.5)
+    didn_adv_weight = getattr(cfg.SOLVER, 'DIDN_ADV_WEIGHT', 1.0)
+
+    def loss_func(output_dict, target_domain, target_agg):
+        with torch.cuda.amp.autocast(enabled=False):
+            score_agg = output_dict['score_agg'].float()
+            feat_agg_bn = output_dict['feat_agg_bn'].float()
+            feat_before_bn = output_dict['feat_before_bn'].float()
+            feat_final_before_bn = output_dict.get('feat_final_before_bn', None)
+            expert_outputs = output_dict['expert_outputs']
+
+            # 1. Global-DIDN Aggregation Losses
+            loss_cls_agg = xent_agg(score_agg, target_agg)
+            loss_triplet_agg = triplet(feat_before_bn, target_agg, normalize_feature=True)[0]
+            loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_agg_bn, target_agg)
+
+            # 2. Domain-Specific Experts + 3. META Mimic F_final Metric Loss
+            loss_cls_expert = torch.tensor(0.0, device=score_agg.device)
+            loss_triplet_expert = torch.tensor(0.0, device=score_agg.device)
+            loss_metric_final = torch.tensor(0.0, device=score_agg.device)
+            num_active = 0
+            num_metric_active = 0
+
+            for dout in expert_outputs:
+                d = dout['domain_id']
+                mask = dout['mask']
+                score_d = dout['score'].float()
+                feat_d = dout['feat_before_bn'].float()
+                target_d = target_domain[mask]
+
+                if len(target_d) > 1:
+                    loss_cls_expert = loss_cls_expert + xent_experts[d](score_d, target_d)
+                    loss_triplet_expert = loss_triplet_expert + triplet(feat_d, target_d, normalize_feature=True)[0]
+                    num_active += 1
+
+                    if feat_final_before_bn is not None and meta_loss_weight > 0:
+                        feat_final_d = feat_final_before_bn[mask].float()
+                        dist_exp_ap, dist_exp_an = _hard_ap_an_distances_normalized(feat_d.detach(), target_d)
+                        dist_fin_ap, dist_fin_an = _hard_ap_an_distances_normalized(feat_final_d, target_d)
+                        if dist_exp_ap is not None and dist_fin_ap is not None:
+                            y = torch.ones_like(dist_exp_ap)
+                            m_loss_d = ranking_loss(dist_exp_ap, dist_fin_ap, y) + ranking_loss(dist_fin_an, dist_exp_an, y)
+                            loss_metric_final = loss_metric_final + torch.clamp(m_loss_d, max=10.0)
+                            num_metric_active += 1
+
+            if num_active > 0:
+                loss_cls_expert = loss_cls_expert / num_active
+                loss_triplet_expert = loss_triplet_expert / num_active
+            if num_metric_active > 0:
+                loss_metric_final = (loss_metric_final / num_metric_active) * meta_loss_weight
+
+            total_loss = (
+                loss_cls_agg
+                + loss_triplet_agg
+                + loss_center
+                + expert_loss_weight * (loss_cls_expert + loss_triplet_expert)
+                + loss_metric_final
+            )
+
+            # 4. DIDN Adversarial Domain Classification Loss (GRL + CE)
+            didn_outputs = output_dict.get('didn_outputs', [])
+            domain_labels = output_dict.get('domain_labels', None)
+            loss_adv = torch.tensor(0.0, device=score_agg.device)
+            if didn_outputs and domain_labels is not None:
+                for aux in didn_outputs:
+                    domain_logits = aux['domain_logits'].float()
+                    loss_adv = loss_adv + F.cross_entropy(domain_logits, domain_labels)
+                loss_adv = loss_adv / len(didn_outputs)
+                total_loss = total_loss + didn_adv_weight * loss_adv
+
+            counter = getattr(loss_func, '_counter', 0) + 1
+            loss_func._counter = counter
+            if counter % 100 == 0:
+                logger.info(f"\n[META_DIDN Loss] iter={counter}:")
+                logger.info(f"  cls_agg={loss_cls_agg.item():.4f}, trip_agg={loss_triplet_agg.item():.4f}, center={loss_center.item():.4f}")
+                logger.info(f"  cls_expert={loss_cls_expert.item():.4f}, trip_expert={loss_triplet_expert.item():.4f} (w={expert_loss_weight})")
+                logger.info(f"  metric_F_final={loss_metric_final.item():.4f} (w={meta_loss_weight})")
+                if didn_outputs:
+                    gate_mean = sum(a['gate'].mean().item() for a in didn_outputs) / len(didn_outputs)
+                    gate_std = sum(a['gate'].std().item() for a in didn_outputs) / len(didn_outputs)
+                    logger.info(f"  adv={loss_adv.item():.4f} (w={didn_adv_weight}, g_mean={gate_mean:.4f}, g_std={gate_std:.4f})")
+                logger.info(f"  subtotal={total_loss.item():.4f}\n")
+
+            return total_loss
+
+    return loss_func, center_criterion
+
+
+def make_loss_with_center_vit_didn(cfg, num_classes, domain_num_classes=None, feat_dim=768):
+    """Single-Backbone ViT-PRIDE Loss (FP32-protected under AMP):
+    1. Global Agg CE (LabelSmooth) + Global Triplet (L2-normalized before BNNeck) + CenterLoss (768-d)
+    2. Optional Multi-Domain Auxiliary Expert CE + Triplet (when EXPERT_LOSS_WEIGHT > 0)
+    3. Deep 3-Block Token-DIDN Adversarial Domain Loss (progressive DANN GRL + CE)
+    """
+    import logging
+    logger = logging.getLogger("reid_baseline.debug")
+
+    triplet = TripletLoss(cfg.SOLVER.MARGIN)
+    center_criterion = CenterLoss(num_classes=num_classes, feat_dim=feat_dim, use_gpu=True)
+    xent_agg = CrossEntropyLabelSmooth(num_classes=num_classes)
+
+    if domain_num_classes is not None:
+        xent_experts = [CrossEntropyLabelSmooth(num_classes=nc) for nc in domain_num_classes]
+    else:
+        xent_experts = [xent_agg] * 3
+
+    expert_loss_weight = float(getattr(cfg.SOLVER, 'EXPERT_LOSS_WEIGHT', 1.0))
+    didn_adv_weight = float(getattr(cfg.SOLVER, 'DIDN_ADV_WEIGHT', 1.0))
+
+    def loss_func(output_dict, target_domain, target_agg):
+        with torch.cuda.amp.autocast(enabled=False):
+            score_agg = output_dict['score_agg'].float()
+            feat_agg_bn = output_dict['feat_agg_bn'].float()
+            feat_before_bn = output_dict['feat_before_bn'].float()
+            expert_outputs = output_dict.get('expert_outputs', [])
+
+            loss_cls_agg = xent_agg(score_agg, target_agg)
+            loss_triplet_agg = triplet(feat_before_bn, target_agg, normalize_feature=True)[0]
+            loss_center = cfg.SOLVER.CENTER_LOSS_WEIGHT * center_criterion(feat_agg_bn, target_agg)
+
+            loss_cls_expert = torch.tensor(0.0, device=score_agg.device)
+            loss_triplet_expert = torch.tensor(0.0, device=score_agg.device)
+            num_active = 0
+
+            if expert_loss_weight > 0.0 and expert_outputs:
+                for dout in expert_outputs:
+                    d = dout['domain_id']
+                    mask = dout['mask']
+                    score_d = dout['score'].float()
+                    feat_d = dout['feat_before_bn'].float()
+                    target_d = target_domain[mask]
+                    if len(target_d) > 0:
+                        loss_cls_expert = loss_cls_expert + xent_experts[d](score_d, target_d)
+                        loss_triplet_expert = loss_triplet_expert + triplet(feat_d, target_d, normalize_feature=True)[0]
+                        num_active += 1
+                if num_active > 0:
+                    loss_cls_expert = loss_cls_expert / num_active
+                    loss_triplet_expert = loss_triplet_expert / num_active
+
+            total_loss = (
+                loss_cls_agg
+                + loss_triplet_agg
+                + loss_center
+                + expert_loss_weight * (loss_cls_expert + loss_triplet_expert)
+            )
+
+            didn_outputs = output_dict.get('didn_outputs', [])
+            domain_labels = output_dict.get('domain_labels', None)
+            loss_adv = torch.tensor(0.0, device=score_agg.device)
+            if didn_adv_weight > 0.0 and didn_outputs and domain_labels is not None:
+                for aux in didn_outputs:
+                    domain_logits = aux['domain_logits'].float()
+                    loss_adv = loss_adv + F.cross_entropy(domain_logits, domain_labels)
+                loss_adv = loss_adv / len(didn_outputs)
+                total_loss = total_loss + didn_adv_weight * loss_adv
+
+            counter = getattr(loss_func, '_counter', 0) + 1
+            loss_func._counter = counter
+            if counter % 100 == 0:
+                logger.info(f"\n[ViT_PRIDE Loss] iter={counter}:")
+                logger.info(
+                    f"  cls_agg={loss_cls_agg.item():.4f}, trip_agg={loss_triplet_agg.item():.4f}, "
+                    f"center={loss_center.item():.4f}"
+                )
+                if expert_loss_weight > 0.0 and num_active > 0:
+                    logger.info(
+                        f"  cls_expert={loss_cls_expert.item():.4f}, trip_expert={loss_triplet_expert.item():.4f} "
+                        f"(w={expert_loss_weight})"
+                    )
+                if didn_outputs:
+                    g_mean = sum(a['gate'].mean().item() for a in didn_outputs) / len(didn_outputs)
+                    g_std = sum(a['gate'].std().item() for a in didn_outputs) / len(didn_outputs)
+                    r_mean = sum((a['rho'].mean().item() if isinstance(a['rho'], torch.Tensor) else float(a['rho'])) for a in didn_outputs if 'rho' in a) / max(1, len(didn_outputs))
+                    logger.info(
+                        f"  adv={loss_adv.item():.4f} (w={didn_adv_weight}, g_mean={g_mean:.4f}, "
+                        f"g_std={g_std:.4f}, rho={r_mean:.4f})"
+                    )
+                logger.info(f"  subtotal={total_loss.item():.4f}")
+
+            return total_loss
+
+    return loss_func, center_criterion

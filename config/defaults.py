@@ -57,6 +57,14 @@ _C.MODEL.USE_IN_LAYER4 = False
 _C.MODEL.IN_LAYER4_MODE = 'none'
 # DIDN: gate network hidden dimension
 _C.MODEL.DIDN_GATE_HIDDEN = 128
+# META-DIDN: hidden dimension of EMD adaptive aggregation MLP
+_C.MODEL.EMD_HIDDEN = 256
+# ViT patch stride (16 = standard non-overlapping, 12 = overlapping patches)
+_C.MODEL.VIT_STRIDE = 16
+# Enable shallow MixStyle / Patch-MixStyle
+_C.MODEL.USE_MIXSTYLE = True
+# Enable multi-domain auxiliary expert heads during training
+_C.MODEL.USE_EXPERT_HEADS = True
 
 
 # -----------------------------------------------------------------------------
@@ -196,6 +204,8 @@ _C.SOLVER.WARMUP_METHOD = "linear"
 # ⭐ META-specific: Learning rate factor for classifier/head layers
 # META原始代码: heads 可能需要不同的学习率
 _C.SOLVER.HEADS_LR_FACTOR = 1.0
+# Backbone LR multiplier (e.g. 0.05 for pretrained CLIP ViT fine-tuning)
+_C.SOLVER.BACKBONE_LR_FACTOR = 1.0
 
 # epoch number of saving checkpoints
 _C.SOLVER.CHECKPOINT_PERIOD = 50
