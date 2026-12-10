@@ -676,31 +676,33 @@ def run_phase2_clip_pride(
             domain_label = domain_label.cuda(non_blocking=True)
             B = img.size(0)
 
-            img_aug = strong_style_batch(
-                img,
-                prob=0.8,
-                pixel_mean=CLIP_MEAN,
-                pixel_std=CLIP_STD,
-                erasing_prob=0.5,
-            )
-            img_comb = torch.cat([img, img_aug], dim=0)
-            dom_comb = torch.cat([domain_label, domain_label], dim=0)
+            use_js = js_weight > 0.0
+            if use_js:
+                img_aug = strong_style_batch(
+                    img,
+                    prob=0.8,
+                    pixel_mean=CLIP_MEAN,
+                    pixel_std=CLIP_STD,
+                    erasing_prob=0.5,
+                )
+                img_comb = torch.cat([img, img_aug], dim=0)
+                dom_comb = torch.cat([domain_label, domain_label], dim=0)
+            else:
+                img_comb = img
+                dom_comb = domain_label
 
             optimizer.zero_grad(set_to_none=True)
             with amp.autocast(enabled=True):
                 out_comb = model(img_comb)
                 with amp.autocast(enabled=False):
-                    s768_orig, s768_aug = out_comb["scores"][0][:B].float(), out_comb["scores"][0][B:].float()
-                    s512_orig, s512_aug = out_comb["scores"][1][:B].float(), out_comb["scores"][1][B:].float()
-
+                    s768_orig = out_comb["scores"][0][:B].float()
+                    s512_orig = out_comb["scores"][1][:B].float()
                     f11_orig = out_comb["feats"][0][:B].float()
-                    f12_orig, f12_aug = out_comb["feats"][1][:B].float(), out_comb["feats"][1][B:].float()
-                    fp_orig, fp_aug = out_comb["feats"][2][:B].float(), out_comb["feats"][2][B:].float()
-
+                    f12_orig = out_comb["feats"][1][:B].float()
+                    fp_orig = out_comb["feats"][2][:B].float()
                     logits_i2t_orig = torch.matmul(fp_orig, frozen_text_anchors.t())
-                    logits_i2t_aug = torch.matmul(fp_aug, frozen_text_anchors.t())
 
-                    # 1. Clean view ID (sum weight=1.0 across both BNNeck heads) + Multi-Level Triplets + Frozen I2T
+                    # 1. Clean view ID + Multi-Level Triplets + Frozen I2T
                     loss_id = 0.5 * (xent(s768_orig, target_agg) + xent(s512_orig, target_agg))
                     loss_tri = (
                         soft_euclidean_triplet_loss(f11_orig, target_agg)
@@ -709,16 +711,25 @@ def run_phase2_clip_pride(
                     )
                     loss_i2t = xent(logits_i2t_orig, target_agg)
 
-                    # 2. Strong-augmented view anchored to frozen CLIP Text Anchors + Triplet (BAU-safe)
-                    loss_aug_anchor = 0.5 * xent(logits_i2t_aug, target_agg) + 0.5 * (soft_euclidean_triplet_loss(f12_aug, target_agg) + soft_euclidean_triplet_loss(fp_aug, target_agg))
+                    if use_js:
+                        s768_aug = out_comb["scores"][0][B:].float()
+                        s512_aug = out_comb["scores"][1][B:].float()
+                        f12_aug = out_comb["feats"][1][B:].float()
+                        fp_aug = out_comb["feats"][2][B:].float()
+                        logits_i2t_aug = torch.matmul(fp_aug, frozen_text_anchors.t())
 
-                    # 3. PRIDE Innovation — Dual JS Consistency (Text-Anchor Semantic Space + Visual BNNeck ID Space)
-                    js_i2t = js_consistency_loss(logits_i2t_orig / 2.0, logits_i2t_aug / 2.0)
-                    js_vis = 0.5 * (
-                        js_consistency_loss(s768_orig / 2.0, s768_aug / 2.0)
-                        + js_consistency_loss(s512_orig / 2.0, s512_aug / 2.0)
-                    )
-                    loss_js = 0.5 * js_i2t + 0.5 * js_vis
+                        loss_aug_anchor = 0.5 * xent(logits_i2t_aug, target_agg) + 0.5 * (
+                            soft_euclidean_triplet_loss(f12_aug, target_agg) + soft_euclidean_triplet_loss(fp_aug, target_agg)
+                        )
+                        js_i2t = js_consistency_loss(logits_i2t_orig / 2.0, logits_i2t_aug / 2.0)
+                        js_vis = 0.5 * (
+                            js_consistency_loss(s768_orig / 2.0, s768_aug / 2.0)
+                            + js_consistency_loss(s512_orig / 2.0, s512_aug / 2.0)
+                        )
+                        loss_js = 0.5 * js_i2t + 0.5 * js_vis
+                    else:
+                        zero_t = torch.tensor(0.0, device=img.device)
+                        loss_aug_anchor, js_i2t, js_vis, loss_js = zero_t, zero_t, zero_t, zero_t
 
                     # 4. PRIDE Innovation — True No-Bypass Spatial-DIDN + CLS GRL Domain Adversarial Loss
                     loss_adv = torch.tensor(0.0, device=img.device)
