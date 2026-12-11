@@ -805,6 +805,7 @@ def main():
     parser.add_argument("--load_prior", type=str, default="")
     parser.add_argument("--load_text_anchors", type=str, default="")
     parser.add_argument("--no_didn", action="store_true", help="Disable Spatial-DIDN for ablation")
+    parser.add_argument("--didn_mode", type=str, default="entry", choices=["entry", "replace_ln"], help="entry: 1 Spatial-DIDN per block entrance; replace_ln: replace both ln_1 & ln_2 in blocks 9,10,11")
     parser.add_argument("--no_mixstyle", action="store_true", help="Disable Patch-MixStyle for ablation")
     parser.add_argument("--skip_zeroshot_eval", action="store_true")
     args = parser.parse_args()
@@ -825,6 +826,7 @@ def main():
         stride_size=16,
         use_mixstyle=not args.no_mixstyle,
         use_didn=not args.no_didn,
+        didn_mode=args.didn_mode,
         gate_hidden=128,
         neck_feat="after",
     ).cuda()

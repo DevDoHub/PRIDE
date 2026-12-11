@@ -164,6 +164,12 @@ class SpatialDIDN(DIDN):
         patch_out = x_out.view(B, C, gh * gw).permute(2, 0, 1).contiguous().to(input_dtype)
         return torch.cat([cls_tok, patch_out], dim=0)
 
+    def forward_replace_ln(self, x_seq, gh, gw, cls_ln, record_aux=True):
+        """Replaces Transformer LayerNorm directly: applies CLS LN to 1x1 [CLS] token and Spatial-DIDN to all H*W spatial tokens."""
+        cls_normed = cls_ln(x_seq[:1])
+        didned = self.forward_tokens(x_seq, gh, gw, record_aux=record_aux)
+        return torch.cat([cls_normed, didned[1:]], dim=0)
+
 
 class ResidualAttentionBlock(nn.Module):
     def __init__(self, d_model, n_head, attn_mask=None):
@@ -187,6 +193,16 @@ class ResidualAttentionBlock(nn.Module):
         x = x + self.mlp(self.ln_2(x))
         return x
 
+    def forward_replace_ln(self, x, gh, gw, didn_1, didn_2, record_aux=True):
+        mask = None
+        if self.attn_mask is not None:
+            mask = self.attn_mask.to(dtype=x.dtype, device=x.device)
+        y = didn_1.forward_replace_ln(x, gh, gw, self.ln_1, record_aux=record_aux)
+        x = x + self.attn(y, y, y, need_weights=False, attn_mask=mask)[0]
+        z = didn_2.forward_replace_ln(x, gh, gw, self.ln_2, record_aux=record_aux)
+        x = x + self.mlp(z)
+        return x
+
 
 class VisionTransformerCLIPPRIDE(nn.Module):
     """CLIP ViT-B/16 Visual Encoder with Shallow Patch-MixStyle + Deep No-Bypass Spatial-DIDN."""
@@ -202,6 +218,7 @@ class VisionTransformerCLIPPRIDE(nn.Module):
         output_dim=512,
         use_mixstyle=True,
         use_didn=True,
+        didn_mode="entry",
         num_domains=3,
         gate_hidden=128,
     ):
@@ -213,6 +230,7 @@ class VisionTransformerCLIPPRIDE(nn.Module):
         self.output_dim = output_dim
         self.use_mixstyle = bool(use_mixstyle)
         self.use_didn = bool(use_didn)
+        self.didn_mode = didn_mode
 
         self.conv1 = nn.Conv2d(3, width, kernel_size=patch_size, stride=stride_size, bias=False)
         scale = width ** -0.5
@@ -231,9 +249,18 @@ class VisionTransformerCLIPPRIDE(nn.Module):
             self.mixstyle1 = None
             self.mixstyle2 = None
 
-        # Deep Stage-4 (entering blocks 9, 10, 11) true no-bypass Spatial-DIDN
+        # Deep Stage-4 (blocks 9, 10, 11) Spatial-DIDN: either "entry" (1 per block) or "replace_ln" (replaces BOTH ln_1 & ln_2 = 2 per block)
         self.deep_block_indices = (9, 10, 11)
-        if self.use_didn:
+        if self.use_didn and self.didn_mode == "replace_ln":
+            self.spatial_didns = nn.ModuleDict()
+            for b_idx in self.deep_block_indices:
+                self.spatial_didns[f"{b_idx}_ln1"] = SpatialDIDN(
+                    num_features=width, num_domains=num_domains, gate_hidden=gate_hidden, init_gate=0.38
+                )
+                self.spatial_didns[f"{b_idx}_ln2"] = SpatialDIDN(
+                    num_features=width, num_domains=num_domains, gate_hidden=gate_hidden, init_gate=0.38
+                )
+        elif self.use_didn:
             self.spatial_didns = nn.ModuleDict({
                 str(b_idx): SpatialDIDN(
                     num_features=width,
@@ -274,12 +301,21 @@ class VisionTransformerCLIPPRIDE(nn.Module):
         x11_cls = None
 
         for idx, block in enumerate(self.transformer):
-            if self.spatial_didns is not None and str(idx) in self.spatial_didns:
-                x = self.spatial_didns[str(idx)].forward_tokens(
-                    x, gh, gw, record_aux=(self.training and record_didn_aux)
+            if self.spatial_didns is not None and self.didn_mode == "replace_ln" and f"{idx}_ln1" in self.spatial_didns:
+                x = block.forward_replace_ln(
+                    x,
+                    gh,
+                    gw,
+                    self.spatial_didns[f"{idx}_ln1"],
+                    self.spatial_didns[f"{idx}_ln2"],
+                    record_aux=(self.training and record_didn_aux),
                 )
-
-            x = block(x)
+            else:
+                if self.spatial_didns is not None and str(idx) in self.spatial_didns:
+                    x = self.spatial_didns[str(idx)].forward_tokens(
+                        x, gh, gw, record_aux=(self.training and record_didn_aux)
+                    )
+                x = block(x)
 
             if self.use_mixstyle and enable_style_aug and self.training:
                 if idx == 2 and self.mixstyle1 is not None:
@@ -378,6 +414,7 @@ class CLIPPRIDEModel(nn.Module):
         stride_size=16,
         use_mixstyle=True,
         use_didn=True,
+        didn_mode="entry",
         gate_hidden=128,
         neck_feat="before",
     ):
@@ -398,6 +435,7 @@ class CLIPPRIDEModel(nn.Module):
             output_dim=512,
             use_mixstyle=use_mixstyle,
             use_didn=use_didn,
+            didn_mode=didn_mode,
             num_domains=num_domains,
             gate_hidden=gate_hidden,
         )
@@ -494,6 +532,13 @@ class CLIPPRIDEModel(nn.Module):
         ]
         assert set(expected_vis) == set(vis_sd.keys()), f"Vision key mismatch: {set(expected_vis) ^ set(vis_sd.keys())}"
         self.image_encoder.load_state_dict(vis_sd, strict=False)
+        if self.image_encoder.use_didn and self.image_encoder.didn_mode == "replace_ln":
+            for b_idx in self.image_encoder.deep_block_indices:
+                blk = self.image_encoder.transformer[b_idx]
+                self.image_encoder.spatial_didns[f"{b_idx}_ln1"].weight.data.copy_(blk.ln_1.weight.data)
+                self.image_encoder.spatial_didns[f"{b_idx}_ln1"].bias.data.copy_(blk.ln_1.bias.data)
+                self.image_encoder.spatial_didns[f"{b_idx}_ln2"].weight.data.copy_(blk.ln_2.weight.data)
+                self.image_encoder.spatial_didns[f"{b_idx}_ln2"].bias.data.copy_(blk.ln_2.bias.data)
 
         # 2. Load Text Encoder + text_projection (transpose HF Linear [512, 512] -> [512, 512].T!)
         txt_sd = {}
