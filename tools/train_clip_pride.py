@@ -411,10 +411,11 @@ def init_bnneck_and_classifiers_from_prototypes(model, loader_clean, logger, tar
     )
 
 
-def build_image_optimizer(model, base_lr=6e-6, didn_lr_mult=5.0, head_lr=1.2e-4, weight_decay=1e-4):
+def build_image_optimizer(model, base_lr=6e-6, didn_lr_mult=5.0, head_lr=1.2e-4, weight_decay=1e-4, didn_lr=3.5e-4):
     for k, v in model.named_parameters():
         if k.startswith(("text_encoder.", "prompt_learner.", "text_domain_clf.")):
             v.requires_grad_(False)
+    eff_didn_lr = didn_lr if (didn_lr is not None and didn_lr > 0) else (base_lr * didn_lr_mult)
     params = []
     pretrained_cnt, didn_cnt, head_cnt = 0, 0, 0
     for key, val in model.named_parameters():
@@ -425,7 +426,7 @@ def build_image_optimizer(model, base_lr=6e-6, didn_lr_mult=5.0, head_lr=1.2e-4,
         lr = base_lr
         wd = weight_decay
         if "spatial_didns" in key or "cls_domain_clf" in key:
-            lr = base_lr * didn_lr_mult
+            lr = eff_didn_lr
             if "bias" in key or val.ndim <= 1:
                 wd = 0.0
             didn_cnt += 1
@@ -444,7 +445,7 @@ def build_image_optimizer(model, base_lr=6e-6, didn_lr_mult=5.0, head_lr=1.2e-4,
         params.append({"params": [val], "lr": lr, "initial_lr": lr, "weight_decay": wd})
     print(
         f"[CLIP-PRIDE v2 Optimizer] ViT={pretrained_cnt} (lr={base_lr:.1e}) | "
-        f"DIDN={didn_cnt} (lr={base_lr*didn_lr_mult:.1e}) | Heads={head_cnt} (lr={head_lr:.1e})"
+        f"DIDN={didn_cnt} (lr={eff_didn_lr:.1e}) | Heads={head_cnt} (lr={head_lr:.1e})"
     )
     return torch.optim.Adam(params, lr=base_lr, weight_decay=weight_decay)
 
@@ -460,12 +461,15 @@ def set_model_grl_alpha(model, current_iter, total_iters, max_alpha=0.25):
     return alpha
 
 
-def run_phase0_prior(model, train_loader, val_loader, num_query, logger, out_dir=None, frozen_text_anchors=None, epochs=3, base_lr=6e-6, adv_weight=0.15):
-    logger.info(f"========== [Phase 0] Fine-Grained Visual Prior + DIDN Warmup ({epochs} epochs, lr={base_lr:.1e}) ==========")
-    optimizer = build_image_optimizer(model, base_lr=base_lr, didn_lr_mult=5.0, head_lr=base_lr)
+def run_phase0_prior(model, train_loader, val_loader, num_query, logger, out_dir=None, frozen_text_anchors=None, epochs=3, base_lr=6e-6, didn_lr_mult=5.0, adv_weight=0.15, use_p0_warmup=False, didn_lr=2.0e-4):
+    logger.info(f"========== [Phase 0] Fine-Grained Visual Prior + DIDN Warmup ({epochs} epochs, lr={base_lr:.1e}, didn_mult={didn_lr_mult}, warmup={use_p0_warmup}) ==========")
+    optimizer = build_image_optimizer(model, base_lr=base_lr, didn_lr_mult=didn_lr_mult, head_lr=base_lr, didn_lr=didn_lr)
+    for g in optimizer.param_groups:
+        g["initial_lr"] = g["lr"]
     xent = CrossEntropyLabelSmooth(num_classes=model.num_classes)
     scaler = amp.GradScaler(init_scale=512.0)
     total_iters = epochs * len(train_loader)
+    warmup_iters = min(124, total_iters // 3)
     cur_iter = 0
 
     for epoch in range(1, epochs + 1):
@@ -474,6 +478,14 @@ def run_phase0_prior(model, train_loader, val_loader, num_query, logger, out_dir
         loss_sum, cnt = 0.0, 0
         for it, (img, _, target_agg, domain_label) in enumerate(train_loader, start=1):
             cur_iter += 1
+            if use_p0_warmup:
+                if cur_iter <= warmup_iters:
+                    lr_mult = 0.1 + 0.9 * (cur_iter / float(max(warmup_iters, 1)))
+                else:
+                    prog = (cur_iter - warmup_iters) / float(max(total_iters - warmup_iters, 1))
+                    lr_mult = 0.5 + 0.5 * (0.5 * (1.0 + math.cos(math.pi * prog)))
+                for g in optimizer.param_groups:
+                    g["lr"] = g["initial_lr"] * lr_mult
             set_model_grl_alpha(model, cur_iter, total_iters * 4, max_alpha=0.25)
             img = img.cuda(non_blocking=True)
             target_agg = target_agg.cuda(non_blocking=True)
@@ -627,6 +639,8 @@ def run_phase2_clip_pride(
     out_dir,
     epochs=40,
     base_lr=6e-6,
+    didn_lr_mult=5.0,
+    didn_lr=3.5e-4,
     head_lr=1.2e-4,
     js_weight=1.0,
     adv_weight=0.15,
@@ -640,7 +654,7 @@ def run_phase2_clip_pride(
     # 1. Warm-start BNNeck running stats & 13,742-way visual classifiers from Phase-0 identity centroids!
     init_bnneck_and_classifiers_from_prototypes(model, loader_clean, logger, target_pos_logit=14.0)
 
-    optimizer = build_image_optimizer(model, base_lr=base_lr, didn_lr_mult=5.0, head_lr=head_lr, weight_decay=1e-4)
+    optimizer = build_image_optimizer(model, base_lr=base_lr, didn_lr_mult=didn_lr_mult, head_lr=head_lr, weight_decay=1e-4)
     xent = CrossEntropyLabelSmooth(num_classes=model.num_classes)
     scaler = amp.GradScaler(init_scale=512.0)
 
@@ -795,7 +809,12 @@ def main():
     parser.add_argument("--prompt_epochs", type=int, default=120)
     parser.add_argument("--sampler", type=str, default="meta", choices=["meta", "balanced_no_repeat"])
     parser.add_argument("--stage2_epochs", type=int, default=24)
+    parser.add_argument("--prior_lr", type=float, default=-1.0, help="Decoupled Phase-0 backbone LR (default -1 uses image_lr)")
+    parser.add_argument("--prior_didn_mult", type=float, default=-1.0, help="Decoupled Phase-0 DIDN LR mult (default -1 uses didn_lr_mult)")
+    parser.add_argument("--p0_warmup", action="store_true", help="Enable linear warmup + gentle cosine schedule in Phase 0")
     parser.add_argument("--image_lr", type=float, default=6e-6)
+    parser.add_argument("--didn_lr_mult", type=float, default=5.0)
+    parser.add_argument("--didn_lr", type=float, default=-1.0, help="Direct LR for scratch-initialized DIDN gate_net & domain_clf (matching R50 3.5e-4)")
     parser.add_argument("--head_lr", type=float, default=1.2e-4)
     parser.add_argument("--prompt_lr", type=float, default=6e-4)
     parser.add_argument("--js_weight", type=float, default=1.0)
@@ -805,10 +824,13 @@ def main():
     parser.add_argument("--load_prior", type=str, default="")
     parser.add_argument("--load_text_anchors", type=str, default="")
     parser.add_argument("--no_didn", action="store_true", help="Disable Spatial-DIDN for ablation")
-    parser.add_argument("--didn_mode", type=str, default="entry", choices=["entry", "replace_ln"], help="entry: 1 Spatial-DIDN per block entrance; replace_ln: replace both ln_1 & ln_2 in blocks 9,10,11")
+    parser.add_argument("--no_js", action="store_true", help="Disable Dual-View Strong Style Augmentation + Dual-JS Consistency")
+    parser.add_argument("--didn_mode", type=str, default="entry", choices=["entry", "replace_ln", "didn_ln"], help="entry: 1 Spatial-DIDN per block entrance; replace_ln: replace both ln_1 & ln_2 in blocks 9,10,11")
     parser.add_argument("--no_mixstyle", action="store_true", help="Disable Patch-MixStyle for ablation")
     parser.add_argument("--skip_zeroshot_eval", action="store_true")
     args = parser.parse_args()
+    if args.no_js:
+        args.js_weight = 0.0
 
     os.makedirs(args.output_dir, exist_ok=True)
     cudnn.benchmark = True
@@ -849,10 +871,13 @@ def main():
         model.load_state_dict(sd_prior, strict=False)
         logger.info(f"Loaded pre-trained Phase-0 visual prior from {args.load_prior} (skipping Phase 0)!")
     elif args.prior_epochs > 0:
+        p0_lr = args.prior_lr if args.prior_lr > 0 else args.image_lr
+        p0_dmult = args.prior_didn_mult if args.prior_didn_mult > 0 else args.didn_lr_mult
         run_phase0_prior(
             model, loader_pk, val_loader, num_query, logger,
             out_dir=args.output_dir, frozen_text_anchors=frozen_text_anchors,
-            epochs=args.prior_epochs, base_lr=args.image_lr, adv_weight=args.adv_weight
+            epochs=args.prior_epochs, base_lr=p0_lr, didn_lr_mult=p0_dmult,
+            adv_weight=args.adv_weight, use_p0_warmup=args.p0_warmup, didn_lr=min(args.didn_lr, 2.0e-4)
         )
 
     if frozen_text_anchors is None:
@@ -871,6 +896,8 @@ def main():
         args.output_dir,
         epochs=args.stage2_epochs,
         base_lr=args.image_lr,
+        didn_lr_mult=args.didn_lr_mult,
+        didn_lr=args.didn_lr,
         head_lr=args.head_lr,
         js_weight=args.js_weight,
         adv_weight=args.adv_weight,

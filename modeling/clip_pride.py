@@ -171,6 +171,94 @@ class SpatialDIDN(DIDN):
         return torch.cat([cls_normed, didned[1:]], dim=0)
 
 
+class DIDNLayerNorm(DIDN):
+    """Adaptive DIDN-LayerNorm for Transformer Blocks (directly inherits pretrained LayerNorm gamma/beta).
+
+    Three-step unified formulation:
+      1. Token-wise LayerNorm standardization across C channels:
+             x_bar = (x - mu_tok) / sigma_tok
+      2. Spatial DIDN channel-style stripping & input-dependent selective restoration on H*W spatial tokens:
+             p_hat = (p_bar - mu_c) / sigma_c
+             [g_mu, g_sigma] = sigmoid(MLP(LN([mu_c; sigma_c])))
+             p_tilde = p_hat * ((1 - g_sigma) * (1 + delta_gamma) + g_sigma * sigma_c)
+                       + ((1 - g_mu) * delta_beta + g_mu * mu_c)
+      3. Pretrained CLIP LayerNorm affine projection (using imported ln.weight & ln.bias directly):
+             y_cls   = cls_bar * gamma_LN + beta_LN
+             y_patch = p_tilde * gamma_LN + beta_LN
+    """
+
+    def __init__(self, num_features=768, num_domains=3, gate_hidden=128, eps=1e-5, init_gate=0.85):
+        super().__init__(
+            num_features=num_features,
+            num_domains=num_domains,
+            gate_hidden=gate_hidden,
+            eps=eps,
+        )
+        # self.weight -> delta_gamma (0-init), self.bias -> delta_beta (0-init)
+        nn.init.zeros_(self.weight)
+        nn.init.zeros_(self.bias)
+        init_bias = math.log(init_gate / (1.0 - init_gate))
+        nn.init.normal_(self.gate_net[2].weight, std=0.01)
+        nn.init.constant_(self.gate_net[2].bias, init_bias)
+
+    def forward_didn_ln(self, x_seq, gh, gw, ln_weight, ln_bias, record_aux=True):
+        L, B, C = x_seq.shape
+        input_dtype = x_seq.dtype
+
+        with torch.cuda.amp.autocast(enabled=False):
+            x_f = x_seq.float()
+            ln_w = ln_weight.float()
+            ln_b = ln_bias.float()
+
+            # 1. Parameter-free token-wise LayerNorm standardization
+            x_bar = F.layer_norm(x_f, (C,), weight=None, bias=None, eps=self.eps)  # [1 + N, B, C]
+            cls_bar = x_bar[:1]
+            patch_bar = x_bar[1:]
+
+            # 2. Spatial DIDN channel disentanglement across N = gh * gw spatial tokens
+            p = patch_bar.permute(1, 2, 0).contiguous()  # [B, C, N]
+            mu = p.mean(dim=2)                           # [B, C]
+            var = p.var(dim=2, unbiased=False)           # [B, C]
+            sigma = (var + self.eps).sqrt()              # [B, C]
+
+            p_hat = (p - mu.unsqueeze(-1)) / sigma.unsqueeze(-1)  # [B, C, N]
+
+            s_norm = F.layer_norm(torch.cat([mu, sigma], dim=1), (2 * C,))
+            g = self.gate_net(s_norm)  # [B, 2C] in (0, 1)
+            g_mu, g_sigma = g[:, :C], g[:, C:]
+
+            eff_scale = (
+                (1.0 - g_sigma) * (1.0 + self.weight.unsqueeze(0)) + g_sigma * sigma
+            ).clamp(-50.0, 50.0)
+            eff_shift = (
+                (1.0 - g_mu) * self.bias.unsqueeze(0) + g_mu * mu
+            ).clamp(-50.0, 50.0)
+
+            p_tilde = p_hat * eff_scale.unsqueeze(-1) + eff_shift.unsqueeze(-1)  # [B, C, N]
+
+            # 3. Apply imported pretrained CLIP LayerNorm affine parameters (gamma_LN, beta_LN)
+            cls_out = cls_bar * ln_w.view(1, 1, C) + ln_b.view(1, 1, C)
+            p_out = p_tilde * ln_w.view(1, C, 1) + ln_b.view(1, C, 1)
+
+            if self.training and record_aux:
+                x_mean = p_out.mean(dim=2)
+                x_std = (p_out.var(dim=2, unbiased=False) + self.eps).sqrt()
+                x_pooled = torch.cat([
+                    F.normalize(x_mean, p=2, dim=1),
+                    F.normalize(x_std, p=2, dim=1),
+                ], dim=1)
+                domain_logits = self.domain_clf(self.grl(x_pooled))
+                self._aux = {
+                    "domain_logits": domain_logits,
+                    "gate": g.detach(),
+                }
+            else:
+                self._aux = None
+
+        patch_out = p_out.permute(2, 0, 1).contiguous().to(input_dtype)
+        return torch.cat([cls_out.to(input_dtype), patch_out], dim=0)
+
+
 class ResidualAttentionBlock(nn.Module):
     def __init__(self, d_model, n_head, attn_mask=None):
         super().__init__()
@@ -200,6 +288,16 @@ class ResidualAttentionBlock(nn.Module):
         y = didn_1.forward_replace_ln(x, gh, gw, self.ln_1, record_aux=record_aux)
         x = x + self.attn(y, y, y, need_weights=False, attn_mask=mask)[0]
         z = didn_2.forward_replace_ln(x, gh, gw, self.ln_2, record_aux=record_aux)
+        x = x + self.mlp(z)
+        return x
+
+    def forward_didn_ln(self, x, gh, gw, didn_1, didn_2, record_aux=True):
+        mask = None
+        if self.attn_mask is not None:
+            mask = self.attn_mask.to(dtype=x.dtype, device=x.device)
+        y = didn_1.forward_didn_ln(x, gh, gw, self.ln_1.weight, self.ln_1.bias, record_aux=record_aux)
+        x = x + self.attn(y, y, y, need_weights=False, attn_mask=mask)[0]
+        z = didn_2.forward_didn_ln(x, gh, gw, self.ln_2.weight, self.ln_2.bias, record_aux=record_aux)
         x = x + self.mlp(z)
         return x
 
@@ -260,6 +358,15 @@ class VisionTransformerCLIPPRIDE(nn.Module):
                 self.spatial_didns[f"{b_idx}_ln2"] = SpatialDIDN(
                     num_features=width, num_domains=num_domains, gate_hidden=gate_hidden, init_gate=0.38
                 )
+        elif self.use_didn and self.didn_mode == "didn_ln":
+            self.spatial_didns = nn.ModuleDict()
+            for b_idx in self.deep_block_indices:
+                self.spatial_didns[f"{b_idx}_ln1"] = DIDNLayerNorm(
+                    num_features=width, num_domains=num_domains, gate_hidden=gate_hidden, init_gate=0.85
+                )
+                self.spatial_didns[f"{b_idx}_ln2"] = DIDNLayerNorm(
+                    num_features=width, num_domains=num_domains, gate_hidden=gate_hidden, init_gate=0.85
+                )
         elif self.use_didn:
             self.spatial_didns = nn.ModuleDict({
                 str(b_idx): SpatialDIDN(
@@ -303,6 +410,15 @@ class VisionTransformerCLIPPRIDE(nn.Module):
         for idx, block in enumerate(self.transformer):
             if self.spatial_didns is not None and self.didn_mode == "replace_ln" and f"{idx}_ln1" in self.spatial_didns:
                 x = block.forward_replace_ln(
+                    x,
+                    gh,
+                    gw,
+                    self.spatial_didns[f"{idx}_ln1"],
+                    self.spatial_didns[f"{idx}_ln2"],
+                    record_aux=(self.training and record_didn_aux),
+                )
+            elif self.spatial_didns is not None and self.didn_mode == "didn_ln" and f"{idx}_ln1" in self.spatial_didns:
+                x = block.forward_didn_ln(
                     x,
                     gh,
                     gw,
